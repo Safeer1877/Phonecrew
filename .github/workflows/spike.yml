@@ -1,0 +1,20 @@
+name: Measure light Android copies
+on: {push: {branches: [spike-android]}}
+permissions: {contents: read}
+jobs:
+  measure:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env: {ANDROID_AVD_HOME: /mnt/avd}
+    steps:
+      - uses: actions/checkout@v5
+      - run: |
+          sudo chmod 666 /dev/kvm; sudo mkdir -p /mnt/avd; sudo chmod 777 /mnt/avd
+          sudo rm -rf /usr/share/dotnet /usr/local/.ghcup "$ANDROID_HOME/ndk"; df -h / /mnt; free -m; nproc
+          image='system-images;android-34;google_apis;x86_64'
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
+          (yes || true) | "$sdk/sdkmanager" --licenses >/dev/null
+          "$sdk/sdkmanager" emulator platform-tools "$image" >/dev/null
+          echo no | "$sdk/avdmanager" create avd --name src --package "$image" --device pixel_5
+          echo "$ANDROID_HOME/emulator" >> "$GITHUB_PATH"; echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+      - run: bash spike.sh
