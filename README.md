@@ -2,7 +2,7 @@
 
 # Download Phonecrew
 
-**[Download Phonecrew 1.0.4](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.0.4.dmg)** (82 MB)
+**[Download Phonecrew 1.1.0](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.1.0.dmg)** (82 MB)
 
 You need a Mac with Apple silicon (M1 or newer) and macOS 15 or newer.
 
@@ -14,9 +14,9 @@ not signed with a paid Apple developer account. Press **Done**, open **System
 Settings, Privacy & Security**, scroll down and press **Open Anyway** next to
 Phonecrew.
 
-To check the file, run `shasum -a 256 Phonecrew-1.0.4.dmg` in Terminal. It should
+To check the file, run `shasum -a 256 Phonecrew-1.1.0.dmg` in Terminal. It should
 show:
 
-    2d9d086319dfb9b22b78193d9df03d998018d10a8ca36bbb8de44c861ddda0db
+    aa302bd8e149ea4e74fcbe6ac4a56b9fb2eee42f33c0df2e6535fb5a0ce0ba80
 
 The code is in the [main branch](https://github.com/Safeer1877/Phonecrew).
