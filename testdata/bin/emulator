@@ -2,6 +2,12 @@
 # Stand-in for Google's emulator: stays alive until its marker file goes away.
 echo "emulator $*" >> "$FAKE/calls"
 case "$*" in *broken*) echo "INFO         | Android emulator version 37"; echo "ERROR        | Unknown AVD name [broken]"; echo "ERROR        | more"; exit 1 ;; esac
+# $FAKE/freezes names the arguments with which this emulator freezes and gives up.
+if [ -f "$FAKE/freezes" ] && echo "$*" | grep -qE -f "$FAKE/freezes"; then
+	echo "INFO         | Android emulator version 36.1.9.0 (build_id 1)"
+	echo "ERROR        | detected a hanging thread 'QEMU2 main loop'. No response for 15013 ms"
+	exit 134
+fi
 while [ $# -gt 0 ]; do [ "$1" = -port ] && port=$2; shift; done
 touch "$FAKE/android/emulator-$port"
 while [ -f "$FAKE/android/emulator-$port" ]; do sleep 0.05; done

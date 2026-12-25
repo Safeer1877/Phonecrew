@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -23,6 +24,12 @@ type SpeedRow struct {
 	ResponseMS int    `json:"response_ms"`
 	FPS        int    `json:"fps"`
 	Verdict    string `json:"verdict"`
+}
+
+// SpeedResult sums up the speed test in words.
+type SpeedResult struct {
+	Headline string `json:"headline"`
+	Note     string `json:"note"` // why the test ended, and which phones it left out
 }
 
 // A tap that answers within about 150 ms feels immediate, and from about 24
@@ -47,8 +54,9 @@ var settle, watchCPU, restHome = 15 * time.Second, 2 * time.Second, time.Second
 // computer runs out of memory, or when the phone in use gets slow. At the end
 // it uses all phones at once.
 func (s *Server) SpeedTest(ctx context.Context, f *Fleet, phones []*Phone) error {
+	ctx = batch(ctx)
 	s.mu.Lock()
-	s.speed = nil
+	s.speed, s.speedNote = nil, ""
 	s.mu.Unlock()
 	start, err := f.memory(ctx)
 	if err != nil {
@@ -100,19 +108,25 @@ func (s *Server) SpeedTest(ctx context.Context, f *Fleet, phones []*Phone) error
 	}
 
 	var on []*Phone
-	why := "All phones in the setup fit. Raise the numbers in the setup to find the limit."
+	var missing []string
+	var problem error
+	why := ""
 	for _, p := range phones {
 		f.say(p, "adding it as phone %d", len(on)+1)
-		if err := f.bring(ctx, p); errors.Is(err, errLowMemory) {
+		err := f.bring(ctx, p)
+		if errors.Is(err, errLowMemory) {
 			why = "Stopped: another phone would not fit in memory."
 			break
-		} else if err != nil {
-			return fmt.Errorf("%s: %w", p.Name, err)
+		} else if err == nil && p.App.ID != "" {
+			err = f.launch(ctx, p)
 		}
-		if p.App.ID != "" {
-			if err := f.launch(ctx, p); err != nil {
-				return fmt.Errorf("%s: %w", p.Name, err)
-			}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err != nil { // the others can still be measured
+			f.say(p, "FAILED: %v", err)
+			missing, problem = append(missing, p.Name), err
+			continue
 		}
 		on = append(on, p)
 		s.refresh()
@@ -137,8 +151,21 @@ func (s *Server) SpeedTest(ctx context.Context, f *Fleet, phones []*Phone) error
 			return err
 		}
 	}
-	f.say(nil, "%s", why)
-	f.say(nil, "%s", s.speedResult())
+	switch {
+	case len(on) == 0 && problem != nil:
+		return fmt.Errorf("no phone could be measured: %w", problem)
+	case why == "" && missing == nil:
+		why = "All phones in the setup fit. Add more phones to find the limit."
+	case why == "":
+		why = "The limit is still open: " + strings.Join(missing, ", ") + " did not start, so this Mac was not tested with more phones."
+	case missing != nil:
+		why += " " + strings.Join(missing, ", ") + " did not start and were not measured."
+	}
+	s.mu.Lock()
+	s.speedNote = why
+	s.mu.Unlock()
+	result := s.speedResult()
+	f.say(nil, "Result: %s. %s", result.Headline, result.Note)
 	return nil
 }
 
@@ -155,19 +182,42 @@ func (r SpeedRow) String() string {
 		r.Phones, who, r.Verdict, r.ResponseMS, r.FPS, r.CPU, r.FreeMemory, r.DiskMB, r.SwapMB)
 }
 
-func (s *Server) speedResult() string {
+func (s *Server) speedResult() SpeedResult {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	smooth := 0
-	together := ""
-	for _, r := range s.speed {
-		if r.All {
-			together = fmt.Sprintf(" With all %d used at the same moment it was %s.", r.Phones, r.Verdict)
-		} else if r.Verdict == "smooth" && r.SwapMB <= maxSwapGrowthMB {
+	return SpeedResult{speedHeadline(s.speed), s.speedNote}
+}
+
+// speedHeadline never takes the number of phones that happened to be tested for
+// the most that the computer can do.
+func speedHeadline(rows []SpeedRow) string {
+	smooth, limit, together := 0, false, ""
+	for _, r := range rows {
+		switch {
+		case r.All:
+			together = fmt.Sprintf(", and %s with all of them used at the same moment", r.Verdict)
+		case r.Verdict == "smooth" && r.SwapMB <= maxSwapGrowthMB:
 			smooth = max(smooth, r.Phones)
+		default:
+			limit = true
 		}
 	}
-	return fmt.Sprintf("Result: smooth with up to %d phones on.%s", smooth, together)
+	switch {
+	case len(rows) == 0:
+		return ""
+	case smooth == 0:
+		return "Not smooth yet"
+	case limit:
+		return fmt.Sprintf("Smooth with up to %s%s", countOf(smooth), together)
+	}
+	return fmt.Sprintf("Smooth with %s%s", countOf(smooth), together)
+}
+
+func countOf(phones int) string {
+	if phones == 1 {
+		return "1 phone"
+	}
+	return fmt.Sprintf("%d phones", phones)
 }
 
 func freeDiskMB(dir string) (int, error) {
@@ -272,6 +322,7 @@ func (s *Server) feel(ctx context.Context, p *Phone) (time.Duration, int, error)
 	mu.Lock()
 	defer mu.Unlock()
 	response, fps := followed(frames, still, began, long)
+	sess.Press(ctx, device.Home) // the finger may have opened another page
 	if fps == 0 {
 		return 0, 0, errors.New("the picture did not follow the finger")
 	}

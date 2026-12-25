@@ -116,6 +116,9 @@ th { color: var(--soft); font-size: 13.5px; }
 .count { grid-row: 1 / span 2; grid-column: 2; display: flex; align-items: center; gap: 4px; }
 .count button { width: 40px; height: 40px; padding: 0; font-size: 20px; line-height: 1; }
 .count output { width: 44px; text-align: center; font-size: 24px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.size { display: inline-flex; align-items: center; gap: 4px; }
+.size button { width: 34px; height: 34px; padding: 0; font-size: 19px; line-height: 1; }
+.size output { min-width: 84px; text-align: center; font-variant-numeric: tabular-nums; }
 .next { display: flex; flex-wrap: wrap; gap: 6px 20px; align-items: center; padding: 14px 16px; margin-bottom: 14px; border-left: 6px solid var(--vis); background: var(--sheet); border-radius: 0 10px 10px 0; }
 .next div { flex: 1 1 320px; }
 .next p { margin: 0; }
@@ -283,8 +286,28 @@ function phonesPage() {
         for (const p of phones) { if (e.target.checked) chosen.add(p.name); else chosen.delete(p.name); tiles.get(p.name).check.checked = e.target.checked; }
         mark();
       } }), h('h3', {}, name)),
-      h('span', { className: 'soft' }, phones[0].role === name ? '' : phones[0].role)),
-    h('div', { className: 'crew' }, phones.map(tile))))];
+      h('span', { className: 'soft' }, phones[0].role === name ? '' : phones[0].role),
+      h('span', { className: 'gap' }), sizer(name, phones.length)),
+    h('div', { className: 'crew' }, phones.map(tile)))),
+    h('button', { onclick: () => show('setup', true) }, 'Add a group')];
+}
+
+// sizer adds phones to a group and takes them away. It waits for the last click
+// before it saves, so five clicks are one change.
+let resizing;
+function sizer(group, size) {
+  let n = size;
+  const shown = h('output', { 'aria-label': 'Number of phones in ' + group });
+  const by = d => h('button', { 'aria-label': (d > 0 ? 'Add a phone to ' : 'Remove the last phone of ') + group, title: d > 0 ? 'Add a phone' : 'Remove the last phone', onclick: () => {
+    n += d;
+    draw();
+    clearTimeout(resizing);
+    if (n !== size) resizing = setTimeout(() => api('resize', { group, count: n }).then(() => { if (n > size) toast(`${n - size === 1 ? 'One phone' : n - size + ' phones'} added to ${group}. Press Start to switch on what is off.`); }, e => { n = size; draw(); toast(e.message); }), 700);
+  } }, d > 0 ? '+' : '\u2212');
+  const less = by(-1), more = by(1), busy = state.jobs.length > 0;
+  const draw = () => { shown.textContent = n === 1 ? '1 phone' : n + ' phones'; less.disabled = busy || n <= 1; more.disabled = busy || n >= 50; };
+  draw();
+  return h('span', { className: 'size' }, less, shown, more);
 }
 
 const scriptLabel = s => s.replace(/\.yaml$/, '');
@@ -295,7 +318,7 @@ function tile(p) {
     check: h('input', { type: 'checkbox', checked: chosen.has(p.name), 'aria-label': 'Choose ' + p.name,
       onchange: e => { if (e.target.checked) chosen.add(p.name); else chosen.delete(p.name); mark(); } }),
   };
-  t.screen = h('button', { className: 'screen', title: 'Open ' + p.name, onclick: () => openPhone(p.name) }, t.text, t.img);
+  t.screen = h('button', { className: 'screen', title: 'Open ' + p.name, onclick: act(async () => { if (state.phones.find(q => q.name === p.name)?.state === 'off') await work('start', [p.name]); else openPhone(p.name); }) }, t.text, t.img);
   t.root = h('div', { className: 'phone' }, t.screen, h('div', { className: 'who' }, t.check, h('span', { title: p.name }, p.name)),
     h('small', { title: p.login }, p.login || 'no login'), h('small', {}, p.ip), t.note);
   tiles.set(p.name, t);
@@ -324,8 +347,8 @@ function updatePhones() {
     if (!t) continue;
     const on = up(p);
     t.root.className = 'phone' + (on ? ' ' + p.state : '') + (opened === p.name ? ' open' : '');
-    t.text.textContent = { on: 'On', off: 'Off', asleep: 'Asleep' }[p.state] ?? '';
-    t.screen.title = p.state === 'asleep' ? 'Asleep, so it does not keep the processor busy. It wakes when you open it or run something on it.' : 'Open ' + p.name;
+    t.text.textContent = { on: 'On', off: state.jobs.length ? 'Off' : 'Off. Click to start', asleep: 'Asleep' }[p.state] ?? '';
+    t.screen.title = p.state === 'asleep' ? 'Asleep, so it does not keep the processor busy. It wakes when you open it or run something on it.' : (on ? 'Open ' : 'Start ') + p.name;
     const bad = p.note.startsWith('FAILED');
     t.note.textContent = bad ? p.note.replace('FAILED: ', '') : p.note;
     t.note.title = p.note;
@@ -379,12 +402,16 @@ function closePhone() {
 
 let settings, built = [];
 const modelList = h('datalist', { id: 'models' }); // the iPhones that the installed iOS can be
-async function setupPage() {
+async function setupPage(adding) {
   [settings, built] = await Promise.all([api('settings'), api('built')]);
   if (!settings.apps.length) settings.apps.push({ name: '', iosId: '', iosPath: '', androidId: '', androidPath: '' });
+  if (adding) settings.groups.push(newGroup());
   drawSetup();
+  if (adding) { const name = [...document.querySelectorAll('.group-name')].at(-1); name.scrollIntoView({ block: 'center' }); name.focus(); }
   if (!modelList.children.length) modelList.append(...((await api('welcome')).ios.models ?? []).map(m => h('option', { value: m })));
 }
+
+const newGroup = () => ({ name: '', was: '', platform: settings.groups.at(-1)?.platform ?? 'ios', count: 2, google: true, push: false, app: settings.apps[0]?.name ?? '', script: '', accounts: [], shareAccount: false });
 
 // pasteLogins takes logins from a list or a spreadsheet, one on each line.
 function pasteLogins(g) {
@@ -443,7 +470,7 @@ function drawSetup() {
       h('div', { className: 'row' }, h('h3', {}, g.name || 'New group'), h('span', { style: 'flex:1' }),
         h('button', { className: 'risk', onclick: again(() => s.groups.splice(i, 1)) }, 'Remove group')),
       h('div', { className: 'fields' },
-        h('span', {}, 'Group'), h('div', { className: 'row' }, h('input', { value: g.name, placeholder: 'guards', onchange: e => { e.target.value = rename(g, e.target.value); } }),
+        h('span', {}, 'Group'), h('div', { className: 'row' }, h('input', { className: 'group-name', value: g.name, placeholder: 'guards', onchange: e => { e.target.value = rename(g, e.target.value); } }),
           h('input', { type: 'number', min: 1, max: 50, value: g.count, 'aria-label': 'Number of phones', oninput: e => { g.count = +e.target.value; } }), 'phones',
           pick(g.platform, [['ios', 'iPhone'], ['android', 'Android']], v => { g.platform = v; drawSetup(); }, { 'aria-label': 'Kind of phone' }),
           s.apps.length > 1 && pick(g.app, s.apps.map(a => [a.name, a.name]), v => { g.app = v; }, { 'aria-label': 'App' })),
@@ -460,7 +487,7 @@ function drawSetup() {
             h('button', { onclick: again(() => { g.paste = !g.paste; }) }, 'Paste a list'),
             h('label', {}, h('input', { type: 'checkbox', checked: g.shareAccount, onchange: e => { g.shareAccount = e.target.checked; } }), 'Phones may share a login')),
           g.paste && pasteLogins(g))))),
-    h('div', { className: 'bar' }, h('button', { onclick: again(() => s.groups.push({ name: '', was: '', platform: s.groups.at(-1)?.platform ?? 'ios', count: 2, google: true, push: false, app: s.apps[0]?.name ?? '', script: '', accounts: [], shareAccount: false })) }, 'Add group')),
+    h('div', { className: 'bar' }, h('button', { onclick: again(() => s.groups.push(newGroup())) }, 'Add group')),
     h('div', { className: 'card' }, h('h3', {}, 'Routines'),
       h('p', { className: 'soft' }, 'Several scripts in order. For example: guards clock in, then supervisors approve. Everyone in one step works at the same time.'),
       s.routines.map((r, i) => h('div', {},
@@ -556,15 +583,14 @@ function drawScripts(texts) {
 let speedShape = '';
 function updateSpeed() {
   const rows = state.speed ?? [];
-  const shape = JSON.stringify([rows, state.ready]);
+  const result = state.speed_result ?? {}, shape = JSON.stringify([rows, result, state.ready]);
   if (shape === speedShape) return;
   speedShape = shape;
-  const smooth = Math.max(0, ...rows.filter(r => !r.all && r.verdict === 'smooth').map(r => r.phones));
   $('main').replaceChildren(h('section', {}, h('h2', {}, 'How many phones stay smooth on this Mac?'),
     h('p', {}, 'This adds your phones one at a time. After each one it drags a finger over the first phone and measures how fast the picture follows, how busy the Mac is, and how much memory and disk are used. It stops before the Mac runs out of memory. Android phones that wait are asleep, as in daily use. At the end it uses all phones at the same moment.'),
     h('p', { className: 'soft' }, 'Close other heavy programs first, and keep the Mac on its charger. It takes about a minute for each phone.'),
     h('div', { className: 'bar' }, button('Start the speed test', () => work('speed'), { className: 'main', disabled: !state.ready })),
-    rows.length > 0 && h('div', { className: 'card' }, h('h3', {}, smooth ? `Smooth with up to ${smooth} ${smooth === 1 ? 'phone' : 'phones'} on` : 'Not smooth yet'),
+    rows.length > 0 && h('div', { className: 'card' }, h('h3', {}, result.headline), result.note && h('p', {}, result.note),
       h('table', {}, h('thead', {}, h('tr', {}, ['Phones on', 'Used by hand', 'Feels', 'Picture follows in', 'Pictures a second', 'Processor', 'Memory free', 'Disk used'].map(t => h('th', { scope: 'col' }, t)))),
         h('tbody', {}, rows.map(r => h('tr', {}, [r.phones, r.all ? 'all at once' : 'one', r.verdict, r.response_ms + ' ms', r.fps, r.cpu + '%', r.free_memory + '%', r.disk_mb + ' MB'].map(t => h('td', {}, String(t))))))))));
 }
@@ -589,12 +615,12 @@ function connectPage() {
 /* ---------- Frame ---------- */
 
 const TABS = { phones: 'Phones', scripts: 'Scripts', setup: 'Setup', speed: 'Speed test', ai: 'Connect AI' };
-function show(name) {
+function show(name, adding) {
   tab = name;
   rosterShape = speedShape = '';
   $('nav').replaceChildren(...Object.entries(TABS).map(([k, text]) => h('button', { 'aria-current': k === tab ? 'page' : 'false', onclick: () => show(k) }, text)));
   $('main').scrollTop = 0;
-  if (name === 'setup') setupPage().catch(e => { $('main').replaceChildren(h('p', {}, e.message)); });
+  if (name === 'setup') setupPage(adding).catch(e => { $('main').replaceChildren(h('p', {}, e.message)); });
   else if (name === 'scripts') drawScripts();
   else if (name === 'ai') connectPage();
   else update();
@@ -607,8 +633,8 @@ function update() {
   $('#problem').hidden = !state.problem;
   $('#problem').textContent = state.problem;
   updateWork();
-  const asleep = state.phones.filter(p => p.state === 'asleep').length;
-  $('#memory').textContent = state.free ? `${state.phones.filter(up).length} phones on${asleep ? `, ${asleep} of them asleep` : ''}, ${state.free}% memory free` : '';
+  const on = state.phones.filter(up).length, asleep = state.phones.filter(p => p.state === 'asleep').length;
+  $('#memory').textContent = state.free ? `${on === 1 ? '1 phone' : on + ' phones'} on${asleep ? `, ${asleep} of them asleep` : ''}, ${state.free}% memory free` : '';
   const log = $('#log'), bottom = log.scrollTop + log.clientHeight > log.scrollHeight - 30;
   const text = state.log.join('\n');
   if (log.textContent !== text) {

@@ -18,7 +18,7 @@ limits:
 
 ios:
   device: iPhone 17
-  keep: [web]                 # SimSlim services to leave on; add store for push
+  keep: [web]                 # SimSlim services to leave on; add store for push, widgets for widgets
 
 android:
   engine: emulator            # or redroid, see docs/android-containers.md

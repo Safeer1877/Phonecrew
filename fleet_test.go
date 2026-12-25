@@ -149,7 +149,7 @@ func TestWholeShift(t *testing.T) {
 	calls := r.calls()
 	for call, want := range map[string]int{
 		"simctl create": 1, "simctl clone": 3, // one master, three copies
-		"emulator -avd phonecrew": 3, "-read-only": 2,
+		"emulator -avd phonecrew": 4, "-read-only": 3, // one master, a try and two copies
 	} {
 		if n := strings.Count(calls, call); n != want {
 			t.Errorf("%s was called %d times, want %d", call, n, want)
@@ -278,6 +278,55 @@ func TestEmulatorProblems(t *testing.T) {
 	}
 }
 
+func TestOtherWaysToStart(t *testing.T) {
+	freezes := func(t *testing.T, r *rig, args string) {
+		r.must(os.WriteFile(filepath.Join(r.state, "freezes"), []byte(args), 0o600))
+	}
+	const setup = "android: {first_port: 5566%s}\ngroups: [{name: a, platform: android, count: 3, app: crew}]"
+	ctx := context.Background()
+
+	t.Run("one works", func(t *testing.T) {
+		r := newRig(t, fmt.Sprintf(setup, ""))
+		t.Cleanup(func() { r.Down(ctx, r.c.phones, true) })
+		freezes(t, r, "-gpu auto -feature QuickbootFileBacked")
+		r.must(r.Up(ctx, r.c.phones, false))
+		if out := r.out.String(); !strings.Contains(out, "Android Emulator 36.1.9.0 closed while starting: detected a hanging thread") ||
+			!strings.Contains(out, "This works. The difference: the processor draws") {
+			t.Errorf("did not tell what it did:\n%s", out)
+		}
+		if _, err := os.Stat(filepath.Join(r.c.dir, ".phonecrew", "logs", "phonecrew-try-1.log")); err != nil {
+			t.Error("the log of the failure is gone")
+		}
+		// The next start knows which way works.
+		r.must(r.Down(ctx, r.c.phones, false))
+		before := r.count("-gpu auto")
+		r.must(NewFleet(r.c, printTo(r.out)).devices["emulator"].Up(ctx, r.c.phones[0]))
+		if r.count("-gpu auto") != before || r.count("-gpu swiftshader_indirect -feature QuickbootFileBacked -read-only") != 5 {
+			t.Errorf("did not remember the way that works:\n%s", r.calls())
+		}
+	})
+	t.Run("only the copies freeze", func(t *testing.T) {
+		r := newRig(t, fmt.Sprintf(setup, ""))
+		t.Cleanup(func() { r.Down(ctx, r.c.phones, true) })
+		freezes(t, r, "-feature QuickbootFileBacked -read-only")
+		r.must(r.Up(ctx, r.c.phones, false))
+		if !strings.Contains(r.out.String(), "This works. The difference: every phone needs its own memory") {
+			t.Errorf("a master whose copies freeze was used:\n%s", r.out)
+		}
+	})
+	t.Run("none works", func(t *testing.T) {
+		r := newRig(t, fmt.Sprintf(setup, ", extra_args: [-gpu, host]"))
+		freezes(t, r, "-avd")
+		err := r.Up(ctx, r.c.phones, false)
+		if err == nil || !strings.Contains(err.Error(), "3 of 3 phones failed: ") || !strings.Contains(err.Error(), "None of the 2 ways") {
+			t.Errorf("error = %v", err)
+		}
+		if n := r.count("emulator -avd"); n != 2 {
+			t.Errorf("three phones tried %d times, want both ways once", n)
+		}
+	})
+}
+
 func TestContainers(t *testing.T) {
 	r := newRig(t, "android: {engine: redroid}\ngroups: [{name: a, platform: android, count: 2, app: crew, flow: clock-in.yaml}]")
 	ctx := context.Background()
@@ -311,9 +360,12 @@ func TestStuckScriptIsStopped(t *testing.T) {
 
 // Changing the fleet file while phones run must not lose track of them.
 func TestFleetFileChangesWhilePhonesRun(t *testing.T) {
-	for name, tc := range map[string]struct{ android, tool string }{
-		"emulators":  {"android: {avd: lite, first_port: 5562}", "-read-only"},
-		"containers": {"android: {engine: redroid}", "docker run"},
+	for name, tc := range map[string]struct {
+		android, tool string
+		starts        int
+	}{
+		"emulators":  {"android: {avd: lite, first_port: 5562}", "-read-only", 4},
+		"containers": {"android: {engine: redroid}", "docker run", 3},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newRig(t, tc.android+`
@@ -332,8 +384,8 @@ groups: [{name: a, platform: android, count: 2, app: crew}, {name: b, platform: 
 			r.Fleet = NewFleet(c, printTo(r.out))
 
 			r.must(r.Up(ctx, c.phones, false))
-			if n := strings.Count(r.calls(), tc.tool); n != 3 {
-				t.Errorf("Android phones were started %d times, want 3", n)
+			if n := strings.Count(r.calls(), tc.tool); n != tc.starts { // the first copy of an emulator is only a try
+				t.Errorf("Android phones were started %d times, want %d", n, tc.starts)
 			}
 			old, err := r.leftovers(ctx)
 			r.must(err)

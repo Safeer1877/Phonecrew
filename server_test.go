@@ -337,7 +337,7 @@ func TestPhonesFollowTheSetup(t *testing.T) {
 	}
 	d.must(d.s.scripts.Save("clock-in.yaml", "appId: x\n---\n- back\n"))
 	d.must(d.finish(request{Action: "run", Script: "clock-in.yaml"}))
-	if len(d.visits) != 3 || d.count("simctl clone") != 2 || d.count("emulator -avd") != 2 {
+	if len(d.visits) != 3 || d.count("simctl clone") != 2 || d.count("emulator -avd") != 3 {
 		t.Errorf("not the same phones: %d visits\n%s", len(d.visits), d.calls())
 	}
 
@@ -538,7 +538,7 @@ func TestSpeedTest(t *testing.T) {
 			t.Errorf("%s", r)
 		}
 	}
-	if !strings.Contains(d.s.log.of(d.s.lastID, 0), "Result: smooth with up to 3 phones on. With all 3 used at the same moment it was smooth.") {
+	if !strings.Contains(d.s.log.of(d.s.lastID, 0), "Result: Smooth with 3 phones, and smooth with all of them used at the same moment. All phones in the setup fit.") {
 		t.Errorf("no result:\n%s", d.s.log.of(d.s.lastID, 0))
 	}
 	// Too little memory for another phone ends the test instead of failing it.
@@ -547,6 +547,39 @@ func TestSpeedTest(t *testing.T) {
 	d.must(d.finish(request{Action: "speed"}))
 	if !strings.Contains(d.s.log.of(d.s.lastID, 0), "Stopped: another phone would not fit in memory.") {
 		t.Errorf("did not stop:\n%s", d.s.log.of(d.s.lastID, 0))
+	}
+}
+
+func TestSpeedTestWithoutAndroid(t *testing.T) {
+	d := newDesk(t, crewOfThree)
+	d.must(os.WriteFile(filepath.Join(d.state, "freezes"), []byte("-avd"), 0o600))
+	d.must(d.finish(request{Action: "speed"}))
+	got := d.s.state()
+	if want := "Smooth with 2 phones, and smooth with all of them used at the same moment"; got.Result.Headline != want {
+		t.Errorf("headline %q, want %q", got.Result.Headline, want)
+	}
+	if !strings.Contains(got.Result.Note, "The limit is still open: ") || !strings.Contains(got.Result.Note, " did not start") {
+		t.Errorf("note %q", got.Result.Note)
+	}
+	slow := []SpeedRow{{Phones: 1, Verdict: "smooth"}, {Phones: 2, Verdict: "slow"}}
+	if got := speedHeadline(slow); got != "Smooth with up to 1 phone" {
+		t.Errorf("headline %q", got)
+	}
+}
+
+func TestResize(t *testing.T) {
+	d := newDesk(t, "groups: [{name: guards, platform: ios, count: 1, app: crew}]")
+	d.ask("/api/resize", map[string]any{"group": "guards", "count": 3})
+	if n := len(d.s.state().Phones); n != 3 {
+		t.Errorf("%d phones after adding two", n)
+	}
+	d.must(d.finish(request{Action: "start"}))
+	d.ask("/api/resize", map[string]any{"group": "guards", "count": 1})
+	if n := len(d.s.state().Phones); n != 1 {
+		t.Errorf("%d phones after removing two", n)
+	}
+	if code, out := d.call("POST", "/api/resize", map[string]any{"group": "nobody", "count": 1}, nil); code == http.StatusOK {
+		t.Errorf("changed a group that isn't there: %s", out)
 	}
 }
 

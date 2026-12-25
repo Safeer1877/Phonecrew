@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
@@ -256,11 +257,11 @@ func (d *emulatorDevice) Up(ctx context.Context, p *Phone) error {
 	}
 	var exited <-chan struct{}
 	if !on {
-		err := d.master(ctx, p.Slot)
+		w, err := d.master(ctx, p.Slot)
 		if err != nil {
 			return err
 		}
-		if n, exited, err = d.start(name, p.Slot, "-read-only"); err != nil {
+		if n, exited, err = d.start(name, p.Slot, w, "-read-only"); err != nil {
 			return err
 		}
 	}
@@ -315,11 +316,18 @@ func (d *emulatorDevice) booted(ctx context.Context, name string, port int, exit
 	return waitFor(ctx, "starting Android", bootLimit, func() (bool, error) {
 		select {
 		case <-exited:
-			return false, fmt.Errorf("the emulator closed while starting: %s (more in %s)", emulatorProblem(d.logFile(name)), d.logFile(name))
+			return false, &closedError{emulatorProblem(d.logFile(name)), d.logFile(name)}
 		default:
 			return adbReady(ctx, emulatorSerial(port)), nil
 		}
 	})
+}
+
+// closedError tells that an emulator closed before Android had started.
+type closedError struct{ problem, log string }
+
+func (e *closedError) Error() string {
+	return fmt.Sprintf("the emulator closed while starting: %s (more in %s)", e.problem, e.log)
 }
 
 // emulatorProblem finds the first complaint in an emulator's log, or its last line.
@@ -336,18 +344,62 @@ func emulatorProblem(file string) string {
 	return lines[len(lines)-1]
 }
 
+var emulatorVersionRE = regexp.MustCompile(`Android emulator version (\d[\d.]*\d)`)
+
+// emulatorVersion reads the version from an emulator's log.
+func emulatorVersion(file string) string {
+	data, _ := os.ReadFile(file)
+	if v := emulatorVersionRE.FindSubmatch(data); v != nil {
+		return "Android Emulator " + string(v[1])
+	}
+	return "The Android Emulator"
+}
+
 func (d *emulatorDevice) logFile(name string) string {
 	return filepath.Join(d.c.dir, ".phonecrew", "logs", name+".log")
 }
 
 // emulatorFeatures changes what Google's emulator does by default.
-//   - QuickbootFileBacked lets copies share the memory of the saved master, and
-//     use more only for what they change. Google switches it off with the words
-//     "stability issues"; if phones crash, android.extra_args can do the same.
 //   - Without WiFiPacketStream each phone gets its own Wi-Fi. With it, all copies
 //     join one network as the same phone, and only one of them gets through.
 //   - Bluetooth and Uwb would start one more program and serve no test here.
-var emulatorFeatures = []string{"-feature", "QuickbootFileBacked", "-feature", "-WiFiPacketStream", "-feature", "-BluetoothEmulation", "-feature", "-Uwb"}
+var emulatorFeatures = []string{"-feature", "-WiFiPacketStream", "-feature", "-BluetoothEmulation", "-feature", "-Uwb"}
+
+// sharedMemory lets copies share the memory of the saved master, and use more
+// only for what they change. Google switches it off with the words "stability
+// issues".
+const sharedMemory = "QuickbootFileBacked"
+
+// A way is one of the ways to start the emulator. The master and its copies must
+// use the same one.
+type way struct {
+	args  []string
+	costs string // compared to the first way, for people
+}
+
+// ways lists them, lightest first. Which ones work depends on the version of the
+// emulator, on the computer's system and on its graphics chip, so the first
+// start tries them in this order (see master).
+func (d *emulatorDevice) ways() []way {
+	chip := "auto"
+	if runtime.GOOS == "darwin" {
+		// Without a window the emulator would draw with the processor, which is
+		// several times slower than the Mac's graphics chip.
+		chip = "host"
+	}
+	const processor = "swiftshader_indirect"
+	const draws, own = "the processor draws the screens, which is slower", "every phone needs its own memory, so fewer fit"
+	ways := []way{
+		{[]string{"-gpu", chip, "-feature", sharedMemory}, ""},
+		{[]string{"-gpu", processor, "-feature", sharedMemory}, draws},
+		{[]string{"-gpu", chip, "-feature", "-" + sharedMemory}, own},
+		{[]string{"-gpu", processor, "-feature", "-" + sharedMemory}, draws + ", and " + own},
+	}
+	// The setup may have chosen already.
+	return slices.DeleteFunc(ways, func(w way) bool {
+		return slices.Contains(d.c.Android.ExtraArgs, "-gpu") && w.args[1] == processor
+	})
+}
 
 // lastPort is the last one where Android's own tools look for emulators.
 const lastPort = 5584
@@ -384,7 +436,7 @@ func (d *emulatorDevice) freePort(slot int) (int, error) {
 
 // start opens an emulator on the master, and returns a channel that closes
 // when the emulator does.
-func (d *emulatorDevice) start(name string, slot int, more ...string) (n note, exited <-chan struct{}, err error) {
+func (d *emulatorDevice) start(name string, slot int, w way, more ...string) (n note, exited <-chan struct{}, err error) {
 	d.opening.Lock() // so two phones never pick the same port
 	defer d.opening.Unlock()
 	port, err := d.freePort(slot)
@@ -392,18 +444,13 @@ func (d *emulatorDevice) start(name string, slot int, more ...string) (n note, e
 		return note{}, nil, err
 	}
 	a := d.c.Android
-	args := slices.Concat([]string{"-avd", masterAVD, "-port", strconv.Itoa(port), "-no-audio", "-no-boot-anim", "-no-metrics"}, emulatorFeatures, more)
+	args := slices.Concat([]string{"-avd", masterAVD, "-port", strconv.Itoa(port), "-no-audio", "-no-boot-anim", "-no-metrics"}, emulatorFeatures, w.args, more)
 	if a.MemoryMB < 2560 {
 		// Without this, the emulator quietly raises small sizes to 2560 MB.
 		args = append(args, "-lowram")
 	}
 	if !a.Show {
 		args = append(args, "-no-window")
-	}
-	if runtime.GOOS == "darwin" {
-		// Without a window the emulator would draw with the processor, which is
-		// several times slower than the Mac's graphics chip.
-		args = append(args, "-gpu", "host")
 	}
 	for _, f := range []string{d.logFile(name), d.noteFile(name)} {
 		if err := os.MkdirAll(filepath.Dir(f), 0o700); err != nil {

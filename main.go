@@ -19,7 +19,7 @@ import (
 	"syscall"
 )
 
-const version = "1.0.2"
+const version = "1.0.3"
 
 const usage = `phonecrew runs many light test phones at once.
 

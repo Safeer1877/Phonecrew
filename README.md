@@ -8,11 +8,11 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.0.2.dmg"><img src="docs/images/download.png" width="260" alt="Download for Mac"></a>
+  <a href="https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.0.3.dmg"><img src="docs/images/download.png" width="260" alt="Download for Mac"></a>
 </p>
 
 <p align="center">
-  <sub>Version 1.0.2, 82 MB. Needs a Mac with Apple silicon and macOS 15 or newer.</sub>
+  <sub>Version 1.0.3, 82 MB. Needs a Mac with Apple silicon and macOS 15 or newer.</sub>
 </p>
 
 <p align="center">
@@ -80,7 +80,7 @@ Claude, ChatGPT and other AI apps can start, watch and use the phones.
 
 ## Get started
 
-1. **Install.** [Download Phonecrew](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.0.2.dmg), open the file, and drag Phonecrew onto
+1. **Install.** [Download Phonecrew](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.0.3.dmg), open the file, and drag Phonecrew onto
    the **Applications** folder.
 2. **Open.** Phonecrew appears in your browser.
 3. **Start.** Choose how many iPhones and Android phones you want, and press
@@ -125,8 +125,9 @@ Pick the steps, try them on one phone, and play them on all of them.
 
 ### Set up your team
 
-Make a group for each role. Choose its kind of phone and its script, and paste its
-logins from a list.
+Make a group for each role. The **+** and **−** on the Phones page add and remove
+phones. In **Setup**, choose the kind of phone and the script of a group, and paste
+its logins from a list.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/setup-dark.png">
@@ -158,10 +159,9 @@ The AI never sees the passwords. It can switch phones off, but not delete them.
 
 | | Status | |
 | --- | --- | --- |
-| **Install on a Mac** | ✅&nbsp;Works | Version 1.0.1 installed and its page opened on a real Mac. |
-| **Phones on that Mac** | 🟡&nbsp;Waiting | None has started there yet. A memory check was too strict, which 1.0.2 fixes. |
-| **iPhones** | ✅&nbsp;Tested | An earlier version passed a full test with 3 real simulators: copies, live screen, copied touches, scripts and AI control. |
-| **Android** | 🟡&nbsp;Partly | Shared memory, fast starts and sleep were measured on a real emulator on Linux. The finished program has not passed its full emulator test. |
+| **Install on a Mac** | ✅&nbsp;Works | Installed and opened on a 2021 MacBook Pro. |
+| **iPhones** | ✅&nbsp;Works | One runs smoothly on that Mac: the picture follows a finger in 55 ms, at 55 pictures a second. An earlier version passed a full test with 3 simulators. |
+| **Android** | 🟡&nbsp;Not&nbsp;yet | On that Mac, Google's emulator froze while starting. Version 1.0.3 then tries other ways to start it, which is not confirmed on a Mac yet. |
 | **10 to 15 phones** | 🟡&nbsp;Not&nbsp;yet | Tried only with stand-ins. Never more than 3 real phones at once. |
 | **Google sign-in, ChatGPT** | 🟡&nbsp;Not&nbsp;yet | Built, but nobody has tried them. |
 

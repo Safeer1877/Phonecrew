@@ -45,23 +45,24 @@ type Server struct {
 
 	refreshing sync.Mutex // so an older answer never replaces a newer one
 
-	mu       sync.Mutex
-	c        *Config // nil until the setup is complete
-	fleet    *Fleet
-	relay    *Relay
-	changing bool   // another setup is being put in place
-	problem  string // why there is no usable setup, or no relay
-	noRelay  bool   // another program has its ports, maybe an older version that is still closing
-	trouble  string // why the phones' states can't be read
-	jobs     []*job // going on now
-	last     *job   // the one that ended last
-	lastID   int
-	speed    []SpeedRow // of the latest speed test
-	states   map[string]State
-	free     int       // percent of memory
-	removed  int       // phones that exist but are no longer in the setup
-	fresh    time.Time // when states was read
-	watched  time.Time // when a page last asked for the state
+	mu        sync.Mutex
+	c         *Config // nil until the setup is complete
+	fleet     *Fleet
+	relay     *Relay
+	changing  bool   // another setup is being put in place
+	problem   string // why there is no usable setup, or no relay
+	noRelay   bool   // another program has its ports, maybe an older version that is still closing
+	trouble   string // why the phones' states can't be read
+	jobs      []*job // going on now
+	last      *job   // the one that ended last
+	lastID    int
+	speed     []SpeedRow // of the latest speed test
+	speedNote string
+	states    map[string]State
+	free      int       // percent of memory
+	removed   int       // phones that exist but are no longer in the setup
+	fresh     time.Time // when states was read
+	watched   time.Time // when a page last asked for the state
 }
 
 func NewServer(ctx context.Context, file string, port int) (*Server, error) {
@@ -228,6 +229,12 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("GET /api/welcome", func(w http.ResponseWriter, r *http.Request) { reply(w, readiness(r.Context()), nil) })
 	mux.HandleFunc("GET /api/built", func(w http.ResponseWriter, _ *http.Request) { reply(w, builtApps(), nil) })
 	post(mux, "/api/settings", func(_ context.Context, in Settings) (any, error) { return nil, s.save(in) })
+	post(mux, "/api/resize", func(_ context.Context, in struct {
+		Group string
+		Count int
+	}) (any, error) {
+		return nil, s.resize(in.Group, in.Count)
+	})
 	post(mux, "/api/scripts", func(_ context.Context, in scriptInput) (any, error) {
 		defer s.news.happened()
 		return nil, s.saveScript(in)
@@ -371,6 +378,7 @@ type stateReply struct {
 	Free     int          `json:"free"`
 	Removed  int          `json:"removed"` // phones that exist but are no longer in the setup
 	Speed    []SpeedRow   `json:"speed"`
+	Result   SpeedResult  `json:"speed_result"`
 	Connect  connectInfo  `json:"connect"`
 }
 
@@ -416,6 +424,7 @@ func (s *Server) state() stateReply {
 	defer s.mu.Unlock()
 	out := stateReply{Version: version, Ready: s.c != nil, Problem: cmp.Or(s.problem, s.trouble), Phones: []phoneState{}, Scripts: scripts,
 		Routines: []string{}, Jobs: []jobState{}, Log: s.log.tail(200), Free: s.free, Removed: s.removed, Speed: slices.Clone(s.speed),
+		Result:  SpeedResult{speedHeadline(s.speed), s.speedNote},
 		Connect: connectInfo{program, s.file}}
 	if err != nil && out.Problem == "" {
 		out.Problem = err.Error()
@@ -477,6 +486,20 @@ func (s *Server) save(in Settings) error {
 	s.use(c, nil)
 	s.offRemoved()
 	return nil
+}
+
+// resize changes how many phones a group has.
+func (s *Server) resize(group string, count int) error {
+	in, err := s.settings()
+	if err != nil {
+		return err
+	}
+	i := slices.IndexFunc(in.Groups, func(g GroupSetting) bool { return g.Name == group })
+	if i < 0 {
+		return fmt.Errorf("there is no group called %s", group)
+	}
+	in.Groups[i].Count = count
+	return s.save(in)
 }
 
 // offRemoved begins to switch off phones that a new setup left out. Trouble

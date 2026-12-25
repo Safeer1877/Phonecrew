@@ -5,6 +5,10 @@
 - **Android:** any APK that supports ARM phones, also a downloaded one. Android
   phones with Google services start fresh each time.
 
+- **Widgets** on iPhones show as white boxes, because the service that draws them
+  is off to save memory. If your app has a widget or a Live Activity, set
+  `ios: {keep: [web, widgets]}` in `fleet.yaml`.
+
 ## Separate IPs
 
 Each phone talks to its own port on your Mac. phonecrew passes the request to
