@@ -1,0 +1,11 @@
+name: Measure cloned iPhones
+on: {push: {branches: [spike-iphone]}}
+permissions: {contents: read}
+jobs:
+  measure:
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - run: brew install mobai-app/tap/simslim
+      - run: bash spike.sh
