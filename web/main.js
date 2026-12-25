@@ -1,0 +1,97 @@
+// The frame around the pages: where to go, what is going on, and the keyboard.
+
+import { $, h, act, ask, icon, many } from './dom.js';
+import { state, api, isOn, onNews, refresh, follow, leave } from './store.js';
+import { closePhone, checkPanel, onPanel, opened } from './panel.js';
+import { phonesPage, updatePhones, choose, chosen } from './phones.js';
+import { load, teamPage, appPage } from './setup.js';
+import { scriptsPage, openScript } from './scripts.js';
+import { activityPage, updateActivity, unseen, sawAll } from './activity.js';
+import { speedPage, updateSpeed } from './speed.js';
+import { connectPage } from './connect.js';
+import { welcomePage } from './welcome.js';
+import { tourOnce } from './tour.js';
+import { find } from './finder.js';
+
+// In the order of a day: use the phones, give them jobs, see what happened. Then
+// what changes now and then, and what is done once.
+const TABS = {
+  phones: ['Phones', 'phones'], scripts: ['Scripts', 'scripts'], activity: ['Activity', 'activity'],
+  team: ['Team', 'team'], app: ['App', 'app'], speed: ['Speed test', 'speed'], ai: ['Connect AI', 'ai'],
+};
+const FIRST_OF_PART = ['team', 'speed'];
+let tab = 'phones';
+
+function go(name, how) {
+  tab = name;
+  $('main').className = '';
+  $('main').scrollTop = 0;
+  const pages = { phones: () => state.ready ? phonesPage(go) : welcomePage(), activity: activityPage, speed: speedPage, ai: connectPage,
+    team: () => load().then(() => teamPage(how)), app: () => load().then(appPage), scripts: () => load().then(() => how?.add ? openScript() : scriptsPage()) };
+  Promise.resolve(pages[name]()).catch(e => $('main').replaceChildren(h('p', {}, e.message)));
+  drawSide();
+}
+
+let sideShape = '';
+function drawSide() {
+  if (tab === 'activity') sawAll();
+  const on = state.phones.filter(isOn).length, bad = unseen(), marks = { phones: on ? String(on) : '', activity: bad ? String(bad) : '' };
+  const next = JSON.stringify([tab, marks, state.ready]);
+  if (next === sideShape) return;
+  sideShape = next;
+  $('nav').replaceChildren(...Object.entries(TABS).flatMap(([k, [text, sign]]) => [
+    FIRST_OF_PART.includes(k) && h('hr'),
+    h('button', { type: 'button', title: text, 'aria-current': k === tab ? 'page' : 'false', disabled: !state.ready && k !== 'phones' && k !== 'app', onclick: () => go(k) }, icon(sign), h('span', {}, text),
+      marks[k] && h('small', { className: k === 'activity' ? 'bad' : '', title: k === 'activity' ? many(bad, 'new problem') : many(on, 'phone') + ' on' }, marks[k])),
+  ]).filter(Boolean));
+}
+
+let wasReady = null;
+function update() {
+  if (wasReady !== null && wasReady !== state.ready && tab === 'phones') go('phones');
+  wasReady = state.ready;
+  $('#problem').hidden = !state.problem;
+  $('#problem').textContent = state.problem ?? '';
+  $('#find').disabled = !state.ready;
+  $('#memory').hidden = !state.free;
+  $('#memory span').textContent = `${state.free}% memory free`;
+  $('.meter').className = 'meter' + (state.free < 20 ? ' low' : '');
+  $('.meter i').style.transform = `scaleX(${(state.free || 0) / 100})`;
+  checkPanel();
+  updatePhones(go);
+  if (tab === 'activity') updateActivity();
+  if (tab === 'speed') updateSpeed();
+  drawSide();
+  if (tab === 'phones' && state.ready) tourOnce();
+}
+onNews(update);
+onPanel(() => updatePhones(go));
+
+$('#find').append(icon('find'), h('span', {}, 'Find anything'), h('span', { className: 'gap' }), h('kbd', {}, '\u2318K'));
+$('#find').addEventListener('click', () => find(go, TABS));
+$('#quit').append(icon('quit'), h('span', {}, 'Quit'));
+$('#quit').addEventListener('click', act(async () => {
+  const on = state.phones.filter(isOn).length;
+  if (on && !await ask({ title: 'Quit Phonecrew?', text: `${many(on, 'phone')} ${on === 1 ? 'is' : 'are'} still on, and will stay on and use memory. To save it, cancel and switch them off first.`, ok: 'Quit anyway' })) return;
+  await api('quit', {});
+  leave();
+  closePhone();
+  document.body.replaceChildren(h('main', { style: 'grid-column:1/-1' }, h('div', { className: 'hello' }, h('h1', {}, 'Phonecrew is closed'), h('p', {}, 'You can close this tab. Open Phonecrew again to go on.'))));
+}));
+
+document.addEventListener('keydown', e => {
+  const typing = e.target.closest?.('input:not([type=checkbox]), select, textarea, dialog');
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); if (state.ready) find(go, TABS); return; }
+  if (typing || document.querySelector('dialog[open], #tour') || tab !== 'phones') return;
+  if (e.key === 'Escape') { if (chosen.size) choose([]); else if (opened) closePhone(); }
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'a') { e.preventDefault(); choose(state.phones.map(p => p.name)); }
+});
+addEventListener('beforeunload', e => { if (!$('#unsaved')?.hidden) e.preventDefault(); });
+
+refresh().catch(() => {}).then(() => {
+  go('phones');
+  follow(() => {
+    $('#problem').hidden = false;
+    $('#problem').textContent = 'Phonecrew is not running. Open Phonecrew again, then reload this page.';
+  });
+});

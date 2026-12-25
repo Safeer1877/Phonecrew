@@ -8,11 +8,11 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.0.4.dmg"><img src="docs/images/download.png" width="260" alt="Download for Mac"></a>
+  <a href="https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.1.0.dmg"><img src="docs/images/download.png" width="260" alt="Download for Mac"></a>
 </p>
 
 <p align="center">
-  <sub>Version 1.0.4, 82 MB. Needs a Mac with Apple silicon and macOS 15 or newer.</sub>
+  <sub>Version 1.1.0, 82 MB. Needs a Mac with Apple silicon and macOS 15 or newer.</sub>
 </p>
 
 <p align="center">
@@ -27,7 +27,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/demo-dark.gif">
-  <img src="docs/images/demo-light.gif" alt="Demo: one guard's phone is used by hand while three others copy it, then all 15 phones play their own script">
+  <img src="docs/images/demo-light.gif" alt="Demo: four guards are chosen with one drag, one phone is used by hand while the other three do the same, then all 15 phones play their own script">
 </picture>
 
 <p align="center">
@@ -46,7 +46,7 @@ login and place. Phonecrew puts the whole team on your screen.
 <td width="33%" valign="top">
 <img src="docs/images/icon-copy.svg" width="46" alt=""><br><br>
 <b>Use one, move many</b><br>
-Tap on one phone and the others copy you. Each one types its own login.
+Tap on one phone, and the others press the same button on their own screens. Each one types its own login.
 </td>
 <td width="33%" valign="top">
 <img src="docs/images/icon-script.svg" width="46" alt=""><br><br>
@@ -80,7 +80,7 @@ Claude, ChatGPT and other AI apps can start, watch and use the phones.
 
 ## Get started
 
-1. **Install.** [Download Phonecrew](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.0.4.dmg), open the file, and drag Phonecrew onto
+1. **Install.** [Download Phonecrew](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.1.0.dmg), open the file, and drag Phonecrew onto
    the **Applications** folder.
 2. **Open.** Phonecrew appears in your browser.
 3. **Start.** Choose how many iPhones and Android phones you want, and press
@@ -104,14 +104,16 @@ simulator build. [Prepare your app](docs/your-app.md) explains both.
 
 ## A look around
 
-### Watch and use every phone
+### One phone moves them all
 
-Click a phone to use it by hand, and choose who copies your touches. Here, all
-guards signed in and clocked in together, each as someone else.
+Drag over the phones you want, then use one of them. The others look for the same
+button on their own screens, wait for it, and scroll to the same place. A phone that
+can't keep up, for example because something popped up on it, turns red and says
+why. **Catch up** repeats on it what you did since the app or link was opened.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/phones-dark.png">
-  <img src="docs/images/phones-light.png" alt="The Phones page, with one guard's phone open and the other guards copying it">
+  <img src="docs/images/phones-light.png" alt="The Phones page. One guard's phone is open, two guards do the same, and a manager's phone is marked as behind">
 </picture>
 
 ### Build a script once, play it everywhere
@@ -125,9 +127,9 @@ Pick the steps, try them on one phone, and play them on all of them.
 
 ### Set up your team
 
-Make a group for each role. The **+** and **−** on the Phones page add and remove
-phones. In **Setup**, choose the kind of phone and the script of a group, and paste
-its logins from a list.
+Make a group for each role on the **Team** page, choose the kind of phone and the
+script, and paste its logins from a list. The **+** and **−** next to a group on
+the Phones page add and remove phones.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/setup-dark.png">
@@ -160,7 +162,8 @@ The AI never sees the passwords. It can switch phones off, but not delete them.
 | | Status | |
 | --- | --- | --- |
 | **Install on a Mac** | ✅&nbsp;Works | Installed and opened on a 2021 MacBook Pro. |
-| **iPhones** | ✅&nbsp;Works | Five run together on that Mac, each new one ready in 18 seconds. With one on, the picture follows a finger in 55 ms, at 55 pictures a second. An earlier version passed a full test with 3 simulators. |
+| **iPhones** | ✅&nbsp;Works | Five run together on that Mac, each new one ready in 18 seconds. With all five in use at the same moment, the picture follows a finger in 79 ms, at 45 pictures a second. That took 64% of the processor, and 53% of the memory stayed free. |
+| **One phone moves them all** | 🟡&nbsp;Not&nbsp;yet | Tried with 15 real web pages in browsers that stood in for phones: all ended with exactly the same taps. The new way is not confirmed on real iPhones yet. |
 | **Android** | 🟡&nbsp;Not&nbsp;yet | On that Mac, Google's emulator froze while starting. Version 1.0.3 then tries other ways to start it, which is not confirmed on a Mac yet. |
 | **10 to 15 phones** | 🟡&nbsp;Not&nbsp;yet | Tried only with stand-ins. Never more than 5 real phones at once. |
 | **Google sign-in, ChatGPT** | 🟡&nbsp;Not&nbsp;yet | Built, but nobody has tried them. |
@@ -179,7 +182,7 @@ work at the same moment share one processor.
 - **Waiting costs little.** Android keeps the processor busy even when nobody uses
   it, so an Android phone with Google services falls asleep after 3 minutes
   without use, and wakes when you open it or run something on it. While it sleeps
-  it gets no push messages. Change this under **Setup, More options**.
+  it gets no push messages. Change this under **App, More options**.
 - **It protects your Mac.** Phones start a few at a time. Before each one it
   checks the memory, and it adds none when less than 20% is free or macOS says it
   is about to run out.
@@ -214,7 +217,22 @@ Close apps you don't need, such as browser windows with many tabs, and press **S
 <summary><b>A phone fails</b></summary>
 <br>
 
-The reason is in red under the phone. The arrow at the bottom left opens the full log.
+The reason is in red under the phone. The **Activity** tab shows what each job did, and copies the full log.
+
+</details>
+
+<details>
+<summary><b>A phone falls behind the others</b></summary>
+<br>
+
+Before iPhones start, Phonecrew turns off autocorrection and the offer to save
+passwords, and gives your app its permissions, so fewer questions pop up. It also
+answers common English questions, such as the one about notifications. For anything
+else, press **Help it**, close it by hand, and go back to all phones with one press.
+
+**Catch up** does everything again since the app or link was opened, so use it with
+test data only. It can't undo something: a switch that is already on would be
+turned off.
 
 </details>
 
@@ -238,8 +256,8 @@ an AI that you connect sees what is on the screens.
 
 - **To update,** drag the newer Phonecrew onto Applications and open it. Your setup
   is kept.
-- **To free disk space,** press **Delete all phones and masters** at the end of the
-  **Setup** tab. Your own simulators and Android Studio phones are never touched.
+- **To free disk space,** press **Delete all phones** at the end of the
+  **App** tab. Your own simulators and Android Studio phones are never touched.
   Reports of old runs are in `Phonecrew/.phonecrew/reports`; delete them when you like.
 - **To remove it,** delete all phones as above, press **Quit**, and delete Phonecrew,
   the **Phonecrew** folder in your home folder, and
@@ -272,7 +290,7 @@ program, and keeps everything, your setup too, inside that folder.
 <summary><b>Tests</b></summary>
 <br>
 
-- `go test -race ./...` checks the program's logic in under a minute, with
+- `go test -race ./...` checks the program's logic in about two minutes, with
   stand-ins for the phone tools. It runs on every push.
 - `e2e/check.sh iphone`, `emulator` or `containers` runs the whole cycle on real
   simulated phones, with a small app and backend made for it. GitHub can do this

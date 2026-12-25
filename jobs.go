@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 )
 
 // request asks for work on some phones. Only is empty for all of them.
@@ -30,6 +31,7 @@ type job struct {
 	work   func(context.Context, *Fleet) error
 	cancel context.CancelFunc
 	began  int // where its part of the log begins
+	since  time.Time
 	done   chan struct{}
 	err    error // set when done is closed
 }
@@ -81,6 +83,7 @@ func (s *Server) begin(j *job) {
 	ctx, cancel := context.WithCancel(s.base)
 	s.lastID++
 	j.ID, j.cancel, j.done, j.began = s.lastID, cancel, make(chan struct{}), s.log.count()
+	j.since = time.Now()
 	s.jobs = append(s.jobs, j)
 	go s.do(ctx, j, s.fleet)
 }
@@ -96,10 +99,13 @@ func (s *Server) do(ctx context.Context, j *job, f *Fleet) {
 		}
 	}))
 	j.cancel()
+	result := "done"
 	switch {
 	case errors.Is(j.err, context.Canceled):
+		result = "stopped"
 		say(nil, "Stopped: "+j.Name)
 	case j.err != nil:
+		result = "failed"
 		say(nil, "Problem: "+j.err.Error())
 	default:
 		say(nil, "Done: "+j.Name)
@@ -108,9 +114,19 @@ func (s *Server) do(ctx context.Context, j *job, f *Fleet) {
 	s.mu.Lock()
 	s.jobs = slices.DeleteFunc(s.jobs, func(other *job) bool { return other == j })
 	s.last = j
+	s.past = slices.Insert(s.past, 0, pastJob{s.describeJob(j), time.Now(), result})
+	s.past = s.past[:min(len(s.past), 50)]
 	s.mu.Unlock()
 	close(j.done)
 	s.news.happened()
+}
+
+func (s *Server) describeJob(j *job) jobState {
+	out := jobState{ID: j.ID, Name: j.Name, News: s.log.latest(j.ID), Phones: []string{}, Began: j.since}
+	for _, p := range j.phones {
+		out.Phones = append(out.Phones, p.Name)
+	}
+	return out
 }
 
 // cancel stops one job, or all of them for 0.
@@ -127,7 +143,9 @@ func (s *Server) cancel(id int) {
 // plan turns a request into a job. It only thinks: commands run in the job.
 func (s *Server) plan(in request, phones []*Phone) (*job, error) {
 	who := "all phones"
-	if len(in.Only) > 0 {
+	if n := len(in.Only); n > 3 {
+		who = countOf(n)
+	} else if n > 0 {
 		who = strings.Join(in.Only, ", ")
 	}
 	j := &job{phones: phones}
@@ -191,7 +209,18 @@ func (s *Server) plan(in request, phones []*Phone) (*job, error) {
 			words = append(words, link)
 		}
 		j.Name = map[string]string{"launch": "Opening the app on ", "install": "Installing the app on ", "open": "Opening a link on "}[in.Action] + who
-		j.work = func(ctx context.Context, f *Fleet) error { return do(ctx, f, phones, words) }
+		j.work = func(ctx context.Context, f *Fleet) error {
+			err := do(ctx, f, phones, words)
+			if in.Action != "install" {
+				s.live.fresh(phones, j.Name, func(ctx context.Context, phone string) error {
+					if p := s.config().phone(phone); p != nil {
+						return do(ctx, f, []*Phone{p}, words)
+					}
+					return errNotRunning
+				})
+			}
+			return err
+		}
 	default:
 		return nil, fmt.Errorf("unknown action %q", in.Action)
 	}

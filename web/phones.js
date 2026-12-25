@@ -1,0 +1,291 @@
+// The Phones page: every phone on one floor, and one desk to control them from.
+//
+// Click a phone to use it. To choose several, press their ticks, Shift-click, or
+// drag over them, and then click one of them: it leads, and the others do the
+// same. The desk below always says whom its buttons are about: the chosen
+// phones, or everyone.
+
+import { $, h, act, ask, button, counter, icon, many, pick, pickone, toast } from './dom.js';
+import { state, api, work, isOn, phone, jobOf, scriptLabel, left } from './store.js';
+import { opened, openPhone, together, copies, behind } from './panel.js';
+
+export const chosen = new Set();
+const tiles = new Map();
+let shape = '', anchor = null, resized = null;
+let size = localStorage.getItem('size') ?? 'fit', pictures = localStorage.getItem('pictures') !== 'no';
+const SIZES = { small: 92, medium: 132, large: 210 };
+
+/* ---------- Choosing ---------- */
+
+const names = () => state.phones.map(p => p.name);
+export function choose(list, keep = false) {
+  if (!keep) chosen.clear();
+  for (const n of list) chosen.add(n);
+  mark();
+}
+const toggle = n => { if (!chosen.delete(n)) chosen.add(n); anchor = n; mark(); };
+export const whom = () => names().filter(n => chosen.has(n)); // nobody chosen means everyone
+
+function press(e, name) {
+  const p = phone(name);
+  if (e.shiftKey && anchor) {
+    const all = names(), [a, b] = [all.indexOf(anchor), all.indexOf(name)].sort((x, y) => x - y);
+    return choose(all.slice(a, b + 1), true);
+  }
+  if (e.metaKey || e.ctrlKey || e.shiftKey || chosen.size && !chosen.has(name)) return toggle(name);
+  if (isOn(p)) return openPhone(name, whom());
+  if (p.state === 'off' && !jobOf(name)) return act(() => work('start', [name]))();
+}
+
+// lasso lets the pointer draw a box, and chooses every phone that the box touches.
+function lasso(floor) {
+  let from = null, before = null, box = null, last = null, frame = 0;
+  const spot = e => { const r = floor.getBoundingClientRect(); return { x: e.clientX - r.left + floor.scrollLeft, y: e.clientY - r.top + floor.scrollTop }; };
+  const draw = () => {
+    frame = 0;
+    const r = floor.getBoundingClientRect(), to = spot(last);
+    const [l, t, w, b] = [Math.min(from.x, to.x), Math.min(from.y, to.y), Math.abs(from.x - to.x), Math.abs(from.y - to.y)];
+    Object.assign(box.style, { left: l + 'px', top: t + 'px', width: w + 'px', height: b + 'px' });
+    const inside = [...tiles].filter(([, tile]) => {
+      const s = tile.root.getBoundingClientRect(), x = s.left - r.left + floor.scrollLeft, y = s.top - r.top + floor.scrollTop;
+      return x < l + w && x + s.width > l && y < t + b && y + s.height > t;
+    }).map(([n]) => n);
+    chosen.clear();
+    choose([...before, ...inside]);
+    const pull = last.clientY > r.bottom - 26 ? 14 : last.clientY < r.top + 26 ? -14 : 0; // scroll at the edges
+    if (pull) { const y = floor.scrollTop; floor.scrollTop += pull; if (floor.scrollTop !== y) frame = requestAnimationFrame(draw); }
+  };
+  const end = () => {
+    if (box) { box.remove(); addEventListener('click', stop, { capture: true, once: true }); setTimeout(() => removeEventListener('click', stop, true)); }
+    from = box = null;
+    cancelAnimationFrame(frame);
+    frame = 0;
+  };
+  const stop = e => { e.stopPropagation(); e.preventDefault(); };
+  floor.addEventListener('pointerdown', e => {
+    if (e.button || e.pointerType === 'touch' || e.target.closest('header, .newgroup')) return;
+    if (e.clientX > floor.getBoundingClientRect().left + floor.clientWidth) return; // the scroll bar
+    from = spot(e);
+    before = e.shiftKey || e.metaKey || e.ctrlKey ? [...chosen] : [];
+  });
+  floor.addEventListener('pointermove', e => {
+    if (!from) return;
+    if (!e.buttons) return end();
+    last = e;
+    const at = spot(e);
+    if (!box) {
+      if (Math.hypot(at.x - from.x, at.y - from.y) < 6) return;
+      box = h('div', { id: 'lasso' });
+      floor.append(box);
+      floor.setPointerCapture(e.pointerId);
+    }
+    frame ||= requestAnimationFrame(draw);
+  });
+  floor.addEventListener('pointerup', end);
+  floor.addEventListener('pointercancel', end);
+  // A click beside the phones lets go of all of them.
+  floor.addEventListener('click', e => { if (chosen.size && !e.target.closest('button, .phone')) choose([]); });
+}
+
+/* ---------- The floor ---------- */
+
+export function phonesPage(go) {
+  shape = '';
+  const floor = h('div', { id: 'floor' });
+  lasso(floor);
+  $('main').className = 'floor';
+  $('main').replaceChildren(
+    h('div', { className: 'top' }, h('h1', {}, 'Phones'), h('span', { id: 'howmany', className: 'soft' }), h('span', { className: 'gap' }),
+      h('label', {}, h('input', { type: 'checkbox', checked: pictures, onchange: e => { pictures = e.target.checked; localStorage.setItem('pictures', pictures ? 'yes' : 'no'); live(); updatePhones(go); } }), 'Show screens'),
+      pickone(size, [['fit', 'Fit all'], ['small', 'Small'], ['medium', 'Medium'], ['large', 'Large']], v => { size = v; localStorage.setItem('size', v); fit(); }, 'Size of the phones')),
+    h('div', { className: 'notes' }), floor, h('div', { id: 'jobs' }), h('div', { id: 'desk', role: 'toolbar', 'aria-label': 'Control the phones' }));
+  resized?.disconnect();
+  resized = new ResizeObserver(fit);
+  resized.observe(floor);
+  updatePhones(go);
+  live();
+}
+
+// fit makes the phones as large as they can be without scrolling.
+function fit() {
+  const floor = $('#floor');
+  if (!floor) return;
+  const set = w => floor.style.setProperty('--w', w);
+  if (size !== 'fit') return set(SIZES[size]);
+  let small = 84, large = 236;
+  while (large - small > 2) {
+    const w = (small + large) >> 1;
+    set(w);
+    if (floor.scrollHeight <= floor.clientHeight && floor.scrollWidth <= floor.clientWidth) small = w; else large = w;
+  }
+  set(small);
+}
+
+function drawFloor(go) {
+  const busy = state.jobs.length > 0;
+  tiles.clear();
+  const groups = [...Map.groupBy(state.phones, p => p.group)].map(([name, phones]) => h('section', { className: 'group', 'aria-label': name },
+    h('header', {}, h('button', { className: 'plain', title: 'Choose everyone in ' + name, onclick: e => {
+      const all = phones.map(p => p.name), every = all.every(n => chosen.has(n));
+      if (every) { for (const n of all) chosen.delete(n); mark(); } else choose(all, e.shiftKey || e.metaKey || e.ctrlKey);
+    } }, name),
+    counter(phones.length, { what: 'phones in ' + name, small: true, disabled: busy, change: n => resize(name, phones.length, n) })),
+    h('div', { className: 'crew' }, phones.map(tile))));
+  $('#floor').replaceChildren(h('div', { className: 'groups' }, groups,
+    h('button', { className: 'newgroup', onclick: () => go('team', { add: true }) }, icon('plus'), 'Add a group')));
+}
+
+// resize waits for the last click before it saves, so five clicks are one change.
+let resizing;
+function resize(group, was, count) {
+  clearTimeout(resizing);
+  if (count === was) return;
+  resizing = setTimeout(async () => {
+    try {
+      await api('resize', { group, count });
+      if (count > was) toast(`${many(count - was, 'phone')} added to ${group}. Press Start when you want ${count - was === 1 ? 'it' : 'them'} on.`);
+    } catch (e) { toast(e.message); shape = ''; }
+  }, 700);
+}
+
+function tile(p) {
+  const t = { img: h('img', { alt: '', hidden: true, draggable: false }), face: h('span', { className: 'face' }), login: h('small', {}), note: h('small', {}) };
+  t.screen = h('button', { type: 'button', className: 'screen', onclick: e => press(e, p.name) }, t.img, t.face);
+  t.tick = h('button', { type: 'button', className: 'tick', role: 'checkbox', 'aria-label': 'Choose ' + p.name, title: 'Choose', onclick: () => toggle(p.name) }, icon('tick'));
+  t.root = h('div', { className: 'phone', 'data-name': p.name }, t.screen, t.tick, h('div', { className: 'cap', title: [p.name, p.login, p.ip].filter(Boolean).join('\n') }, h('b', {}, p.name), t.login, t.note));
+  tiles.set(p.name, t);
+  return t.root;
+}
+
+function mark() {
+  for (const [name, t] of tiles) {
+    t.root.classList.toggle('chosen', chosen.has(name));
+    t.tick.setAttribute('aria-checked', String(chosen.has(name)));
+  }
+  $('.groups')?.classList.toggle('choosing', chosen.size > 0);
+  if (chosen.has(opened)) together(whom()); // who is chosen now does the same from now on
+  drawDesk();
+}
+
+const FACES = { spin: () => h('i', { className: 'spin' }), play: () => icon('play'), warn: () => icon('warn') };
+
+// look tells what a phone shows on its face: a sign, a word, and what to say under it.
+function look(p) {
+  const job = jobOf(p.name), bad = p.note.startsWith('FAILED: ') ? p.note.slice(8) : '';
+  if (p.state === 'off') return job && /^Start|^Speed/.test(job.name) && !bad ? ['spin', p.note === 'starting' ? 'Starting' : 'Waiting'] : bad ? ['warn', job ? 'Failed' : 'Try again', bad] : ['play', 'Start'];
+  if (bad) return ['', 'Failed', bad];
+  if (behind(p.name)) return ['warn', 'Behind', behind(p.name)];
+  if (copies(p.name)) return ['', 'With you'];
+  if (job && /^(Runn|Try)/.test(job.name)) return ['', 'Playing'];
+  return ['', p.state === 'asleep' ? 'Asleep' : ''];
+}
+
+export function updatePhones(go) {
+  if (!$('#floor')) return;
+  const next = JSON.stringify([state.jobs.length > 0, state.phones.map(p => [p.name, p.login, p.ip])]);
+  if (next !== shape) {
+    shape = next;
+    for (const name of chosen) if (!phone(name)) chosen.delete(name);
+    drawFloor(go);
+    mark();
+    fit();
+  }
+  for (const p of state.phones) {
+    const t = tiles.get(p.name), on = isOn(p), [sign, word, why] = look(p), face = sign + word;
+    t.root.className = ['phone', on ? p.state : 'off', why && (behind(p.name) ? 'behind' : 'failed'), copies(p.name) && 'copies', chosen.has(p.name) && 'chosen', opened === p.name && 'open'].filter(Boolean).join(' ');
+    if (t.last !== face) { t.last = face; t.face.replaceChildren(...[sign && FACES[sign](), h('span', {}, word)].filter(Boolean)); }
+    t.screen.setAttribute('aria-label', `${p.name}, ${on ? p.state : 'off'}. ${on ? 'Open' : 'Start'}`);
+    t.screen.title = p.state === 'asleep' ? 'Asleep, so it does not keep the processor busy. It wakes when you use it.' : '';
+    t.login.textContent = p.login || p.ip;
+    t.note.textContent = why ?? '';
+    t.note.className = why ? 'why' : '';
+    t.note.title = why ?? '';
+    if (!on || !pictures || !p.picture) { t.img.hidden = true; t.at = 0; } else if (t.at !== p.picture) {
+      t.at = p.picture;
+      const img = new Image();
+      img.onload = () => { t.img.src = img.src; t.img.hidden = !pictures; };
+      img.src = `/api/screen/${p.name}?${p.picture}`;
+    }
+  }
+  const on = state.phones.filter(isOn).length, asleep = state.phones.filter(p => p.state === 'asleep').length;
+  $('#howmany').textContent = `${on} of ${state.phones.length} on` + (asleep ? `, ${asleep} asleep` : '');
+  drawNotes(go);
+  drawJobs();
+  drawDesk();
+}
+
+/* ---------- Notes above the floor ---------- */
+
+// nextStep is the one thing that is worth doing now, until the person has done
+// it or put it aside.
+function nextStep(go) {
+  if (state.jobs.length || !state.phones.some(isOn)) return null;
+  const step = !state.app ? ['app', 'Your phones work. Now add your app.', 'Phonecrew installs it on every phone.', 'Add my app', () => go('app')] :
+    !state.phones.some(p => p.login) ? ['logins', 'Give each phone its own login.', 'Each phone then signs in as someone else.', 'Add logins', () => go('team')] :
+    !state.scripts.length ? ['script', 'Let the phones do a job by themselves.', 'Make a script, such as signing in, and play it on all of them.', 'Make a script', () => go('scripts', { add: true })] : null;
+  return step && !localStorage.getItem('later-' + step[0]) ? step : null;
+}
+
+let noteShape = '';
+function drawNotes(go) {
+  const tight = state.jobs.length ? [] : state.phones.filter(p => p.state === 'off' && p.note.includes('low on memory')).map(p => p.name);
+  const step = nextStep(go), removed = state.jobs.length ? 0 : state.removed, next = JSON.stringify([tight, step, removed]);
+  if (next === noteShape && $('.notes').dataset.drawn) return;
+  noteShape = next;
+  $('.notes').dataset.drawn = 'yes';
+  const them = tight.length === 1 ? 'it' : 'them';
+  $('.notes').replaceChildren(...[
+    tight.length > 0 && h('div', { className: 'note' }, h('div', {}, h('b', {}, 'Your Mac is low on memory'), h('p', {}, `${tight.length === 1 ? 'One phone was' : tight.length + ' phones were'} not started. Close apps you don\u2019t need, such as browser windows with many tabs, and press Start again. If you start ${them} anyway, the whole Mac may become slow.`)),
+      button('Start anyway', () => work('start', tight, { anyway: true }))),
+    step && h('div', { className: 'note' }, h('div', {}, h('b', {}, step[1]), ' ', h('span', { className: 'soft' }, step[2])), button(step[3], step[4]),
+      h('button', { className: 'plain', onclick: () => { localStorage.setItem('later-' + step[0], 1); drawNotes(go); } }, 'Later')),
+    removed > 0 && h('div', { className: 'note' }, h('div', {}, `${many(removed, 'phone')} ${removed === 1 ? 'is' : 'are'} no longer in your team, but still ${removed === 1 ? 'uses' : 'use'} disk space.`), button(removed === 1 ? 'Delete it' : 'Delete them', () => work('clear'))),
+  ].filter(Boolean));
+  fit();
+}
+
+/* ---------- Work and the desk ---------- */
+
+// One line for each piece of work, each with its own Stop.
+let jobShape = '';
+function drawJobs() {
+  const next = state.jobs.map(j => j.id).join();
+  if (next !== jobShape || $('#jobs').children.length !== state.jobs.length) {
+    jobShape = next;
+    $('#jobs').replaceChildren(...state.jobs.map(j => h('div', { className: 'job' }, h('i', { className: 'spin' }), h('b', {}, j.name), h('span', {}),
+      button('Stop', () => api('cancel', { id: j.id }), { className: 'plain small' }))));
+  }
+  $('#jobs').querySelectorAll('span').forEach((el, i) => { el.textContent = state.jobs[i].news.replace(/^\u2014 .*/, ''); });
+}
+
+let deskShape = '', play = '';
+function drawDesk() {
+  const desk = $('#desk');
+  if (!desk) return;
+  const some = whom(), them = some.length ? some.map(phone) : state.phones;
+  const on = them.filter(isOn), off = them.length - on.length, free = !them.some(p => jobOf(p.name));
+  const next = JSON.stringify([some, on.map(p => p.name), them.length, free, state.app, state.scripts, state.routines, play]);
+  if (next === deskShape && desk.children.length) return;
+  deskShape = next;
+  const list = phones => phones.length === state.phones.length ? [] : phones.map(p => p.name); // none means all of them
+  const main = off ? 'start' : state.scripts.length || state.routines.length ? 'run' : 'control';
+  const look = (name, ok) => ({ className: name === main && ok ? 'main' : '', disabled: !ok });
+  const run = pick(play, [['', 'Each group\u2019s own script'], ...state.routines.map(r => ['r:' + r, 'Routine: ' + r]), ...state.scripts.map(s => ['s:' + s, scriptLabel(s)])], v => { play = v; }, { 'aria-label': 'What to play' });
+  desk.classList.toggle('some', some.length > 0);
+  desk.replaceChildren(...[
+    h('div', { className: 'whom', 'aria-live': 'polite' },
+      h('div', {}, some.length ? many(some.length, 'phone') + ' chosen' : 'Everyone', h('small', {}, some.length ? some.join(', ') : 'Drag over phones to choose some')),
+      some.length > 0 && h('button', { className: 'plain square small', title: 'Let go of all (Esc)', 'aria-label': 'Let go of all', onclick: () => choose([]) }, icon('close'))),
+    button(off && off < them.length ? 'Start ' + off : 'Start', () => work('start', list(them.filter(p => !isOn(p)))), look('start', off > 0 && free)),
+    button(on.length > 1 ? `Control ${on.length} together` : 'Control', async () => { const [first, ...rest] = on.map(p => p.name); openPhone(first, rest); }, { ...look('control', on.length > 0), title: 'Use one phone by hand, and the others do the same' }),
+    state.app && h('span', { className: 'run' }, run, button('Play', () => work('run', list(on), { [play[0] === 'r' ? 'routine' : 'script']: play.slice(2) }), look('run', on.length > 0 && free))),
+    state.app && button('Open app', () => work('launch', list(on)), { disabled: !on.length || !free }),
+    button('Open link', async () => { const link = await ask({ title: 'Open a link', field: 'https://\u2026 or myapp://\u2026', ok: 'Open' }); if (link) await work('open', list(on), { link }); }, { disabled: !on.length || !free }),
+    button('Switch off', () => work('stop', list(on)), { disabled: !on.length || !free }),
+  ].filter(Boolean));
+}
+
+// Pictures of the screens cost processor time, so ask for them only while they are looked at.
+export function live() { if (!document.hidden && !left() && $('#floor')) api('live', { on: pictures }).catch(() => {}); }
+setInterval(live, 20000);
+document.addEventListener('visibilitychange', live);

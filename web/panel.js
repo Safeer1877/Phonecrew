@@ -1,0 +1,108 @@
+// One phone, live, and the phones that do the same.
+
+import { $, h, button, icon, pick, many, toast } from './dom.js';
+import { state, api, isOn, phone } from './store.js';
+
+export let opened = null;
+let copying = [], back = null; // the crew to go back to after helping one phone
+const listeners = [];
+export const onPanel = fn => { listeners.push(fn); };
+const changed = () => { drawCrew(); for (const fn of listeners) fn(); };
+const running = names => names.filter(n => n !== opened && isOn(phone(n)));
+
+const copy = names => {
+  copying = running(names);
+  api('follow', { phone: opened, phones: copying }).catch(e => toast(e.message));
+};
+
+// openPhone shows a phone. The others, if any, do whatever is done on it.
+export function openPhone(name, others = []) {
+  if (!isOn(phone(name))) { toast(name + ' is off. Start it first.'); return; }
+  if (opened && opened !== name) api('follow', { phone: opened, phones: [] });
+  const same = opened === name;
+  opened = name;
+  back = null;
+  copy(others);
+  if (!same) draw(phone(name));
+  changed();
+}
+
+// together changes who does the same as the open phone.
+export function together(names) {
+  if (!opened || running(names).join() === copying.join()) return;
+  copy(names);
+  changed();
+}
+
+function draw(p) {
+  localStorage.setItem('zoes-device-inspector', 'off');
+  $('#panel').replaceChildren(
+    h('div', { className: 'bar' }, h('span', { className: 'title' }, p.name), h('span', { className: 'soft' }, p.login), h('span', { className: 'gap' }),
+      h('button', { className: 'plain square', 'aria-label': 'Close ' + p.name, title: 'Close', onclick: closePhone }, icon('close'))),
+    h('div', { id: 'together' }),
+    p.login ? h('div', { className: 'bar' }, button('Type username', () => api('type-login', { phone: p.name, field: 'username' })),
+      button('Type password', () => api('type-login', { phone: p.name, field: 'password' })), h('span', { className: 'soft' }, 'Each phone types its own.')) : '',
+    h('iframe', { src: '/live/?device=' + encodeURIComponent(p.name), title: p.name + ' live', onload: e => {
+      // The viewer has its own list of phones. Hide it, so this panel always shows the phone it names.
+      e.target.contentDocument.head.append(h('style', {}, '.sbar { display: none !important; }'));
+    } }));
+  $('#panel').hidden = false;
+  shape = '';
+}
+
+/* ---------- The phones that do the same ---------- */
+
+const crew = () => state.crews.find(c => c.leader === opened);
+export const copies = name => copying.includes(name);
+export const behind = name => copies(name) && crew()?.behind[name] || '';
+
+let shape = '';
+function drawCrew() {
+  const box = $('#together');
+  if (!box) return;
+  const rest = state.phones.filter(q => q.name !== opened && isOn(q)), groups = [...new Set(rest.map(q => q.group))];
+  const late = copying.filter(behind), next = JSON.stringify([opened, copying, rest.map(q => q.name), late.map(behind), crew()?.canRedo, back]);
+  if (next === shape) return;
+  shape = next;
+  const of = { '': [], all: rest.map(q => q.name) };
+  for (const g of groups) of['g:' + g] = rest.filter(q => q.group === g).map(q => q.name);
+  const now = Object.keys(of).find(k => of[k].join() === copying.join()) ?? 'chosen';
+  const who = [['', 'Nobody'], ...(now === 'chosen' ? [['chosen', many(copying.length, 'chosen phone')]] : []),
+    ...(rest.length ? [['all', rest.length === 1 ? rest[0].name : `All ${rest.length} others`]] : []), ...(groups.length > 1 ? groups.map(g => ['g:' + g, 'All ' + g]) : [])];
+  box.replaceChildren(...[
+    rest.length > 0 && h('div', { className: 'bar' }, h('label', {}, 'Does the same', pick(now, who, v => { together(of[v] ?? copying); })),
+      copying.length > 0 && !late.length && h('span', { className: 'well' }, icon('tick'), copying.length === 1 ? 'With you' : `All ${copying.length} with you`)),
+    back && h('div', { className: 'bar' }, button(`Back to all ${back.length + 1} together`, () => openPhone(back[0], [...back.slice(1), opened]), { className: 'main' }), h('span', { className: 'soft' }, 'Now only this phone moves.')),
+    late.length > 0 && h('div', { className: 'late', role: 'status' },
+      h('div', {}, h('b', {}, late.length === 1 ? '1 phone is behind' : `${late.length} phones are behind`), h('span', { className: 'gap' }),
+        crew().canRedo && button(late.length === 1 ? 'Catch up' : 'Catch up all', () => Promise.all(late.map(n => api('catch-up', { leader: opened, phone: n }))), { className: 'small main', title: 'Starts over from where the app or link was opened, and does everything since then' })),
+      h('ul', {}, late.map(n => h('li', {}, h('span', {}, n), h('span', { className: 'soft' }, behind(n)), h('span', { className: 'gap' }), h('button', { className: 'small', title: 'Use only this phone for a moment', onclick: () => help(n) }, 'Help it')))),
+      !crew().canRedo && h('p', { className: 'soft' }, 'To start level, press Open app or Open link for all of them.')),
+  ].filter(Boolean));
+}
+
+// help opens one phone that needs a hand, alone, and remembers the way back.
+function help(name) {
+  const all = [opened, ...copying.filter(n => n !== name)];
+  openPhone(name);
+  back = all;
+  changed();
+}
+
+export function closePhone() {
+  if (!opened) return;
+  api('follow', { phone: opened, phones: [] }).catch(() => {});
+  opened = back = null;
+  copying = [];
+  $('#panel').replaceChildren();
+  $('#panel').hidden = true;
+  changed();
+}
+
+// checkPanel follows the news: it closes the panel when its phone went off.
+export function checkPanel() {
+  if (!opened) return;
+  if ((phone(opened)?.state ?? 'off') === 'off') return closePhone();
+  if (copying.some(n => !isOn(phone(n)))) copy(copying);
+  drawCrew();
+}

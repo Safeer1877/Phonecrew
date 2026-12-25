@@ -223,7 +223,9 @@ func TestPhonesFromThePage(t *testing.T) {
 
 	// Touches go to the copying phones too, and each types its own login.
 	d.ask("/api/follow", map[string]any{"phone": "guards-1", "phones": []string{"guards-1", "guards-2"}})
-	d.ask("/live/api/devices/guards-1/input", map[string]any{"type": "touch", "phase": "down", "x": .5, "y": .25})
+	for _, phase := range []string{"down", "up"} {
+		d.ask("/live/api/devices/guards-1/input", map[string]any{"type": "touch", "phase": phase, "x": .5, "y": .25})
+	}
 	d.ask("/api/type-login", map[string]string{"phone": "guards-1", "field": "password"})
 	first, second := "UDID-phonecrew.demo.guards-1", "UDID-phonecrew.demo.guards-2"
 	d.must(waitFor(context.Background(), "the copy", 5*time.Second, func() (bool, error) { return d.inputs.has(second + " type secret2"), nil }))
@@ -270,8 +272,55 @@ func TestOneJobAtATime(t *testing.T) {
 	case <-time.After(15 * time.Second):
 		t.Fatal("the job did not stop")
 	}
-	if !strings.HasSuffix(d.s.log.tail(1)[0], "Stopped: "+job.Name) {
-		t.Errorf("last message: %v", d.s.log.tail(1))
+	if lines := d.s.log.list(0); !strings.HasSuffix(lines[len(lines)-1], "Stopped: "+job.Name) {
+		t.Errorf("last message: %v", d.s.log.list(0))
+	}
+}
+
+func TestWhatHappened(t *testing.T) {
+	d := newDesk(t, crewOfThree)
+	if past := d.s.state().Past; past == nil || len(past) != 0 { // the page counts on a list
+		t.Errorf("before anything happened: %v", past)
+	}
+	d.must(d.finish(request{Action: "start", Only: []string{"guards"}}))
+	d.must(d.s.scripts.Save("wrong.yaml", "appId: x\n---\n- tapOn: Nowhere\n"))
+	if err := d.finish(request{Action: "run", Script: "wrong.yaml", Only: []string{"bosses"}}); err == nil {
+		t.Fatal("a script ran on a phone that is off")
+	}
+	past := d.s.state().Past
+	if len(past) != 2 || past[0].Result != "failed" || past[1].Result != "done" || past[1].Ended.Before(past[1].Began) {
+		t.Fatalf("past: %+v", past)
+	}
+	if !strings.Contains(past[0].News, "Problem: ") {
+		t.Errorf("the problem is not told: %q", past[0].News)
+	}
+	_, all := d.call("GET", "/api/log", nil, nil)
+	_, one := d.call("GET", fmt.Sprintf("/api/log?job=%d", past[1].ID), nil, nil)
+	if !strings.Contains(all, "bosses-1") || strings.Contains(one, "bosses-1") || !strings.Contains(one, "guards-2") {
+		t.Errorf("log of everything:\n%s\nof the first job:\n%s", all, one)
+	}
+
+	d.s.log.add("Making a master") // news of no job, while one runs
+	if got := d.s.log.latest(past[0].ID); got != "Making a master" {
+		t.Errorf("latest: %q", got)
+	}
+}
+
+func TestThePageItself(t *testing.T) {
+	d := newDesk(t, crewOfThree)
+	_, index := d.call("GET", "/", nil, nil)
+	for file, want := range map[string]string{"main.js": "import", "style.css": ":root", "logo.svg": "<svg"} {
+		if code, text := d.call("GET", "/"+file, nil, nil); code != 200 || !strings.Contains(text, want) {
+			t.Errorf("%s: %d", file, code)
+		}
+		if !strings.Contains(index, file) {
+			t.Errorf("the page doesn't use %s", file)
+		}
+	}
+	for _, body := range []map[string]string{{"leader": "guards-1", "phone": "guards-2"}, {}} {
+		if code, _ := d.call("POST", "/api/catch-up", body, nil); code == 200 {
+			t.Errorf("catching up without a crew: %v", body)
+		}
 	}
 }
 
@@ -541,6 +590,15 @@ func TestSpeedTest(t *testing.T) {
 	if !strings.Contains(d.s.log.of(d.s.lastID, 0), "Result: Smooth with 3 phones, and smooth with all of them used at the same moment. All phones in the setup fit.") {
 		t.Errorf("no result:\n%s", d.s.log.of(d.s.lastID, 0))
 	}
+	// Phones that are on already are measured together, and the log says why.
+	left = 80
+	d.must(d.finish(request{Action: "speed"}))
+	if rows := d.s.state().Speed; len(rows) != 2 || rows[0].Phones != 3 || !rows[1].All {
+		t.Errorf("rows with all phones on already: %v", rows)
+	}
+	if !strings.Contains(d.s.log.of(d.s.lastID, 0), "3 phones are on already") {
+		t.Errorf("no word about the phones that were on:\n%s", d.s.log.of(d.s.lastID, 0))
+	}
 	// Too little memory for another phone ends the test instead of failing it.
 	d.must(d.finish(request{Action: "stop"}))
 	left = 40
@@ -673,8 +731,8 @@ func TestPageWaitsForNews(t *testing.T) {
 	d.s.log.add("something new")
 	select {
 	case st := <-answer:
-		if st.Version <= version || !strings.Contains(strings.Join(st.Log, "\n"), "something new") {
-			t.Errorf("got version %d after %d: %v", st.Version, version, st.Log)
+		if st.Version <= version || !strings.Contains(strings.Join(d.s.log.list(0), "\n"), "something new") {
+			t.Errorf("got version %d after %d", st.Version, version)
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("the news did not arrive")

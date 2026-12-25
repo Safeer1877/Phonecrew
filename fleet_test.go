@@ -166,6 +166,16 @@ func TestWholeShift(t *testing.T) {
 	if !strings.Contains(calls, "simslim on UDID-phonecrew.demo.guards-1 --except store,web") {
 		t.Error("the simulator was not slimmed with the kept services")
 	}
+	first := filepath.Join(r.state, "data-UDID-phonecrew.demo.guards-1", "Library")
+	for _, call := range []string{
+		"plutil -replace HWKeyboardAutocorrection -bool false " + filepath.Join(first, "Preferences", "com.apple.keyboard.preferences.plist"),
+		"plutil -remove iconLists.0.0 " + filepath.Join(first, "SpringBoard", "IconState.plist"),
+		"plutil -remove today.0 " + filepath.Join(first, "SpringBoard", "IconState.plist"),
+	} {
+		if before, _, ok := strings.Cut(calls, call+"\n"); !ok || strings.Contains(before, "bootstatus UDID-phonecrew.demo.guards-1 ") {
+			t.Errorf("not done before the first start of an iPhone: %s", call)
+		}
+	}
 
 	r.must(r.Run(ctx, r.c.phones, "shift", ""))
 	var got []string

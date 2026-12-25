@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -158,8 +159,19 @@ func (d *iosDevice) start(ctx context.Context, p *Phone, sim *simulator) error {
 			return err
 		}
 	}
-	if sim.State != "Booted" && *d.c.IOS.Slim && !slices.Contains(d.keep(p), "widgets") {
-		tidyHome(ctx, sim.Data)
+	if sim.State != "Booted" {
+		data := sim.Data
+		if data == "" { // it was made a moment ago
+			if made, err := d.simulator(ctx, sim.UDID); err == nil {
+				data = made.Data
+			}
+		}
+		if data != "" {
+			quiet(ctx, data)
+			if *d.c.IOS.Slim && !slices.Contains(d.keep(p), "widgets") {
+				tidyHome(ctx, data)
+			}
+		}
 	}
 	if _, err := d.change(ctx, "bootstatus", sim.UDID, "-b"); err != nil {
 		return err
@@ -170,21 +182,67 @@ func (d *iosDevice) start(ctx context.Context, p *Phone, sim *simulator) error {
 	return nil
 }
 
+func (d *iosDevice) simulator(ctx context.Context, udid string) (simulator, error) {
+	sims, err := d.sims.get(ctx)
+	for _, s := range sims {
+		if s.UDID == udid {
+			return s, nil
+		}
+	}
+	return simulator{}, cmp.Or(err, errNotRunning)
+}
+
+// quiet stops iOS from interrupting with things of its own: offers to save
+// passwords, introductions of the keyboard, and corrections of what is typed. On
+// a phone that does the same as others they would only come up here and there.
+// The phone has to be off. What can't be written is left as it is.
+func quiet(ctx context.Context, data string) {
+	set := func(file, key, kind, value string) error {
+		return run(ctx, "plutil", "-replace", key, "-"+kind, value, file)
+	}
+	keyboard := filepath.Join(data, "Library", "Preferences", "com.apple.keyboard.preferences.plist")
+	if _, err := os.Stat(keyboard); errors.Is(err, os.ErrNotExist) {
+		if os.MkdirAll(filepath.Dir(keyboard), 0o755) != nil || run(ctx, "plutil", "-create", "binary1", keyboard) != nil {
+			return
+		}
+	}
+	for key, value := range map[string]string{
+		"DidShowContinuousPathIntroduction": "true", "DidShowGestureKeyboardIntroduction": "true", "KeyboardDidShowProductivityTutorial": "true",
+		"KeyboardAutocorrection": "false", "HWKeyboardAutocorrection": "false", "KeyboardAutocapitalization": "false", "HWKeyboardAutocapitalization": "false",
+		"KeyboardPrediction": "false", "KeyboardShowPredictionBar": "false",
+	} {
+		set(keyboard, key, "bool", value)
+	}
+	settings := filepath.Join(data, "Containers", "Shared", "SystemGroup", "systemgroup.com.apple.configurationprofiles", "Library", "ConfigurationProfiles", "UserSettings.plist")
+	if _, err := os.Stat(settings); err != nil {
+		return // a phone has it from its first start on
+	}
+	const no = `{"value": false, "ask": false}`
+	if set(settings, "restrictedBool.allowPasswordAutoFill", "json", no) != nil {
+		set(settings, "restrictedBool", "json", `{"allowPasswordAutoFill": `+no+`}`)
+	}
+}
+
 // tidyHome takes the widgets off a phone's home screen. Their service is off on
 // slim phones, so they would only be white boxes. It changes nothing when the
 // file is not as expected.
 func tidyHome(ctx context.Context, data string) {
 	file := filepath.Join(data, "Library", "SpringBoard", "IconState.plist")
-	if _, err := os.Stat(file); data == "" || err != nil {
+	if _, err := os.Stat(file); err != nil {
 		return
 	}
-	out, err := output(ctx, nil, "plutil", "-extract", "iconLists", "json", "-o", "-", file)
-	if err != nil {
-		return
-	}
-	for _, spot := range widgetSpots([]byte(out)) {
-		if run(ctx, "plutil", "-remove", "iconLists."+spot, file) != nil {
-			return
+	for _, part := range []struct {
+		key   string
+		spots func([]byte) []string
+	}{{"iconLists", widgetSpots}, {"today", todaySpots}} { // the pages, and the screen to the left of them
+		out, err := output(ctx, nil, "plutil", "-extract", part.key, "json", "-o", "-", file)
+		if err != nil {
+			continue
+		}
+		for _, spot := range part.spots([]byte(out)) {
+			if run(ctx, "plutil", "-remove", part.key+"."+spot, file) != nil {
+				return
+			}
 		}
 	}
 }
@@ -205,6 +263,19 @@ func widgetSpots(pages []byte) (spots []string) {
 		}
 	}
 	slices.Reverse(spots)
+	return spots
+}
+
+// todaySpots finds the widgets on the screen to the left of the first page, the
+// last one first.
+func todaySpots(list []byte) (spots []string) {
+	var items []map[string]any
+	if json.Unmarshal(list, &items) != nil {
+		return nil
+	}
+	for i := len(items) - 1; i >= 0; i-- {
+		spots = append(spots, fmt.Sprint(i))
+	}
 	return spots
 }
 
@@ -321,7 +392,13 @@ func (d *iosDevice) simctl(ctx context.Context, p *Phone, verb string, args ...s
 }
 
 func (d *iosDevice) Install(ctx context.Context, p *Phone) error {
-	return d.simctl(ctx, p, "install", p.App.Path)
+	if err := d.simctl(ctx, p, "install", p.App.Path); err != nil {
+		return err
+	}
+	// As on Android, so that no phone stops at a question. Notifications can't be
+	// allowed this way, and an app without permissions needs none.
+	d.simctl(ctx, p, "privacy", "grant", "all", p.App.ID)
+	return nil
 }
 
 func (d *iosDevice) Launch(ctx context.Context, p *Phone) error {

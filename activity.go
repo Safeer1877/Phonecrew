@@ -59,22 +59,26 @@ func (a *activity) last() map[string]string {
 	return out
 }
 
-func (a *activity) tail(n int) []string {
+// list returns the lines of one job, or all of them for 0.
+func (a *activity) list(job int) []string {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	out := []string{}
-	for _, l := range a.lines[max(0, len(a.lines)-n):] {
-		out = append(out, l.text)
+	for _, l := range a.lines {
+		if job == 0 || l.job == job {
+			out = append(out, l.text)
+		}
 	}
 	return out
 }
 
-// latest is the last news of one job, without the time.
+// latest is the last news while a job runs, without the time. Some news belongs
+// to no job, such as the making of a master that several jobs wait for.
 func (a *activity) latest(job int) string {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	for _, l := range slices.Backward(a.lines) {
-		if l.job == job {
+		if l.job == job || l.job == 0 {
 			_, text, _ := strings.Cut(l.text, "  ")
 			return text
 		}

@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"image"
+	"maps"
 	"net/http"
 	"path/filepath"
 	"slices"
@@ -27,9 +29,13 @@ type Live struct {
 	page http.Handler
 
 	mu      sync.Mutex
-	copies  map[string][]*follower // leader phone, and who copies it
-	readAt  map[string]time.Time   // when a phone's screen was last read
-	scripts map[string]bool        // phones that are playing a script
+	crews   map[string]*crew     // by their leader
+	stories map[string][]*step   // what was done on a phone since the app or a link was opened, for phones that have to catch up
+	readAt  map[string]time.Time // when a phone's screen was last read
+	scripts map[string]bool      // phones that are playing a script
+	looks   chan struct{}
+	work    sync.WaitGroup // what crews do in the background
+	capture func(ctx context.Context, phone string) (image.Image, error)
 }
 
 // libraries is replaced in tests.
@@ -38,7 +44,8 @@ var libraries = func(run string) []device.Backend {
 }
 
 func newLive(s *Server) *Live {
-	l := &Live{s: s, copies: map[string][]*follower{}, readAt: map[string]time.Time{}, scripts: map[string]bool{}}
+	l := &Live{s: s, crews: map[string]*crew{}, stories: map[string][]*step{}, looks: slots(quick), readAt: map[string]time.Time{}, scripts: map[string]bool{}}
+	l.capture = s.capture
 	run := filepath.Join(filepath.Dir(s.file), ".phonecrew", "run")
 	var backends []device.Backend
 	for _, b := range libraries(run) {
@@ -47,6 +54,33 @@ func newLive(s *Server) *Live {
 	l.hub = hub.New(backends...)
 	l.page = server.New(l.hub, server.Options{})
 	return l
+}
+
+// capture takes a picture of a phone's screen.
+func (s *Server) capture(ctx context.Context, phone string) (image.Image, error) {
+	f, on := s.phonesIn(On)
+	i := slices.IndexFunc(on, func(p *Phone) bool { return p.Name == phone })
+	if i < 0 {
+		return nil, errNotRunning
+	}
+	data, err := f.device(on[i]).Capture(ctx, on[i])
+	if err != nil {
+		return nil, err
+	}
+	return decodeScreen(data)
+}
+
+// close ends everything. The library must not lose its phones while they are
+// still in use.
+func (l *Live) close() {
+	l.mu.Lock()
+	leaders := slices.Collect(maps.Keys(l.crews))
+	l.mu.Unlock()
+	for _, name := range leaders {
+		l.follow(name, nil)
+	}
+	l.work.Wait()
+	l.hub.Close()
 }
 
 // open gives a phone's session. Call the function it returns when done.
@@ -71,9 +105,13 @@ func (l *Live) serve(w http.ResponseWriter, r *http.Request) {
 // typeLogin types a phone's own username or password into the field that is
 // selected, and the same on every phone that copies it, each with its own login.
 func (l *Live) typeLogin(ctx context.Context, phone, field string) error {
-	c := l.s.config()
-	enter := func(ctx context.Context, sess device.Session) error {
-		p := c.phone(sess.Info().ID)
+	sess, release, err := l.open(ctx, phone)
+	if err != nil {
+		return err
+	}
+	defer release()
+	enter := func(ctx context.Context, name string, sess device.Session) error {
+		p := l.s.config().phone(name)
 		if p == nil {
 			return errors.New("the setup has changed, open the phone again")
 		}
@@ -81,21 +119,19 @@ func (l *Live) typeLogin(ctx context.Context, phone, field string) error {
 		if text == "" {
 			return fmt.Errorf("%s has no %s in the setup", p.Name, field)
 		}
-		return original(sess).Type(ctx, text)
+		return sess.Type(ctx, text)
 	}
-	sess, release, err := l.open(ctx, phone)
-	if err != nil {
-		return err
+	if c := l.used(phone); c != nil {
+		c.typed("its "+field, "", func(ctx context.Context, f *follower, _ *step) error { return enter(ctx, f.name, f.sess) })
 	}
-	defer release()
-	l.pass(phone, enter)
-	return enter(ctx, sess)
+	return enter(ctx, phone, original(sess))
 }
 
 // forget closes the connections to phones that are being switched off.
 func (l *Live) forget(phones []*Phone) {
 	for _, p := range phones {
 		l.follow(p.Name, nil)
+		l.used(p.Name)
 		l.hub.Shutdown(l.s.base, p.Name) // see fleetBackend.Shutdown
 	}
 }
@@ -111,6 +147,12 @@ func (l *Live) scripting(ctx context.Context, phones []*Phone) (done func(), err
 	var wait time.Duration
 	for _, p := range phones {
 		l.scripts[p.Name] = true
+		delete(l.stories, p.Name)
+		if c := l.crews[p.Name]; c != nil {
+			c.mu.Lock()
+			c.story = nil // the script takes the phone somewhere else
+			c.mu.Unlock()
+		}
 		if p.Platform == "android" {
 			wait = max(wait, readerStays-time.Since(l.readAt[p.Name]))
 		}
@@ -154,67 +196,6 @@ func (l *Live) read(ctx context.Context, phone string) ([]device.Element, error)
 		l.readAt[phone] = time.Now()
 	}()
 	return sess.UI(ctx)
-}
-
-// follower is a phone that repeats what is done on another one. It has its own
-// line of work, so a slow phone never holds up the one in your hand.
-type follower struct {
-	name   string
-	inputs chan func(context.Context, device.Session) error
-	stop   context.CancelFunc
-}
-
-// follow makes phones repeat everything done by hand on the leader, until it
-// is called again. No phones means no more copying.
-func (l *Live) follow(leader string, phones []string) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	for _, f := range l.copies[leader] {
-		f.stop()
-	}
-	delete(l.copies, leader)
-	for _, name := range phones {
-		if name == leader {
-			continue
-		}
-		ctx, cancel := context.WithCancel(l.s.base)
-		f := &follower{name: name, inputs: make(chan func(context.Context, device.Session) error, 256), stop: cancel}
-		l.copies[leader] = append(l.copies[leader], f)
-		go l.repeat(ctx, f)
-	}
-}
-
-func (l *Live) repeat(ctx context.Context, f *follower) {
-	sess, release, err := l.open(ctx, f.name)
-	if err != nil {
-		if ctx.Err() == nil {
-			l.s.log.add(fmt.Sprintf("%s can't copy your touches: %v", f.name, err))
-		}
-		return
-	}
-	defer release()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case input := <-f.inputs:
-			if err := input(ctx, sess); err != nil && ctx.Err() == nil {
-				l.s.log.add(fmt.Sprintf("%s missed a touch: %v", f.name, err))
-			}
-		}
-	}
-}
-
-// pass sends an input to every phone that copies the leader.
-func (l *Live) pass(leader string, input func(context.Context, device.Session) error) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	for _, f := range l.copies[leader] {
-		select {
-		case f.inputs <- input:
-		default: // hopelessly behind, or never opened
-		}
-	}
 }
 
 // fleetBackend shows the library only the phones of this fleet that are on,
@@ -313,27 +294,37 @@ func original(s device.Session) device.Session {
 
 func (p *phoneSession) Touch(ctx context.Context, t device.Touch) error {
 	p.live.s.screens.moved(p.info.ID)
-	p.live.pass(p.info.ID, func(ctx context.Context, s device.Session) error { return original(s).Touch(ctx, t) })
+	if c := p.live.used(p.info.ID); c != nil {
+		c.touch(t)
+	}
 	return p.Session.Touch(ctx, t)
 }
 
 func (p *phoneSession) Press(ctx context.Context, b device.Button) error {
-	p.live.pass(p.info.ID, func(ctx context.Context, s device.Session) error { return original(s).Press(ctx, b) })
+	if c := p.live.used(p.info.ID); c != nil {
+		c.typed("the "+string(b)+" button", "", func(ctx context.Context, f *follower, _ *step) error {
+			if err := f.flush(ctx); err != nil {
+				return err
+			}
+			return f.sess.Press(ctx, b)
+		})
+	}
 	return p.Session.Press(ctx, b)
 }
 
 func (p *phoneSession) Type(ctx context.Context, text string) error {
-	p.live.pass(p.info.ID, func(ctx context.Context, s device.Session) error { return original(s).Type(ctx, text) })
+	if c := p.live.used(p.info.ID); c != nil {
+		c.typed("typing", text, write)
+	}
 	return p.Session.Type(ctx, text)
 }
 
 func (p *phoneSession) Key(ctx context.Context, k device.Key) error {
-	press := func(ctx context.Context, s device.Session) error {
-		if kb, ok := original(s).(device.Keyboard); ok {
-			return kb.Key(ctx, k)
-		}
-		return device.ErrUnsupported
+	if c := p.live.used(p.info.ID); c != nil {
+		c.key(k)
 	}
-	p.live.pass(p.info.ID, press)
-	return press(ctx, p)
+	if kb, ok := p.Session.(device.Keyboard); ok {
+		return kb.Key(ctx, k)
+	}
+	return device.ErrUnsupported
 }

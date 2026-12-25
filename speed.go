@@ -111,7 +111,31 @@ func (s *Server) SpeedTest(ctx context.Context, f *Fleet, phones []*Phone) error
 	var missing []string
 	var problem error
 	why := ""
+	// Phones that are on already use the computer from the start, so they are
+	// measured together and not as if they came one by one.
+	s.refresh()
+	_, running := s.phonesIn(On, Asleep)
 	for _, p := range phones {
+		if !slices.ContainsFunc(running, func(r *Phone) bool { return r.Name == p.Name }) {
+			continue
+		}
+		if err := f.bring(ctx, p); err != nil {
+			return err
+		}
+		on = append(on, p)
+	}
+	if len(on) > 1 {
+		f.say(nil, "%s are on already, so the test begins with them. To see every number, switch them off first.", countOf(len(on)))
+	}
+	if len(on) > 0 {
+		if _, err := measure(on, false); err != nil {
+			return err
+		}
+	}
+	for _, p := range phones {
+		if slices.Contains(on, p) {
+			continue
+		}
 		f.say(p, "adding it as phone %d", len(on)+1)
 		err := f.bring(ctx, p)
 		if errors.Is(err, errLowMemory) {
@@ -350,7 +374,7 @@ func rest(ctx context.Context, seen func() []device.Frame) (still int, err error
 	}
 }
 
-func abs(v float64) float64 { return max(v, -v) }
+func abs[T int | int32 | float64](n T) T { return max(n, -n) }
 
 // stillSize is the size of the largest frame that arrived after a moment, when
 // nothing moved.

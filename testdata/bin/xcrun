@@ -13,13 +13,15 @@ list)
 	for f in "$FAKE"/ios/*; do
 		[ -f "$f" ] || continue
 		read -r state name < "$f"
-		printf ',{"udid":"%s","name":"%s","state":"%s"}' "$(basename "$f")" "$name" "$state"
+		udid=$(basename "$f")
+		printf ',{"udid":"%s","name":"%s","state":"%s","dataPath":"%s"}' "$udid" "$name" "$state" "$FAKE/data-$udid"
 	done
 	printf ']}}\n' ;;
 create)
 	id="UDID-$3"; echo "Shutdown $3" > "$FAKE/ios/$id"; echo "$id" ;;
 clone) # clone <udid> <name>
-	id="UDID-$4"; echo "Shutdown $4" > "$FAKE/ios/$id"; echo "$id" ;;
+	id="UDID-$4"; echo "Shutdown $4" > "$FAKE/ios/$id"; echo "$id"
+	mkdir -p "$FAKE/data-$id/Library/SpringBoard"; : > "$FAKE/data-$id/Library/SpringBoard/IconState.plist" ;;
 rename) read -r state _ < "$sim"; echo "$state $4" > "$sim" ;;
 bootstatus)
 	[ "$4" = -b ] || exit 64
@@ -27,7 +29,7 @@ bootstatus)
 install) booted; [ -e "$4" ] || exit 2; echo "$4" > "$FAKE/installed-$id" ;;
 launch) # launch --terminate-running-process <udid> <app> [-BACKEND_URL <address>]
 	id=$4; sim="$FAKE/ios/$id"; booted; [ -f "$FAKE/installed-$id" ] || exit 4; [ $# = 5 ] || { [ "$6" = -BACKEND_URL ] && echo "$7" > "$FAKE/launched-$id"; } ;;
-terminate|openurl) booted ;;
+terminate|openurl|privacy) booted ;;
 io) booted; [ "$4" = screenshot ] || exit 64; [ "$5" = --type=jpeg ] && shift; cp "$FAKE/screen.png" "$5" ;;
 shutdown) booted; read -r _ name < "$sim"; echo "Shutdown $name" > "$sim" ;;
 delete) rm "$sim" ;;

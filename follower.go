@@ -1,0 +1,565 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"math"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/mingo023/zoes-device/device"
+)
+
+// A follower does its steps one after the other, at its own pace, so a slow
+// phone never holds up the one in the hand.
+type follower struct {
+	crew *crew
+	name string
+	sess device.Session
+	stop context.CancelFunc
+	wake chan struct{}
+
+	mu     sync.Mutex
+	steps  []*step
+	cancel context.CancelFunc // of the step it is doing
+	note   string             // why it can't go on, empty when all is well
+	anew   bool               // what is remembered from before doesn't count any more
+
+	// Only used by run:
+	held    string  // the start of the leader's own login, see write
+	slop    float64 // how far a finger moves before this phone scrolls
+	x, y    float64 // where it was last tapped
+	skipped bool    // the last tap was not needed here
+	went    float64 // which way the last drag went, 0 after anything else
+	last    time.Time
+}
+
+func (f *follower) add(s *step) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	// A comparison is old as soon as something else has to be done.
+	f.steps = append(slices.DeleteFunc(f.steps, func(s *step) bool { return s.spare }), s)
+	f.waken()
+}
+
+func (f *follower) waken() {
+	select {
+	case f.wake <- struct{}{}:
+	default:
+	}
+}
+
+// restart drops what the phone was doing, and gives it other steps.
+func (f *follower) restart(steps []*step) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.steps, f.note, f.anew = steps, "", true
+	if f.cancel != nil {
+		f.cancel()
+	}
+	f.waken()
+}
+
+func (f *follower) say(note string) {
+	f.mu.Lock()
+	changed := f.note != note
+	f.note = note
+	f.mu.Unlock()
+	if !changed {
+		return
+	}
+	if note != "" {
+		f.crew.live.s.log.add(f.name + ": " + note)
+	}
+	f.crew.live.s.news.happened()
+}
+
+// run does the steps.
+func (f *follower) run(ctx context.Context) {
+	defer f.stop()
+	sess, release, err := f.crew.live.open(ctx, f.name)
+	if err != nil {
+		if ctx.Err() == nil {
+			f.say("Can't be used: " + err.Error())
+		}
+		return
+	}
+	defer release()
+	f.sess = original(sess)
+	var before *step
+	for {
+		f.mu.Lock()
+		var s *step
+		if len(f.steps) > 0 {
+			s = f.steps[0]
+		}
+		busy, cancel := context.WithCancel(ctx)
+		f.cancel = cancel
+		if f.anew {
+			before, f.held, f.went, f.anew = nil, "", 0, false
+		}
+		f.mu.Unlock()
+		if s == nil {
+			select {
+			case <-ctx.Done():
+				return
+			case <-f.wake:
+			case <-f.unsaid(): // a held back beginning that turned out to be something else
+				f.flush(ctx)
+			}
+			continue
+		}
+		if before != nil && !s.spare {
+			// A phone that is behind still needs its moment, for example until a
+			// field takes letters.
+			pause(busy, min(s.at.Sub(before.at), 600*time.Millisecond)-time.Since(f.last))
+		}
+		err := s.act(busy, f, s)
+		stopped := busy.Err() != nil
+		cancel()
+		if ctx.Err() != nil {
+			return
+		}
+		if stopped {
+			continue // it was given other steps
+		}
+		if err != nil {
+			f.crew.live.s.log.add(fmt.Sprintf("%s missed %s: %v", f.name, s.what, err))
+		}
+		if !s.spare {
+			before, f.last, f.went = s, time.Now(), s.went()
+			f.crew.live.s.screens.moved(f.name)
+		}
+		f.mu.Lock()
+		if len(f.steps) > 0 && f.steps[0] == s {
+			f.steps = f.steps[1:]
+		}
+		f.mu.Unlock()
+	}
+}
+
+func (f *follower) look(ctx context.Context, picture bool) (*view, error) {
+	return f.crew.live.look(ctx, f.name, picture)
+}
+
+func (f *follower) press(ctx context.Context, x, y float64, long time.Duration) error {
+	f.x, f.y, f.skipped = x, y, false
+	at := device.Touch{X: x, Y: y}
+	return stroke(ctx, f.sess, at, at, max(long, 50*time.Millisecond))
+}
+
+// tap presses what the leader pressed. While that isn't on this phone's screen,
+// it waits: pages load, and people put things right by hand.
+func tap(ctx context.Context, f *follower, s *step) error {
+	if err := f.flush(ctx); err != nil {
+		return err
+	}
+	if s.again {
+		if f.skipped {
+			return nil
+		}
+		return f.press(ctx, f.x, f.y, s.long)
+	}
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-s.seen.ready:
+	}
+	then := s.seen.view
+	if then == nil { // the leader could not be looked at
+		return f.press(ctx, s.x, s.y, s.long)
+	}
+	f.skipped = true // until it is pressed
+	if s.halts && f.crew.stood(ctx, s) {
+		return nil
+	}
+	views := []*view{then}
+	if s.late && s.seen.before != nil {
+		views = append(views, s.seen.before)
+	}
+	find := func(v *view) (x, y float64, found bool) {
+		for _, seen := range views {
+			if x, y, found = seen.find(s.x, s.y, v); found {
+				break
+			}
+		}
+		return x, y, found
+	}
+	target := then.thingAt(s.x, s.y)
+	began, wait := time.Now(), 150*time.Millisecond
+	for {
+		v, err := f.look(ctx, target == nil)
+		if err != nil {
+			return err
+		}
+		x, y, found := find(v)
+		if !found && v.pic == nil {
+			if v.pic, err = f.crew.live.picture(ctx, f.name); err != nil {
+				return err
+			}
+			x, y, found = find(v)
+		}
+		if found {
+			f.say("")
+			return f.press(ctx, x, y, s.long)
+		}
+		if closed, err := f.closeDialog(ctx, then, v); closed || err != nil {
+			if err != nil {
+				return err
+			}
+			continue
+		}
+		if moved, share := then.pic.compare(v.pic); moved != 0 && share >= samePlace {
+			if at := s.y + moved; at < .08 || at > .92 { // it is there, but outside
+				if err := f.scroll(ctx, -moved); err != nil {
+					return err
+				}
+				continue
+			}
+		}
+		if time.Since(began) > time.Second && f.caughtUp(v) {
+			f.say("")
+			return nil
+		}
+		if time.Since(began) > giveNotice {
+			f.say("Can't find " + describe(target))
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(wait):
+			wait = min(wait*3/2, 5*time.Second)
+		}
+	}
+}
+
+// stood tells whether a tap only stopped a page that was still moving, as phones
+// do: then nothing on the screen is different after it.
+func (c *crew) stood(ctx context.Context, s *step) bool {
+	for range 40 {
+		c.mu.Lock()
+		now, inputs := c.now, c.inputs
+		c.mu.Unlock()
+		if now != nil && now.after >= s.number {
+			moved, share := s.seen.view.pic.compare(now.pic)
+			return moved == 0 && share > .97
+		}
+		if inputs > s.number || pause(ctx, 100*time.Millisecond) != nil {
+			break
+		}
+	}
+	return false
+}
+
+// caughtUp drops the steps whose result this phone shows already, for example
+// because a dialog came up only on the leader.
+func (f *follower) caughtUp(v *view) bool {
+	f.crew.mu.Lock()
+	now := f.crew.now
+	f.crew.mu.Unlock()
+	if now == nil || v.pic == nil {
+		return false
+	}
+	if _, share := now.pic.compare(v.pic); share < .85 {
+		return false
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.steps) == 0 || f.steps[0].number > now.after {
+		return false
+	}
+	head := f.steps[0]
+	f.steps = append([]*step{head}, slices.DeleteFunc(f.steps[1:], func(s *step) bool { return s.number <= now.after && !s.spare })...)
+	return true
+}
+
+// drag makes the same movement at the same speed. The end is made equal when the
+// leader has come to rest.
+func drag(ctx context.Context, f *follower, s *step) error {
+	if err := f.flush(ctx); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	lost := f.note != ""
+	f.mu.Unlock()
+	if lost {
+		return nil // on another screen it would do something else
+	}
+	began := time.Now()
+	for i := 0; ; {
+		moves, err := s.moves.from(ctx, i)
+		if err != nil || len(moves) == 0 {
+			return err
+		}
+		for _, m := range moves {
+			if late := time.Since(began) - m.at; late > 0 {
+				began = began.Add(late) // hurrying after it would become a stronger swipe
+			}
+			if err := pause(ctx, m.at-time.Since(began)); err != nil {
+				// Never leave a finger on the screen.
+				m.Phase = device.Up
+				f.sess.Touch(context.WithoutCancel(ctx), m.Touch)
+				return err
+			}
+			if err := f.sess.Touch(ctx, m.Touch); err != nil {
+				return err
+			}
+		}
+		i += len(moves)
+	}
+}
+
+// compare brings this phone to where the leader has come to rest.
+func compare(ctx context.Context, f *follower, s *step) error {
+	want := s.seen.view
+	for _, wait := range []time.Duration{0, time.Second, 2 * time.Second, 4 * time.Second} {
+		if err := pause(ctx, wait); err != nil || f.busier(s) {
+			return err
+		}
+		v, err := f.look(ctx, true)
+		if err != nil {
+			return err
+		}
+		if closed, err := f.closeDialog(ctx, want, v); closed || err != nil {
+			if err != nil {
+				return err
+			}
+			if v, err = f.look(ctx, true); err != nil {
+				return err
+			}
+		}
+		if want.same(v) {
+			f.say("")
+			return f.level(ctx, s, v)
+		}
+		if wait > 0 && f.went != 0 {
+			if v, err := f.chase(ctx, s); v != nil || err != nil {
+				if err != nil {
+					return err
+				}
+				f.say("")
+				return f.level(ctx, s, v)
+			}
+		}
+	}
+	if !f.busier(s) {
+		f.say("Shows another screen")
+	}
+	return nil
+}
+
+// chase looks for the leader's place on a page after a swipe that took this
+// phone much further, or less far, than the leader.
+func (f *follower) chase(ctx context.Context, s *step) (*view, error) {
+	way := -f.went
+	f.went = 0 // once is enough
+	for _, tries := range []int{6, 12} {
+		var before *picture
+		for range tries {
+			if err := f.scroll(ctx, -.4*way); err != nil || f.busier(s) {
+				return nil, err
+			}
+			pic, err := f.crew.live.picture(ctx, f.name)
+			if err != nil {
+				return nil, err
+			}
+			if _, share := s.seen.view.pic.compare(pic); share >= samePlace {
+				return &view{pic: pic}, nil
+			}
+			if before != nil {
+				if moved, share := before.compare(pic); moved == 0 && share > .95 {
+					break // the page ends here
+				}
+			}
+			before = pic
+		}
+		way = -way
+	}
+	return nil, nil
+}
+
+// busier tells whether there is more to do than comparing.
+func (f *follower) busier(s *step) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.steps) > 0 && f.steps[0] != s || len(f.steps) > 1
+}
+
+// level scrolls until the page is at the same place as the leader's.
+func (f *follower) level(ctx context.Context, s *step, v *view) error {
+	still := 0
+	for range 8 {
+		moved, share := s.seen.view.pic.compare(v.pic)
+		if share < samePlace || abs(moved) < .003 || f.busier(s) {
+			return nil
+		}
+		if err := f.scroll(ctx, -moved); err != nil {
+			return err
+		}
+		pic, err := f.crew.live.picture(ctx, f.name)
+		if err != nil {
+			return err
+		}
+		if rest, share := s.seen.view.pic.compare(pic); share >= samePlace && abs(moved) < .4 {
+			if abs(rest-moved) < .002 {
+				if still++; still == 3 {
+					return nil // the page ends here
+				}
+				f.slop = min(.04, f.slop+.006) // it takes more to move this phone
+			} else {
+				// Phones ignore the first bit of a drag, and here is how much.
+				still, f.slop = 0, min(.04, max(0, f.slop+math.Copysign(rest, rest*moved)))
+			}
+		}
+		v = &view{pic: pic}
+	}
+	return nil
+}
+
+// scroll moves the page by a part of the screen's height. The finger rests at
+// the end, so that the page doesn't run on.
+func (f *follower) scroll(ctx context.Context, by float64) error {
+	by = max(-.4, min(.4, by))
+	by += math.Copysign(f.slop, by)
+	const x = .12 // away from the edges, where swipes mean something else
+	from := .5 - by/2
+	touch := func(phase device.Phase, part float64) error {
+		return f.sess.Touch(ctx, device.Touch{Phase: phase, X: x, Y: from + by*part})
+	}
+	if err := touch(device.Down, 0); err != nil {
+		return err
+	}
+	defer func() {
+		if ctx.Err() != nil { // never leave a finger on the screen
+			f.sess.Touch(context.WithoutCancel(ctx), device.Touch{Phase: device.Up, X: x, Y: from + by})
+		}
+	}()
+	const moves = 14
+	for i := 1; i <= moves+6; i++ {
+		if err := pause(ctx, 16*time.Millisecond); err != nil {
+			return err
+		}
+		if err := touch(device.Move, min(1, float64(i)/moves)); err != nil {
+			return err
+		}
+	}
+	if err := touch(device.Up, 1); err != nil {
+		return err
+	}
+	return pause(ctx, 100*time.Millisecond) // until it shows
+}
+
+/* What is typed. */
+
+// write types text. When it turns into the leader's own username or password,
+// this phone types its own instead. Until that is clear the text is held back.
+func write(ctx context.Context, f *follower, s *step) error {
+	c := f.crew.live.s.config()
+	mine, theirs := c.phone(f.name), c.phone(f.crew.name)
+	text := f.held + s.text
+	if mine != nil && theirs != nil {
+		for _, pair := range [][2]string{{theirs.Account.Username, mine.Account.Username}, {theirs.Account.Password, mine.Account.Password}} {
+			if pair[0] == "" || pair[1] == "" || pair[0] == pair[1] || !strings.HasPrefix(pair[0], text) {
+				continue
+			}
+			if f.held = text; text == pair[0] {
+				f.held = ""
+				return f.sess.Type(ctx, pair[1])
+			}
+			return nil
+		}
+	}
+	f.held = ""
+	return f.sess.Type(ctx, text)
+}
+
+func (f *follower) flush(ctx context.Context) error {
+	text := f.held
+	if f.held = ""; text == "" {
+		return nil
+	}
+	return f.sess.Type(ctx, text)
+}
+
+// unsaid is when a short text is typed after all. A long one is surely a login
+// that somebody types slowly.
+func (f *follower) unsaid() <-chan time.Time {
+	if f.held == "" || len(f.held) > 2 {
+		return nil
+	}
+	return time.After(2 * time.Second)
+}
+
+// letter is what a key types on a US keyboard, or nothing for other keys.
+func letter(code string, shift bool) string {
+	pick := func(plain, shifted string) string {
+		if shift {
+			return shifted
+		}
+		return plain
+	}
+	if l, ok := strings.CutPrefix(code, "Key"); ok && len(l) == 1 {
+		return pick(strings.ToLower(l), l)
+	}
+	if d, ok := strings.CutPrefix(code, "Digit"); ok && len(d) == 1 && d >= "0" && d <= "9" {
+		return pick(d, string(")!@#$%^&*("[d[0]-'0']))
+	}
+	if two, ok := signs[code]; ok {
+		return pick(two[:1], two[1:])
+	}
+	return ""
+}
+
+var signs = map[string]string{"Space": "  ", "Minus": "-_", "Equal": "=+", "BracketLeft": "[{", "BracketRight": "]}", "Backslash": `\|`,
+	"Semicolon": ";:", "Quote": `'"`, "Backquote": "`~", "Comma": ",<", "Period": ".>", "Slash": "/?"}
+
+/* What comes in between. */
+
+// dialogs are the questions that iOS and Android ask on their own: the buttons
+// that tell them, and the one to press. Test phones say yes to what an app needs,
+// and no to offers.
+var dialogs = []struct {
+	buttons []string
+	press   string
+}{
+	{[]string{"allow while using app", "don't allow"}, "allow while using app"},
+	{[]string{"allow full access", "don't allow"}, "allow full access"},
+	{[]string{"allow", "don't allow"}, "allow"},
+	{[]string{"ok", "don't allow"}, "ok"},
+	{[]string{"ask app not to track", "allow"}, "ask app not to track"},
+	{[]string{"while using the app", "don't allow"}, "while using the app"},
+	{[]string{"save password", "not now"}, "not now"},
+	{[]string{"update", "not now"}, "not now"},
+	{[]string{"save", "not now"}, "not now"},
+	{[]string{"close app", "wait"}, "wait"},
+	{[]string{"remind me later"}, "remind me later"},
+}
+
+// closeDialog answers a dialog that this phone shows and the leader doesn't.
+func (f *follower) closeDialog(ctx context.Context, leader, v *view) (bool, error) {
+	button := func(v *view, name string) *device.Element {
+		for i, e := range v.things {
+			if plainWords(e.Label) == name && onScreen(e.Frame) && !strings.HasSuffix(e.Type, "Text") {
+				return &v.things[i]
+			}
+		}
+		return nil
+	}
+	for _, d := range dialogs {
+		if slices.ContainsFunc(d.buttons, func(name string) bool { return button(v, name) == nil }) {
+			continue
+		}
+		if !slices.ContainsFunc(d.buttons, func(name string) bool { return button(leader, name) == nil }) {
+			return false, nil // the leader has it too, and its answer will come
+		}
+		b := button(v, d.press)
+		f.crew.live.s.log.add(fmt.Sprintf("%s: a dialog came up, answered with %s", f.name, describe(b)))
+		if err := f.press(ctx, b.Frame.X+b.Frame.W/2, b.Frame.Y+b.Frame.H/2, 0); err != nil {
+			return false, err
+		}
+		return true, pause(ctx, 700*time.Millisecond)
+	}
+	return false, nil
+}

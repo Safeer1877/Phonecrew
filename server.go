@@ -5,11 +5,12 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
-	_ "embed"
+	"embed"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"net"
 	"net/http"
@@ -23,8 +24,10 @@ import (
 	"time"
 )
 
-//go:embed web/index.html
-var page []byte
+// web is the page: plain files that the browser runs as they are.
+//
+//go:embed web
+var web embed.FS
 
 const defaultPagePort = 8700
 
@@ -49,12 +52,13 @@ type Server struct {
 	c         *Config // nil until the setup is complete
 	fleet     *Fleet
 	relay     *Relay
-	changing  bool   // another setup is being put in place
-	problem   string // why there is no usable setup, or no relay
-	noRelay   bool   // another program has its ports, maybe an older version that is still closing
-	trouble   string // why the phones' states can't be read
-	jobs      []*job // going on now
-	last      *job   // the one that ended last
+	changing  bool      // another setup is being put in place
+	problem   string    // why there is no usable setup, or no relay
+	noRelay   bool      // another program has its ports, maybe an older version that is still closing
+	trouble   string    // why the phones' states can't be read
+	jobs      []*job    // going on now
+	last      *job      // the one that ended last
+	past      []pastJob // ended, newest first
 	lastID    int
 	speed     []SpeedRow // of the latest speed test
 	speedNote string
@@ -202,13 +206,14 @@ func (s *Server) Serve(ln net.Listener) error {
 }
 
 func (s *Server) close() {
-	s.live.hub.Close()
+	s.live.close()
 	s.use(nil, nil) // closes the relay
 }
 
 func (s *Server) handler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /{$}", s.servePage)
+	files, _ := fs.Sub(web, "web")
+	mux.Handle("/", http.FileServerFS(files))
 	mux.HandleFunc("GET /api/hello", func(w http.ResponseWriter, _ *http.Request) {
 		reply(w, map[string]string{"app": "phonecrew", "version": version}, nil)
 	})
@@ -227,6 +232,10 @@ func (s *Server) handler() http.Handler {
 		reply(w, nil, s.deleteScript(r.PathValue("name")))
 	})
 	mux.HandleFunc("GET /api/welcome", func(w http.ResponseWriter, r *http.Request) { reply(w, readiness(r.Context()), nil) })
+	mux.HandleFunc("GET /api/log", func(w http.ResponseWriter, r *http.Request) {
+		job, _ := strconv.Atoi(r.URL.Query().Get("job")) // 0 for everything
+		reply(w, map[string]any{"lines": s.log.list(job)}, nil)
+	})
 	mux.HandleFunc("GET /api/built", func(w http.ResponseWriter, _ *http.Request) { reply(w, builtApps(), nil) })
 	post(mux, "/api/settings", func(_ context.Context, in Settings) (any, error) { return nil, s.save(in) })
 	post(mux, "/api/resize", func(_ context.Context, in struct {
@@ -258,6 +267,9 @@ func (s *Server) handler() http.Handler {
 	post(mux, "/api/quit", func(context.Context, struct{}) (any, error) {
 		time.AfterFunc(300*time.Millisecond, s.quit) // after this answer is sent
 		return nil, nil
+	})
+	post(mux, "/api/catch-up", func(_ context.Context, in struct{ Leader, Phone string }) (any, error) {
+		return nil, s.live.catchUp(in.Leader, in.Phone)
 	})
 	post(mux, "/api/follow", func(_ context.Context, in struct {
 		Phone  string
@@ -294,7 +306,7 @@ func (s *Server) guard(next http.Handler) http.Handler {
 		h.Set("Cache-Control", "no-store")
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
-		h.Set("Content-Security-Policy", "default-src 'none'; img-src 'self' data: blob:; media-src blob:; style-src 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self'; frame-src 'self'; frame-ancestors 'self'")
+		h.Set("Content-Security-Policy", "default-src 'none'; img-src 'self' data: blob:; media-src blob:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self'; frame-src 'self'; frame-ancestors 'self'")
 		if r.URL.Path == "/" && s.isKey(r.URL.Query().Get("key")) {
 			http.SetCookie(w, &http.Cookie{Name: "phonecrew", Value: s.key, Path: "/", HttpOnly: true,
 				SameSite: http.SameSiteStrictMode, MaxAge: 365 * 24 * 3600})
@@ -313,11 +325,6 @@ func (s *Server) guard(next http.Handler) http.Handler {
 
 func (s *Server) isKey(k string) bool {
 	return subtle.ConstantTimeCompare([]byte(k), []byte(s.key)) == 1
-}
-
-func (s *Server) servePage(w http.ResponseWriter, _ *http.Request) {
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Write(page)
 }
 
 func reply(w http.ResponseWriter, v any, err error) {
@@ -360,9 +367,18 @@ type phoneState struct {
 }
 
 type jobState struct {
-	ID   int    `json:"id"`
-	Name string `json:"name"`
-	News string `json:"news"`
+	ID     int       `json:"id"`
+	Name   string    `json:"name"`
+	News   string    `json:"news"`
+	Phones []string  `json:"phones"`
+	Began  time.Time `json:"began"`
+}
+
+// pastJob is a piece of work that has ended.
+type pastJob struct {
+	jobState
+	Ended  time.Time `json:"ended"`
+	Result string    `json:"result"` // done, stopped or failed
 }
 
 type stateReply struct {
@@ -374,7 +390,8 @@ type stateReply struct {
 	Scripts  []string     `json:"scripts"`
 	Routines []string     `json:"routines"`
 	Jobs     []jobState   `json:"jobs"` // going on now
-	Log      []string     `json:"log"`
+	Past     []pastJob    `json:"past"` // newest first
+	Crews    []CrewState  `json:"crews"`
 	Free     int          `json:"free"`
 	Removed  int          `json:"removed"` // phones that exist but are no longer in the setup
 	Speed    []SpeedRow   `json:"speed"`
@@ -419,18 +436,18 @@ func (s *Server) state() stateReply {
 	version, _ := s.news.now() // before reading, so no change is missed
 	scripts, err := s.scripts.List()
 	program, _ := program()
-	notes, pictures := s.log.last(), s.screens.counts()
+	notes, pictures, crews := s.log.last(), s.screens.counts(), s.live.state()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	out := stateReply{Version: version, Ready: s.c != nil, Problem: cmp.Or(s.problem, s.trouble), Phones: []phoneState{}, Scripts: scripts,
-		Routines: []string{}, Jobs: []jobState{}, Log: s.log.tail(200), Free: s.free, Removed: s.removed, Speed: slices.Clone(s.speed),
+		Routines: []string{}, Jobs: []jobState{}, Past: append([]pastJob{}, s.past...), Crews: crews, Free: s.free, Removed: s.removed, Speed: slices.Clone(s.speed),
 		Result:  SpeedResult{speedHeadline(s.speed), s.speedNote},
 		Connect: connectInfo{program, s.file}}
 	if err != nil && out.Problem == "" {
 		out.Problem = err.Error()
 	}
 	for _, j := range s.jobs {
-		out.Jobs = append(out.Jobs, jobState{j.ID, j.Name, s.log.latest(j.ID)})
+		out.Jobs = append(out.Jobs, s.describeJob(j))
 	}
 	if s.c == nil {
 		return out
