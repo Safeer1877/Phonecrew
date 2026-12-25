@@ -1,3 +1,5 @@
+<img src="logo.png" width="72" alt="The Phonecrew logo">
+
 # Download Phonecrew
 
 **[Download Phonecrew 1.0.2](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.0.2.dmg)** (82 MB)
