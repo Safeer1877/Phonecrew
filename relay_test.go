@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -13,14 +14,24 @@ import (
 	"testing"
 )
 
+// freePort finds ten free ports in a row and returns the first. They lie below
+// the ones a computer gives to outgoing connections, which could take them.
 func freePort(t *testing.T) int {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
+search:
+	for range 100 {
+		first := 20000 + 10*rand.IntN(1000)
+		for port := first; port < first+10; port++ {
+			ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
+			if err != nil {
+				continue search
+			}
+			ln.Close()
+		}
+		return first
 	}
-	defer ln.Close()
-	return ln.Addr().(*net.TCPAddr).Port
+	t.Fatal("no free ports")
+	return 0
 }
 
 func startRelay(t *testing.T, backend http.Handler, proxy *url.URL) (*Phone, *Relay, *httptest.Server) {
