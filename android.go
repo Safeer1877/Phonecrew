@@ -198,7 +198,11 @@ func (d *emulatorDevice) start(p *Phone, port int, exited chan struct{}) error {
 	// -port must not come last: process looks for the space after it.
 	args := []string{"-avd", a.AVD, "-read-only", "-port", strconv.Itoa(port),
 		"-memory", strconv.Itoa(a.MemoryMB), "-cores", strconv.Itoa(a.Cores),
-		"-no-audio", "-no-boot-anim", "-no-snapshot-save"}
+		"-no-audio", "-no-boot-anim", "-no-snapshot-save", "-no-metrics"}
+	if a.MemoryMB < 2560 {
+		// Without this, the emulator quietly raises small sizes to 2560 MB.
+		args = append(args, "-lowram")
+	}
 	if !a.Show {
 		args = append(args, "-no-window")
 	}
