@@ -160,7 +160,7 @@ func (d *emulatorDevice) Up(ctx context.Context, p *Phone) error {
 	err := waitFor(ctx, "starting Android", bootLimit, func() (bool, error) {
 		select {
 		case <-exited:
-			return false, fmt.Errorf("the emulator closed while starting, see %s", d.logFile(p))
+			return false, fmt.Errorf("the emulator closed while starting: %s (more in %s)", emulatorProblem(d.logFile(p)), d.logFile(p))
 		default:
 			return adbReady(ctx, emulatorSerial(port)), nil
 		}
@@ -169,6 +169,20 @@ func (d *emulatorDevice) Up(ctx context.Context, p *Phone) error {
 		return err
 	}
 	return d.Connect(ctx, p)
+}
+
+// emulatorProblem finds the first complaint in an emulator's log, or its last line.
+func emulatorProblem(file string) string {
+	data, _ := os.ReadFile(file)
+	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+	for _, line := range lines {
+		for _, level := range []string{"FATAL", "ERROR"} {
+			if rest, ok := strings.CutPrefix(line, level); ok {
+				return strings.TrimLeft(rest, " |:")
+			}
+		}
+	}
+	return lines[len(lines)-1]
 }
 
 func (d *emulatorDevice) logFile(p *Phone) string {

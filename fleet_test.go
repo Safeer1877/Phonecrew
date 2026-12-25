@@ -197,7 +197,7 @@ func TestWarnsWhenTheAppSkipsTheRelay(t *testing.T) {
 func TestEmulatorProblems(t *testing.T) {
 	r := newRig(t, "android: {avd: broken, first_port: 5576}\ngroups: [{name: a, platform: android, count: 1, app: crew}]")
 	start := time.Now()
-	if err := r.Up(context.Background(), r.c.phones); err == nil || !strings.Contains(r.out.String(), "closed while starting") {
+	if err := r.Up(context.Background(), r.c.phones); err == nil || !strings.Contains(r.out.String(), "closed while starting: Unknown AVD name [broken] (") {
 		t.Errorf("error = %v\n%s", err, r.out)
 	}
 	if time.Since(start) > 10*time.Second {

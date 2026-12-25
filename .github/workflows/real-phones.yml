@@ -18,20 +18,21 @@ concurrency:
   cancel-in-progress: true
 env:
   MAESTRO_RUNNER: maestro-runner@1.1.31
+  ANDROID_AVD_HOME: /tmp/avd
 jobs:
   iphone:
     if: contains(fromJSON('["all", "iphone"]'), inputs.phones) || github.ref_name == 'real-phones-iphone'
     runs-on: macos-26
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
         with: {go-version-file: go.mod}
       - run: npm install -g "$MAESTRO_RUNNER"
       - run: brew install mobai-app/tap/simslim
       - run: e2e/ios/build.sh
       - run: e2e/check.sh iphone
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: always()
         with: {name: iphone, path: e2e/build/shots, retention-days: 7}
 
@@ -40,8 +41,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
         with: {go-version-file: go.mod}
       - run: npm install -g "$MAESTRO_RUNNER"
       - name: Let the emulator use the processor's virtualization
@@ -52,12 +53,13 @@ jobs:
           sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
           (yes || true) | "$sdk/sdkmanager" --licenses >/dev/null
           "$sdk/sdkmanager" emulator platform-tools "$image" >/dev/null
+          mkdir -p "$ANDROID_AVD_HOME"
           echo no | "$sdk/avdmanager" create avd --name crew --package "$image" --device pixel_5
           echo "$ANDROID_HOME/emulator" >> "$GITHUB_PATH"
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
       - run: e2e/android/build.sh
       - run: e2e/check.sh emulator
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: always()
         with: {name: emulator, path: e2e/build/shots, retention-days: 7}
 
@@ -66,8 +68,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
         with: {go-version-file: go.mod}
       - run: npm install -g "$MAESTRO_RUNNER"
       - name: Turn on binder, which Android needs
@@ -80,6 +82,6 @@ jobs:
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
       - run: e2e/android/build.sh
       - run: e2e/check.sh containers
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: always()
         with: {name: containers, path: e2e/build/shots, retention-days: 7}
