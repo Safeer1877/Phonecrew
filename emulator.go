@@ -22,8 +22,9 @@ import (
 // it, so a phone that waits is put to sleep and wakes when it is used.
 type emulatorDevice struct {
 	androidDevice
-	c    *Config
-	tell func(string)
+	c       *Config
+	tell    func(string)
+	opening sync.Mutex
 }
 
 func newEmulator(c *Config, tell func(string)) *emulatorDevice {
@@ -88,6 +89,18 @@ func (d *emulatorDevice) Names(context.Context) ([]string, error) {
 		files[i] = strings.TrimSuffix(filepath.Base(f), noteExt)
 	}
 	return files, err
+}
+
+// Rename gives a phone to another name in the setup. It stays on.
+func (d *emulatorDevice) Rename(_ context.Context, from, to *Phone) error {
+	err := os.Link(d.noteFile(d.c.deviceName(from)), d.noteFile(d.c.deviceName(to))) // unlike a move, never replaces another phone
+	if errors.Is(err, os.ErrNotExist) {
+		return nil // it is off, and nothing is left of it
+	}
+	if err != nil {
+		return err
+	}
+	return os.Remove(d.noteFile(d.c.deviceName(from)))
 }
 
 // State doesn't ask the phone, which may be too busy to answer.
@@ -243,12 +256,11 @@ func (d *emulatorDevice) Up(ctx context.Context, p *Phone) error {
 	}
 	var exited <-chan struct{}
 	if !on {
-		n.port = d.c.Android.FirstPort + 2*p.Slot
-		err := d.master(ctx, n.port)
+		err := d.master(ctx, p.Slot)
 		if err != nil {
 			return err
 		}
-		if n.pid, exited, err = d.start(name, n.port, "-read-only"); err != nil {
+		if n, exited, err = d.start(name, p.Slot, "-read-only"); err != nil {
 			return err
 		}
 	}
@@ -337,12 +349,47 @@ func (d *emulatorDevice) logFile(name string) string {
 //   - Bluetooth and Uwb would start one more program and serve no test here.
 var emulatorFeatures = []string{"-feature", "QuickbootFileBacked", "-feature", "-WiFiPacketStream", "-feature", "-BluetoothEmulation", "-feature", "-Uwb"}
 
+// lastPort is the last one where Android's own tools look for emulators.
+const lastPort = 5584
+
+// freePort gives a phone the port of its place in the setup, or else any other.
+// A phone from an earlier setup, or one opened in Android Studio, may be there.
+func (d *emulatorDevice) freePort(slot int) (int, error) {
+	taken := map[int]bool{}
+	names, err := d.Names(context.Background())
+	if err != nil {
+		return 0, err
+	}
+	for _, name := range names {
+		n, _ := d.note(name)
+		taken[n.port] = true
+	}
+	first := d.c.Android.FirstPort
+	ports := []int{first + 2*slot}
+	for p := first; p <= lastPort; p += 2 {
+		ports = append(ports, p)
+	}
+	for _, p := range ports {
+		if taken[p] {
+			continue
+		}
+		conn, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", p), time.Second)
+		if err != nil {
+			return p, nil
+		}
+		conn.Close()
+	}
+	return 0, errors.New("Android's tools have no place for another emulator: switch off some Android phones, also the ones in Android Studio")
+}
+
 // start opens an emulator on the master, and returns a channel that closes
 // when the emulator does.
-func (d *emulatorDevice) start(name string, port int, more ...string) (pid int, exited <-chan struct{}, err error) {
-	if conn, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", port), time.Second); err == nil {
-		conn.Close()
-		return 0, nil, fmt.Errorf("port %d is already used by another emulator: close it, or change android.first_port in the fleet file", port)
+func (d *emulatorDevice) start(name string, slot int, more ...string) (n note, exited <-chan struct{}, err error) {
+	d.opening.Lock() // so two phones never pick the same port
+	defer d.opening.Unlock()
+	port, err := d.freePort(slot)
+	if err != nil {
+		return note{}, nil, err
 	}
 	a := d.c.Android
 	args := slices.Concat([]string{"-avd", masterAVD, "-port", strconv.Itoa(port), "-no-audio", "-no-boot-anim", "-no-metrics"}, emulatorFeatures, more)
@@ -360,12 +407,12 @@ func (d *emulatorDevice) start(name string, port int, more ...string) (pid int, 
 	}
 	for _, f := range []string{d.logFile(name), d.noteFile(name)} {
 		if err := os.MkdirAll(filepath.Dir(f), 0o700); err != nil {
-			return 0, nil, err
+			return note{}, nil, err
 		}
 	}
 	logf, err := os.Create(d.logFile(name))
 	if err != nil {
-		return 0, nil, err
+		return note{}, nil, err
 	}
 	defer logf.Close()
 	cmd := exec.Command("emulator", append(args, a.ExtraArgs...)...)
@@ -373,18 +420,19 @@ func (d *emulatorDevice) start(name string, port int, more ...string) (pid int, 
 	cmd.Stdout, cmd.Stderr = logf, logf
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true} // keeps running after phonecrew ends
 	if err := cmd.Start(); err != nil {
-		return 0, nil, err
+		return note{}, nil, err
 	}
 	gone := make(chan struct{})
 	go func() {
 		cmd.Wait()
 		close(gone)
 	}()
-	if err := d.write(name, note{cmd.Process.Pid, port, noteBusy}); err != nil {
+	n = note{cmd.Process.Pid, port, noteBusy}
+	if err := d.write(name, n); err != nil {
 		cmd.Process.Kill() // without a note, nothing could close it later
-		return 0, nil, err
+		return note{}, nil, err
 	}
-	return cmd.Process.Pid, gone, nil
+	return n, gone, nil
 }
 
 // running finds a phone's emulator. The port comes from the note, because the

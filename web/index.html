@@ -96,7 +96,7 @@ details summary { cursor: pointer; }
 .steps { list-style: none; counter-reset: step; padding: 0; margin: 12px 0; }
 .steps li { counter-increment: step; display: flex; gap: 8px; align-items: center; margin-bottom: 7px; flex-wrap: wrap; }
 .steps li::before { content: counter(step); width: 1.6em; text-align: right; color: var(--soft); font-variant-numeric: tabular-nums; }
-.steps input { flex: 1 1 200px; }
+.steps input { flex: 1 1 90px; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .fields .chips { margin: 0; align-items: center; }
 .chips button { padding: 3px 9px; font-size: 13.5px; white-space: normal; text-align: left; }
@@ -252,6 +252,10 @@ function nextStep() {
     button(go, fn, { className: 'main' }), h('button', { className: 'plain', onclick: () => { localStorage.setItem('later-' + key, 1); rosterShape = ''; update(); } }, 'Later'));
 }
 
+// Phones of a group that was removed or made smaller are off, but still there.
+const removedNote = () => h('p', { className: 'soft' }, `${state.removed} ${state.removed === 1 ? 'phone is' : 'phones are'} no longer in your setup and still ${state.removed === 1 ? 'uses' : 'use'} disk space. `,
+  button('Delete them', () => work('clear')));
+
 function phonesPage() {
   const some = () => [...chosen];
   const target = h('b', { id: 'target' });
@@ -267,7 +271,7 @@ function phonesPage() {
     h('label', {}, h('input', { type: 'checkbox', checked: pictures, onchange: e => { pictures = e.target.checked; live(); } }), 'Show screens'));
   tiles.clear();
   const groups = Map.groupBy(state.phones, p => p.group);
-  return [nextStep(), bar, ...[...groups].map(([name, phones]) => h('div', { className: 'group' },
+  return [nextStep(), state.removed > 0 && !state.jobs.length && removedNote(), bar, ...[...groups].map(([name, phones]) => h('div', { className: 'group' },
     h('div', { className: 'bar' },
       h('label', {}, h('input', { type: 'checkbox', checked: phones.every(p => chosen.has(p.name)), onchange: e => {
         for (const p of phones) { if (e.target.checked) chosen.add(p.name); else chosen.delete(p.name); tiles.get(p.name).check.checked = e.target.checked; }
@@ -302,7 +306,7 @@ function updatePhones() {
     if (rosterShape !== 'welcome') { rosterShape = 'welcome'; checkMac().catch(e => toast(e.message)); }
     return;
   }
-  const shape = JSON.stringify([state.scripts, state.routines, state.app, state.jobs.length > 0, state.phones.some(up), state.phones.map(p => [p.name, p.role, p.login, p.ip])]);
+  const shape = JSON.stringify([state.removed, state.scripts, state.routines, state.app, state.jobs.length > 0, state.phones.some(up), state.phones.map(p => [p.name, p.role, p.login, p.ip])]);
   if (shape !== rosterShape) {
     rosterShape = shape;
     for (const name of chosen) if (!state.phones.some(p => p.name === name)) chosen.delete(name);
@@ -376,10 +380,31 @@ async function setupPage() {
   if (!modelList.children.length) modelList.append(...((await api('welcome')).ios.models ?? []).map(m => h('option', { value: m })));
 }
 
+// pasteLogins takes logins from a list or a spreadsheet, one on each line.
+function pasteLogins(g) {
+  const list = h('textarea', { className: 'code', style: 'min-height:110px;margin-top:8px', placeholder: 'guard1@example.com,password1\nguard2@example.com,password2', 'aria-label': 'Logins, one on each line' });
+  return h('div', {}, list, button('Add these logins', () => {
+    const logins = list.value.split('\n').map(line => line.match(/^\s*([^,;\t]+?)\s*[,;\t]\s*(.+?)\s*$/)).filter(Boolean);
+    if (!logins.length) throw new Error('Write one login on each line: username, a comma, password.');
+    g.accounts = [...g.accounts.filter(a => a.username), ...logins.map(m => ({ username: m[1], password: m[2] }))];
+    g.paste = false;
+    drawSetup();
+  }));
+}
+
 function drawSetup() {
   const s = settings;
   const bind = (o, k, props) => h('input', { value: o[k] ?? '', oninput: e => { o[k] = e.target.value; }, ...props });
   const again = fn => () => { fn(); drawSetup(); };
+  // Phones are called after their group, so its name has to be simple. Routines
+  // follow a group to its new name.
+  const rename = (g, typed) => {
+    const name = typed.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+    if (name !== g.name) {
+      for (const step of s.routines.flatMap(r => r.steps)) if (g.name in step) { step[name] = step[g.name]; delete step[g.name]; }
+    }
+    return g.name = name;
+  };
   const appRow = (a, platform, title) => {
     const path = platform === 'ios' ? 'iosPath' : 'androidPath', id = platform === 'ios' ? 'iosId' : 'androidId';
     const take = f => { if (f.id) { a[path] = f.path; a[id] = f.id; a.name ||= f.name; drawSetup(); } };
@@ -412,7 +437,7 @@ function drawSetup() {
       h('div', { className: 'row' }, h('h3', {}, g.name || 'New group'), h('span', { style: 'flex:1' }),
         h('button', { className: 'risk', onclick: again(() => s.groups.splice(i, 1)) }, 'Remove group')),
       h('div', { className: 'fields' },
-        h('span', {}, 'Group'), h('div', { className: 'row' }, bind(g, 'name', { placeholder: 'guards' }),
+        h('span', {}, 'Group'), h('div', { className: 'row' }, h('input', { value: g.name, placeholder: 'guards', onchange: e => { e.target.value = rename(g, e.target.value); } }),
           h('input', { type: 'number', min: 1, max: 50, value: g.count, 'aria-label': 'Number of phones', oninput: e => { g.count = +e.target.value; } }), 'phones',
           pick(g.platform, [['ios', 'iPhone'], ['android', 'Android']], v => { g.platform = v; drawSetup(); }, { 'aria-label': 'Kind of phone' }),
           s.apps.length > 1 && pick(g.app, s.apps.map(a => [a.name, a.name]), v => { g.app = v; }, { 'aria-label': 'App' })),
@@ -426,8 +451,9 @@ function drawSetup() {
             bind(a, 'password', { placeholder: 'password', type: 'password', autocomplete: 'off' }),
             h('button', { className: 'plain', 'aria-label': 'Remove login', onclick: again(() => g.accounts.splice(n, 1)) }, 'Remove'))),
           h('div', { className: 'row' }, h('button', { onclick: again(() => g.accounts.push({ username: '', password: '' })) }, 'Add login'),
-            button('Paste a list', () => { const t = prompt('One login on each line: username,password'); if (t) { for (const line of t.split(/\s*\n\s*|\s+(?=\S+,)/)) { const c = line.indexOf(','); if (c > 0) g.accounts.push({ username: line.slice(0, c).trim(), password: line.slice(c + 1).trim() }); } drawSetup(); } }),
-            h('label', {}, h('input', { type: 'checkbox', checked: g.shareAccount, onchange: e => { g.shareAccount = e.target.checked; } }), 'Phones may share a login')))))),
+            h('button', { onclick: again(() => { g.paste = !g.paste; }) }, 'Paste a list'),
+            h('label', {}, h('input', { type: 'checkbox', checked: g.shareAccount, onchange: e => { g.shareAccount = e.target.checked; } }), 'Phones may share a login')),
+          g.paste && pasteLogins(g))))),
     h('div', { className: 'bar' }, h('button', { onclick: again(() => s.groups.push({ name: '', was: '', platform: s.groups.at(-1)?.platform ?? 'ios', count: 2, google: true, push: false, app: s.apps[0]?.name ?? '', script: '', accounts: [], shareAccount: false })) }, 'Add group')),
     h('div', { className: 'card' }, h('h3', {}, 'Routines'),
       h('p', { className: 'soft' }, 'Several scripts in order. For example: guards clock in, then supervisors approve. Everyone in one step works at the same time.'),
@@ -550,7 +576,7 @@ function connectPage() {
     h('div', { className: 'card' }, h('h3', {}, 'Claude desktop app'), h('p', { className: 'soft' }, 'Open Settings, Developer, Edit Config. Add this to the file, then restart Claude.'),
       code(JSON.stringify({ mcpServers: { phonecrew: { command: program, args: ['mcp', '-f', file] } } }, null, 2))),
     h('div', { className: 'card' }, h('h3', {}, 'Codex'), h('p', { className: 'soft' }, 'Run this once in Terminal.'), code('codex mcp add phonecrew -- ' + command)),
-    h('div', { className: 'card' }, h('h3', {}, 'ChatGPT'), h('p', { className: 'soft' }, 'ChatGPT runs on OpenAI\u2019s computers, so it needs OpenAI\u2019s free tunnel to reach this Mac, and an account that allows your own connectors. The steps are in docs/ai.md. Give the tunnel this command:'), code(command)),
+    h('div', { className: 'card' }, h('h3', {}, 'ChatGPT'), h('p', { className: 'soft' }, 'ChatGPT runs on OpenAI\u2019s computers, so it needs OpenAI\u2019s free tunnel to reach this Mac, and an account that allows your own connectors. The steps are in ', h('a', { href: 'https://github.com/Safeer1877/Phone-simulators/blob/main/docs/ai.md', target: '_blank', rel: 'noreferrer' }, 'docs/ai.md'), '. Give the tunnel this command:'), code(command)),
     h('div', { className: 'card' }, h('h3', {}, 'Any other AI app'), h('p', { className: 'soft' }, 'If it supports MCP, give it this command:'), code(command))));
 }
 
@@ -584,7 +610,7 @@ function update() {
     if (bottom) log.scrollTop = log.scrollHeight;
     if (state.log.length) $('footer summary').textContent = state.log.at(-1);
   }
-  if (opened && state.phones.find(p => p.name === opened)?.state === 'off') closePhone();
+  if (opened && (state.phones.find(p => p.name === opened)?.state ?? 'off') === 'off') closePhone();
 }
 
 // One line for each piece of work, each with its own Stop.

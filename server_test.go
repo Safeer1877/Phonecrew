@@ -313,6 +313,71 @@ func TestSetupFromNothing(t *testing.T) {
 	}
 }
 
+func TestPhonesFollowTheSetup(t *testing.T) {
+	d := newDesk(t, crewOfThree)
+	d.must(d.finish(request{Action: "start"}))
+	save := func(change func(*Settings)) {
+		t.Helper()
+		in, err := d.s.settings()
+		d.must(err)
+		change(&in)
+		d.ask("/api/settings", in)
+		d.must(waitFor(context.Background(), "the page to be up to date", 10*time.Second, func() (bool, error) {
+			d.s.refresh()
+			return len(d.s.state().Jobs) == 0, nil
+		}))
+	}
+
+	// Phones of a group with another name stay on, as the same phones.
+	save(func(in *Settings) { in.Groups[0].Name, in.Groups[1].Name = "patrol", "leads" })
+	for _, p := range d.s.state().Phones {
+		if p.State != On {
+			t.Errorf("%s is %s after its group got another name", p.Name, p.State)
+		}
+	}
+	d.must(d.s.scripts.Save("clock-in.yaml", "appId: x\n---\n- back\n"))
+	d.must(d.finish(request{Action: "run", Script: "clock-in.yaml"}))
+	if len(d.visits) != 3 || d.count("simctl clone") != 2 || d.count("emulator -avd") != 2 {
+		t.Errorf("not the same phones: %d visits\n%s", len(d.visits), d.calls())
+	}
+
+	// Phones that are left out go off, and stay until they are deleted.
+	save(func(in *Settings) {
+		in.Groups[0].Count, in.Groups[0].Accounts, in.Groups = 1, in.Groups[0].Accounts[:1], in.Groups[:1]
+	})
+	if st := d.s.state(); len(st.Phones) != 1 || st.Phones[0].State != On || st.Removed != 1 {
+		t.Errorf("after leaving out an iPhone and an Android phone: %+v", st)
+	}
+	if left, _ := os.ReadDir(filepath.Join(d.state, "android")); len(left) != 0 {
+		t.Error("an Android phone that nobody can see is still on")
+	}
+	if data, _ := os.ReadFile(filepath.Join(d.state, "ios", "UDID-phonecrew.demo.guards-2")); !strings.HasPrefix(string(data), "Shutdown ") {
+		t.Errorf("an iPhone that nobody can see: %s", data)
+	}
+	d.must(d.finish(request{Action: "clear"}))
+	if st := d.s.state(); st.Removed != 0 || st.Phones[0].State != On {
+		t.Errorf("after deleting the phones that were left out: %+v", st)
+	}
+}
+
+func TestRelayWaitsForAnOlderVersion(t *testing.T) {
+	d := newDesk(t, crewOfThree)
+	older := d.s.relay
+	d.s.relay = nil // so it stays open, as if another program had it
+	d.s.reload()
+	if st := d.s.state(); !strings.Contains(st.Problem, "address already in use") {
+		t.Errorf("problem = %q", st.Problem)
+	}
+	older.Close()
+	d.must(waitFor(context.Background(), "the relay", 10*time.Second, func() (bool, error) { return d.s.state().Problem == "", nil }))
+	resp, err := http.Get(d.s.config().phones[0].BackendURL())
+	d.must(err)
+	resp.Body.Close()
+	if len(d.visits) != 1 {
+		t.Error("the phone still can't reach the backend")
+	}
+}
+
 func TestSetupKeepsWhatThePageDoesNotShow(t *testing.T) {
 	t.Setenv("BOSS_PW", "from outside")
 	d := newDesk(t, `limits: {boot_together: 4}
@@ -351,7 +416,7 @@ func TestScriptsAndSteps(t *testing.T) {
 		}
 	}
 	s := Scripts{filepath.Join(t.TempDir(), "flows")}
-	for _, name := range []string{"../x.yaml", "x", ".yaml", "a/b.yaml"} {
+	for _, name := range []string{"../x.yaml", ".yaml", "a/b.yaml"} {
 		if s.Save(name, text) == nil {
 			t.Errorf("accepted the name %q", name)
 		}
@@ -404,7 +469,8 @@ func TestAIApps(t *testing.T) {
 	want("save_script", map[string]any{"name": "look.yaml", "steps": steps}, "Saved", false)
 	want("save_script", map[string]any{"name": "look.yaml", "steps": steps}, "already a script", true)
 	d.s.live.readAt = map[string]time.Time{} // don't wait for the screen reader
-	want("run_script", map[string]any{"phones": []string{"bosses"}, "script": "look.yaml"}, "done", false)
+	want("run_script", map[string]any{"phones": []string{"bosses"}, "script": "look"}, "done", false)
+	want("read_script", map[string]any{"name": "lok"}, "there is no script called lok", true)
 
 	d.must(d.s.scripts.Save("hang.yaml", "appId: x\n---\n- back\n"))
 	wait := mcpWait
@@ -419,6 +485,9 @@ func TestAIApps(t *testing.T) {
 	for _, tool := range tools.Tools {
 		if strings.Contains(tool.Name, "erase") || strings.Contains(tool.Name, "delete") {
 			t.Errorf("an AI can use %s", tool.Name)
+		}
+		if input, _ := json.Marshal(tool.InputSchema); strings.Contains(string(input), "null") {
+			t.Errorf("not every AI understands the input of %s: %s", tool.Name, input)
 		}
 	}
 }

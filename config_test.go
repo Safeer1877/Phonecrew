@@ -78,7 +78,7 @@ func TestMistakesAreExplained(t *testing.T) {
 	for name, tc := range map[string]struct{ text, want string }{
 		"typo":            {group(", acounts: []"), "acounts"},
 		"unset variable":  {group(", accounts: [{username: u, password: \"${NOPE_X}\"}]"), "NOPE_X is not set"},
-		"few accounts":    {group(", accounts: [{username: u, password: p}]"), "1 accounts for 2 phones"},
+		"few accounts":    {group(", accounts: [{username: u, password: p}]"), "1 logins for 2 phones"},
 		"bad ip":          {group(", first_ip: 300.1.1.1"), "not an IP address"},
 		"few proxies":     {group(", proxies: [\"http://p:1\"]"), "one per phone"},
 		"unsafe env":      {group(", env: {PATH: /tmp}"), "can't be used"},

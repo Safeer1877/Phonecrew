@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/mingo023/zoes-device/device"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -63,7 +64,7 @@ type (
 		Text string `json:"text,omitempty" jsonschema:"needed for tap, type, see, not-see, find, photo and link"`
 	}
 	saveIn struct {
-		Name      string   `json:"name" jsonschema:"file name ending in .yaml"`
+		Name      string   `json:"name" jsonschema:"letters, numbers, spaces and dashes"`
 		Steps     []stepIn `json:"steps" jsonschema:"what to do, in order"`
 		Overwrite bool     `json:"overwrite,omitempty" jsonschema:"replace a script that already has this name"`
 	}
@@ -150,9 +151,27 @@ func hint(readOnly, destructive bool) *mcp.ToolAnnotations {
 
 var looks, changes, removes = hint(true, false), hint(false, false), hint(false, true)
 
+// schema describes the input of a tool. Lists and pointers would get two types,
+// such as "null or array", which not every AI understands.
+func schema[In any]() *jsonschema.Schema {
+	s, err := jsonschema.For[In](nil)
+	if err != nil {
+		panic(err) // a mistake in the types above
+	}
+	for _, p := range s.Properties {
+		for _, kind := range p.Types {
+			if kind != "null" {
+				p.Type = kind
+			}
+		}
+		p.Types = nil
+	}
+	return s
+}
+
 // tool adds a tool that answers with text.
 func tool[In any](srv *mcp.Server, name, about string, hints *mcp.ToolAnnotations, do func(context.Context, In) (string, error)) {
-	mcp.AddTool(srv, &mcp.Tool{Name: name, Description: about, Annotations: hints},
+	mcp.AddTool(srv, &mcp.Tool{Name: name, Description: about, Annotations: hints, InputSchema: schema[In]()},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in In) (*mcp.CallToolResult, any, error) {
 			text, err := do(ctx, in)
 			if err != nil {

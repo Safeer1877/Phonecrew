@@ -194,9 +194,11 @@ func (s Scripts) List() ([]string, error) {
 	return names, err
 }
 
+// path finds a script, with or without .yaml at the end of its name.
 func (s Scripts) path(name string) (string, error) {
+	name = strings.TrimSuffix(name, ".yaml") + ".yaml"
 	if !scriptRE.MatchString(name) {
-		return "", errors.New("a script name can have letters, numbers, spaces and dashes, and ends in .yaml")
+		return "", errors.New("a script name can have letters, numbers, spaces and dashes")
 	}
 	return filepath.Join(s.dir, name), nil
 }
@@ -207,6 +209,9 @@ func (s Scripts) Read(name string) (string, error) {
 		return "", err
 	}
 	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", fmt.Errorf("there is no script called %s", name)
+	}
 	return string(data), err
 }
 

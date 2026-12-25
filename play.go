@@ -30,7 +30,7 @@ func (f *Fleet) plan(phones []*Phone, scenario, flow string) ([][]part, error) {
 				file = p.Flow
 			}
 			if file == "" {
-				return nil, fmt.Errorf("group %s has no flow, add one or use --flow", p.Group)
+				return nil, fmt.Errorf("group %s has no script of its own: choose one for it, or run a script by name", p.Group)
 			}
 			step = append(step, part{p, file})
 		}

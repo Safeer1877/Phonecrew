@@ -86,6 +86,20 @@ func (d *iosDevice) find(ctx context.Context, p *Phone) (*simulator, error) {
 	return nil, nil
 }
 
+// Rename gives a phone to another name in the setup. It stays on, and keeps its
+// apps and logins.
+func (d *iosDevice) Rename(ctx context.Context, from, to *Phone) error {
+	sim, err := d.find(ctx, from)
+	if err != nil || sim == nil {
+		return err
+	}
+	if other, err := d.find(ctx, to); err != nil || other != nil {
+		return err
+	}
+	_, err = d.change(ctx, "rename", sim.UDID, d.c.deviceName(to))
+	return err
+}
+
 func (d *iosDevice) State(ctx context.Context, p *Phone) (State, error) {
 	sim, err := d.find(ctx, p)
 	if err != nil || sim == nil || sim.State != "Booted" {

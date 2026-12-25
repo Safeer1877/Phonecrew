@@ -70,7 +70,7 @@ func (d *emulatorDevice) avdHome() string { return filepath.Join(d.c.dir, ".phon
 var making = make(chan struct{}, 1)
 
 // master makes sure the master exists and fits the current settings.
-func (d *emulatorDevice) master(ctx context.Context, port int) error {
+func (d *emulatorDevice) master(ctx context.Context, slot int) error {
 	select {
 	case making <- struct{}{}:
 		defer func() { <-making }()
@@ -119,7 +119,7 @@ func (d *emulatorDevice) master(ctx context.Context, port int) error {
 		return err
 	}
 	d.tell("Making the light Android master from " + strings.TrimSuffix(filepath.Base(source), ".avd") + ". This happens once and takes a few minutes.")
-	if err := d.prepare(ctx, port); err != nil {
+	if err := d.prepare(ctx, slot); err != nil {
 		return errors.Join(fmt.Errorf("making the Android master: %w", err), d.stop(context.WithoutCancel(ctx), masterAVD))
 	}
 	return os.WriteFile(ready, []byte(stamp), 0o644)
@@ -130,15 +130,15 @@ func (d *emulatorDevice) writeINI(dir string) error {
 }
 
 // prepare starts the master for the first time and slims it.
-func (d *emulatorDevice) prepare(ctx context.Context, port int) error {
-	_, exited, err := d.start(masterAVD, port)
+func (d *emulatorDevice) prepare(ctx context.Context, slot int) error {
+	n, exited, err := d.start(masterAVD, slot)
 	if err != nil {
 		return err
 	}
-	if err := d.booted(ctx, masterAVD, port, exited); err != nil {
+	if err := d.booted(ctx, masterAVD, n.port, exited); err != nil {
 		return err
 	}
-	serial := emulatorSerial(port)
+	serial := emulatorSerial(n.port)
 	installed, err := adb(ctx, serial, "shell", "pm", "list", "packages", "-e")
 	if err != nil {
 		return err

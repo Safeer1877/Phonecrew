@@ -201,6 +201,9 @@ func buildOf(path string) (string, error) {
 		}
 		return nil
 	})
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", fmt.Errorf("the app is not at %s any more: build it again, or choose it again in the setup", path)
+	}
 	return fmt.Sprintf("%s %d %d %d", path, files, size, newest.UnixNano()), err
 }
 
@@ -294,6 +297,18 @@ func (f *Fleet) leftovers(ctx context.Context) ([]*Phone, error) {
 		}
 	}
 	return out, nil
+}
+
+// Rename keeps the phones of a group that got another name. Engines that can't
+// do that start new phones.
+func (f *Fleet) Rename(ctx context.Context, from, to *Phone) error {
+	d, ok := f.device(from).(interface {
+		Rename(ctx context.Context, from, to *Phone) error
+	})
+	if !ok || from.Engine != to.Engine {
+		return nil
+	}
+	return d.Rename(ctx, from, to)
 }
 
 // EraseMasters deletes what new phones are copied from.

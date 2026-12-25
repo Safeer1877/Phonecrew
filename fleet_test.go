@@ -273,8 +273,8 @@ func TestEmulatorProblems(t *testing.T) {
 	}
 	defer ln.Close()
 	r.out.Reset()
-	if err := r.Up(context.Background(), r.c.phones, false); err == nil || !strings.Contains(r.out.String(), "already used by another emulator") {
-		t.Errorf("used a port that belongs to another emulator: %v\n%s", err, r.out)
+	if err := r.Up(context.Background(), r.c.phones, false); err == nil || !strings.Contains(r.out.String(), "Unknown AVD") {
+		t.Errorf("gave up because another emulator has the usual port: %v\n%s", err, r.out)
 	}
 }
 

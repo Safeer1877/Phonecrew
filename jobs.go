@@ -11,7 +11,7 @@ import (
 
 // request asks for work on some phones. Only is empty for all of them.
 type request struct {
-	Action  string   `json:"action"` // start, stop, erase, run, steps, launch, install, open or speed
+	Action  string   `json:"action"` // start, stop, erase, clear, run, steps, launch, install, open or speed
 	Only    []string `json:"only"`
 	Routine string   `json:"routine"`
 	Script  string   `json:"script"`
@@ -71,12 +71,17 @@ func (s *Server) start(in request) (*job, error) {
 			return nil, err
 		}
 	}
+	s.begin(j)
+	return j, nil
+}
+
+// begin runs a job in the background. Call it with the lock held.
+func (s *Server) begin(j *job) {
 	ctx, cancel := context.WithCancel(s.base)
 	s.lastID++
 	j.ID, j.cancel, j.done, j.began = s.lastID, cancel, make(chan struct{}), s.log.count()
 	s.jobs = append(s.jobs, j)
 	go s.do(ctx, j, s.fleet)
-	return j, nil
 }
 
 func (s *Server) do(ctx context.Context, j *job, f *Fleet) {
@@ -137,11 +142,17 @@ func (s *Server) plan(in request, phones []*Phone) (*job, error) {
 		j.Name = map[bool]string{false: "Switching off ", true: "Deleting "}[erase] + who
 		j.alone = erase && all
 		j.work = func(ctx context.Context, f *Fleet) error { return s.stop(ctx, f, phones, erase, all) }
+	case "clear":
+		j.Name, j.phones = "Deleting the phones that are no longer in the setup", nil
+		j.work = func(ctx context.Context, f *Fleet) error { return s.stopRemoved(ctx, f, true) }
 	case "run":
 		switch {
 		case in.Routine != "":
 			j.Name, j.work = "Running "+in.Routine+" on "+who, play(in.Routine, "")
 		case in.Script != "":
+			if _, err := s.scripts.Read(in.Script); err != nil {
+				return nil, err
+			}
 			flow, err := s.scripts.path(in.Script)
 			if err != nil {
 				return nil, err
@@ -194,6 +205,16 @@ func (s *Server) stop(ctx context.Context, f *Fleet, phones []*Phone, erase, all
 		return err
 	}
 	return f.EraseMasters(ctx)
+}
+
+// stopRemoved switches off the phones that are no longer in the setup. Nobody
+// would see them on the page, but they would go on using memory.
+func (s *Server) stopRemoved(ctx context.Context, f *Fleet, erase bool) error {
+	phones, err := f.leftovers(ctx)
+	if err != nil {
+		return err
+	}
+	return f.Down(ctx, phones, erase)
 }
 
 // play runs scripts, after making sure nothing else is reading the screens.

@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -50,6 +51,7 @@ type Server struct {
 	relay    *Relay
 	changing bool   // another setup is being put in place
 	problem  string // why there is no usable setup, or no relay
+	noRelay  bool   // another program has its ports, maybe an older version that is still closing
 	trouble  string // why the phones' states can't be read
 	jobs     []*job // going on now
 	last     *job   // the one that ended last
@@ -57,6 +59,7 @@ type Server struct {
 	speed    []SpeedRow // of the latest speed test
 	states   map[string]State
 	free     int       // percent of memory
+	removed  int       // phones that exist but are no longer in the setup
 	fresh    time.Time // when states was read
 	watched  time.Time // when a page last asked for the state
 }
@@ -135,9 +138,31 @@ func (s *Server) use(c *Config, problem error) {
 	if problem != nil {
 		s.problem = problem.Error()
 	}
+	if s.noRelay = errors.Is(problem, syscall.EADDRINUSE); s.noRelay {
+		time.AfterFunc(2*time.Second, s.retryRelay)
+	}
 	s.mu.Unlock()
 	s.news.happened()
 	s.lookSoon()
+}
+
+// retryRelay opens the relay once its ports are free. Without it, phones can't
+// reach the backend.
+func (s *Server) retryRelay() {
+	s.mu.Lock()
+	if !s.noRelay || s.base.Err() != nil {
+		s.mu.Unlock()
+		return
+	}
+	if s.changing || len(s.jobs) > 0 {
+		time.AfterFunc(2*time.Second, s.retryRelay)
+		s.mu.Unlock()
+		return
+	}
+	s.changing = true
+	c := s.c
+	s.mu.Unlock()
+	s.use(c, nil)
 }
 
 func (s *Server) config() *Config {
@@ -344,6 +369,7 @@ type stateReply struct {
 	Jobs     []jobState   `json:"jobs"` // going on now
 	Log      []string     `json:"log"`
 	Free     int          `json:"free"`
+	Removed  int          `json:"removed"` // phones that exist but are no longer in the setup
 	Speed    []SpeedRow   `json:"speed"`
 	Connect  connectInfo  `json:"connect"`
 }
@@ -389,7 +415,7 @@ func (s *Server) state() stateReply {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	out := stateReply{Version: version, Ready: s.c != nil, Problem: cmp.Or(s.problem, s.trouble), Phones: []phoneState{}, Scripts: scripts,
-		Routines: []string{}, Jobs: []jobState{}, Log: s.log.tail(200), Free: s.free, Speed: slices.Clone(s.speed),
+		Routines: []string{}, Jobs: []jobState{}, Log: s.log.tail(200), Free: s.free, Removed: s.removed, Speed: slices.Clone(s.speed),
 		Connect: connectInfo{program, s.file}}
 	if err != nil && out.Problem == "" {
 		out.Problem = err.Error()
@@ -447,8 +473,60 @@ func (s *Server) save(in Settings) error {
 		s.mu.Unlock()
 		return err
 	}
+	s.keepRenamed(in, c)
 	s.use(c, nil)
+	s.offRemoved()
 	return nil
+}
+
+// offRemoved begins to switch off phones that a new setup left out. Trouble
+// reading them shows on the page anyway, with the states of the phones.
+func (s *Server) offRemoved() {
+	s.mu.Lock()
+	f := s.fleet
+	s.mu.Unlock()
+	phones, _ := f.leftovers(s.base)
+	if !slices.ContainsFunc(phones, func(p *Phone) bool {
+		state, err := f.device(p).State(s.base, p)
+		return err != nil || state != Off
+	}) {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.fleet == f && !s.changing {
+		s.begin(&job{Name: "Switching off phones that are no longer in the setup",
+			work: func(ctx context.Context, f *Fleet) error { return s.stopRemoved(ctx, f, false) }})
+	}
+}
+
+// keepRenamed lets phones live on when their group gets another name. The old
+// setup is still in use when it is called.
+func (s *Server) keepRenamed(in Settings, c *Config) {
+	s.mu.Lock()
+	f := s.fleet
+	s.mu.Unlock()
+	if f == nil {
+		return
+	}
+	names := map[string]string{}
+	for _, g := range in.Groups {
+		names[g.Was] = g.Name
+	}
+	var gone []*Phone
+	for _, p := range f.c.phones {
+		if c.phone(p.Name) == nil {
+			gone = append(gone, p)
+		}
+	}
+	s.live.forget(gone)
+	for _, p := range gone {
+		if to := c.phone(fmt.Sprintf("%s-%d", names[p.Group], p.Index)); to != nil {
+			if err := f.Rename(s.base, p, to); err != nil {
+				s.log.add(fmt.Sprintf("%s could not become %s, so a new phone takes its place: %v", p.Name, to.Name, err))
+			}
+		}
+	}
 }
 
 // refreshEvery is how often the states of the phones are read while a page is
@@ -521,11 +599,14 @@ func (s *Server) refresh() {
 	s.mu.Lock()
 	f := s.fleet
 	s.mu.Unlock()
+	var removed []*Phone
 	states, trouble := map[string]State{}, error(nil)
 	if f != nil {
 		ctx, cancel := context.WithTimeout(s.base, 30*time.Second)
 		defer cancel()
-		states, trouble = f.States(ctx)
+		if states, trouble = f.States(ctx); trouble == nil {
+			removed, trouble = f.leftovers(ctx)
+		}
 	}
 	m, _ := readMemory(s.base)
 	s.mu.Lock()
@@ -542,8 +623,8 @@ func (s *Server) refresh() {
 	if trouble != nil {
 		problem = trouble.Error()
 	}
-	changed := !maps.Equal(states, s.states) || problem != s.trouble || m.FreePercent != s.free
-	s.states, s.trouble, s.free, s.fresh = states, problem, m.FreePercent, time.Now()
+	changed := !maps.Equal(states, s.states) || problem != s.trouble || m.FreePercent != s.free || len(removed) != s.removed
+	s.states, s.trouble, s.free, s.removed, s.fresh = states, problem, m.FreePercent, len(removed), time.Now()
 	s.mu.Unlock()
 	if changed {
 		s.news.happened()

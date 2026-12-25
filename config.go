@@ -436,7 +436,7 @@ func (c *Config) checkAndroidPorts(emulators, containers int) error {
 	}
 	// adb only notices emulators on even ports from 5554 to 5584.
 	first := c.Android.FirstPort
-	if first < 5554 || first%2 != 0 || first+2*(emulators-1) > 5584 {
+	if first < 5554 || first%2 != 0 || first+2*(emulators-1) > lastPort {
 		return fmt.Errorf("android: %d emulators starting at port %d don't fit, Android's tools allow 16 (even ports 5554 to 5584)", emulators, first)
 	}
 	return nil
@@ -473,7 +473,7 @@ func (c *Config) accounts(g Group) ([]Account, error) {
 		}
 	}
 	if n := len(list); (n > 0 || g.AccountsFile != "") && n < g.Count && !(g.ShareAccount && n > 0) {
-		return nil, fmt.Errorf("%d accounts for %d phones, add more or set share_account: true", n, g.Count)
+		return nil, fmt.Errorf("%d logins for %d phones: add more, or let phones share a login (share_account: true)", n, g.Count)
 	}
 	return list, nil
 }
