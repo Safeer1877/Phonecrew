@@ -1,0 +1,11 @@
+appId: ${APP_ID}
+---
+- launchApp:
+    arguments:
+      BACKEND_URL: ${BACKEND_URL}
+- tapOn: "Email"
+- inputText: ${USERNAME}
+- tapOn: "Password"
+- inputText: ${PASSWORD}
+- tapOn: "Clock in"
+- assertVisible: "On shift: ${USERNAME} from ${PHONE_IP}"

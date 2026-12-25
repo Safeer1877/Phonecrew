@@ -1,0 +1,33 @@
+# Real Android emulators from Google.
+fleet: e2e-emulator
+backend: http://localhost:3000
+relay:
+  headers: {X-Relay-Key: "${RELAY_KEY}"}
+limits: {boot_together: 1, min_free_percent: 3}
+android: {avd: crew, extra_args: [-gpu, swiftshader_indirect]}
+apps:
+  crew:
+    ios: {id: com.example.crew, path: build/Crew.app}
+    android: {id: com.example.crew, path: build/crew.apk}
+groups:
+  - name: guards
+    platform: android
+    count: 2
+    app: crew
+    flow: flows/clock-in.yaml
+    first_ip: 10.20.1.1
+    accounts:
+      - {username: guard1, password: pass-guard1}
+      - {username: guard2, password: pass-guard2}
+  - name: supervisors
+    platform: android
+    count: 1
+    app: crew
+    flow: flows/approve.yaml
+    first_ip: 10.20.9.1
+    accounts:
+      - {username: super1, password: pass-super1}
+scenarios:
+  shift:
+    - guards: flows/clock-in.yaml
+    - supervisors: flows/approve.yaml

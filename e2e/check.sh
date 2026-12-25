@@ -1,0 +1,39 @@
+#!/bin/sh
+# Runs the whole cycle on real simulated phones: e2e/check.sh iphone|emulator|containers
+# The scripts read each phone's own login and IP on its screen, so a pass means
+# the app, the relay, the logins and the order of steps all worked.
+set -eu
+cd "$(dirname "$0")/.."
+fleet=e2e/$1.yaml
+export RELAY_KEY=e2e-only-key
+mkdir -p e2e/build
+go build -o e2e/build/phonecrew .
+go build -o e2e/build/backend ./e2e/backend
+crew() { word=$1; shift; echo "== phonecrew $word $*"; e2e/build/phonecrew "$word" -f "$fleet" "$@"; }
+
+e2e/build/backend 2>e2e/build/backend.log &
+backend=$!
+finish() {
+	status=$?
+	trap - EXIT
+	[ $status = 0 ] || for f in e2e/build/backend.log $(find e2e/.phonecrew -name '*.log' -o -name log.txt); do
+		echo "== $f"; tail -40 "$f"
+	done
+	kill $backend
+	crew down --erase || status=1
+	exit $status
+}
+trap finish EXIT
+
+crew check
+crew capacity
+crew status
+crew do shot e2e/build/shots
+crew run shift
+crew do stop
+crew do launch --only guards-1
+crew down --only guards-2
+crew up            # guards-2 comes back, the others are left alone
+crew run --only guards
+echo "== What the backend saw"
+cat e2e/build/backend.log

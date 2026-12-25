@@ -1,0 +1,75 @@
+# Starts real simulators on GitHub's machines. It uses up your GitHub minutes,
+# Mac minutes most of all, so it runs only when asked: from the Actions tab, or
+# by pushing to a branch called real-phones.
+name: Real phones
+on:
+  workflow_dispatch:
+  push:
+    branches: [real-phones]
+permissions:
+  contents: read
+concurrency:
+  group: real-phones
+  cancel-in-progress: true
+env:
+  MAESTRO_RUNNER: maestro-runner@1.1.31
+jobs:
+  iphone:
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: {go-version-file: go.mod}
+      - run: npm install -g "$MAESTRO_RUNNER"
+      - run: brew install mobai-app/tap/simslim
+      - run: e2e/ios/build.sh
+      - run: e2e/check.sh iphone
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: iphone, path: e2e/build/shots, retention-days: 7}
+
+  emulator:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: {go-version-file: go.mod}
+      - run: npm install -g "$MAESTRO_RUNNER"
+      - name: Let the emulator use the processor's virtualization
+        run: sudo chmod 666 /dev/kvm
+      - name: Install the emulator and make a virtual device
+        run: |
+          image='system-images;android-34;google_apis;x86_64'
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
+          (yes || true) | "$sdk/sdkmanager" --licenses >/dev/null
+          "$sdk/sdkmanager" emulator platform-tools "$image" >/dev/null
+          echo no | "$sdk/avdmanager" create avd --name crew --package "$image" --device pixel_5
+          echo "$ANDROID_HOME/emulator" >> "$GITHUB_PATH"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+      - run: e2e/android/build.sh
+      - run: e2e/check.sh emulator
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: emulator, path: e2e/build/shots, retention-days: 7}
+
+  containers:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: {go-version-file: go.mod}
+      - run: npm install -g "$MAESTRO_RUNNER"
+      - name: Turn on binder, which Android needs
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq "linux-modules-extra-$(uname -r)"
+          sudo modprobe binder_linux devices=binder,hwbinder,vndbinder
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+      - run: e2e/android/build.sh
+      - run: e2e/check.sh containers
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: containers, path: e2e/build/shots, retention-days: 7}
