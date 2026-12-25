@@ -1,6 +1,6 @@
 # Download Phonecrew
 
-**[Download Phonecrew 1.0.1](https://github.com/Safeer1877/Phone-simulators/raw/downloads/Phonecrew-1.0.1.dmg)** (82 MB)
+**[Download Phonecrew 1.0.1](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.0.1.dmg)** (82 MB)
 
 You need a Mac with Apple silicon (M1 or newer) and macOS 15 or newer.
 
@@ -17,4 +17,4 @@ show:
 
     bc09f1b77af37e8874f6118c51f100f8cf627f3d5aa93be505e72845f1b98ecd
 
-The code is in the [main branch](https://github.com/Safeer1877/Phone-simulators).
+The code is in the [main branch](https://github.com/Safeer1877/Phonecrew).
