@@ -4,15 +4,15 @@ permissions: {contents: read}
 jobs:
   measure:
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
-    strategy: {fail-fast: false, matrix: {how: ['1536 34', '1152 34', '1152 30', '1152 36']}}
+    timeout-minutes: 9
+    strategy: {fail-fast: false, matrix: {how: ['1152 34', '1152 34 ,-BluetoothEmulation,-WiFiPacketStream', '1152 30 ,-BluetoothEmulation,-WiFiPacketStream']}}
     env: {ANDROID_AVD_HOME: /mnt/avd}
     steps:
       - uses: actions/checkout@v5
       - run: |
           sudo chmod 666 /dev/kvm; sudo mkdir -p /mnt/avd; sudo chmod 777 /mnt/avd
           sudo rm -rf /usr/share/dotnet /usr/local/.ghcup "$ANDROID_HOME/ndk"; df -h / /mnt; free -m; nproc
-          how='${{ matrix.how }}'; image="system-images;android-${how#* };google_apis;x86_64"
+          how='${{ matrix.how }}'; image="system-images;android-$(echo "$how" | cut -d" " -f2);google_apis;x86_64"
           sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
           (yes || true) | "$sdk/sdkmanager" --licenses >/dev/null
           "$sdk/sdkmanager" emulator platform-tools "$image" >/dev/null
