@@ -492,6 +492,38 @@ func TestAIApps(t *testing.T) {
 	}
 }
 
+func TestLowMemory(t *testing.T) {
+	d := newDesk(t, crewOfThree)
+	m := Memory{FreePercent: 38, Pressure: urgent}
+	d.s.fleet.memory = func(context.Context) (Memory, error) { return m, nil }
+	on := func() (n int) {
+		d.s.refresh()
+		for _, p := range d.s.state().Phones {
+			if p.State == On {
+				n++
+			}
+		}
+		return n
+	}
+	// The page looks for these words, to offer to start anyway.
+	err := d.finish(request{Action: "start"})
+	if err == nil || !strings.Contains(err.Error(), "3 of 3 phones failed: not started, this computer is low on memory (") || on() != 0 {
+		t.Errorf("%d phones on: %v", on(), err)
+	}
+	d.must(d.finish(request{Action: "start", Only: []string{"guards-1"}, Anyway: true}))
+	if on() != 1 {
+		t.Errorf("%d phones on after starting one anyway", on())
+	}
+	if d.finish(request{Action: "start"}) == nil || on() != 1 {
+		t.Error("the choice for one start was kept for the next")
+	}
+	m.Pressure = filled // usual on a Mac with many apps open
+	d.must(d.finish(request{Action: "start"}))
+	if on() != 3 {
+		t.Errorf("%d phones on, on a Mac that still copes", on())
+	}
+}
+
 func TestSpeedTest(t *testing.T) {
 	d := newDesk(t, crewOfThree)
 	left := 80

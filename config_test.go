@@ -151,7 +151,7 @@ func TestAccountsFile(t *testing.T) {
 func TestMemoryReadings(t *testing.T) {
 	pressure := "The system has 34359738368 (2097152 pages with a page size of 16384).\nSystem-wide memory free percentage: 63%\n"
 	swap := "vm.swapusage: total = 2048.00M  used = 1037.25M  free = 1010.75M  (encrypted)\nkern.memorystatus_vm_pressure_level: 1\n"
-	if got, err := parseMacMemory(pressure, swap); got != (Memory{63, 1037, false}) || err != nil {
+	if got, err := parseMacMemory(pressure, swap); got != (Memory{63, 1037, calm}) || err != nil {
 		t.Errorf("mac: %v, %v", got, err)
 	}
 	if got, err := readMemory(t.Context()); got.FreePercent < 1 || got.FreePercent > 100 || err != nil {
@@ -160,7 +160,7 @@ func TestMemoryReadings(t *testing.T) {
 	if _, err := parseMacMemory("nothing", swap); err == nil {
 		t.Error("unreadable text was accepted")
 	}
-	if got, _ := parseMacMemory(pressure, strings.Replace(swap, "level: 1", "level: 2", 1)); !got.Tight {
+	if got, _ := parseMacMemory(pressure, strings.Replace(swap, "level: 1", "level: 2", 1)); got.Pressure != filled {
 		t.Error("the Mac's own warning was missed")
 	}
 	top := "CPU usage: 90.0% user, 5.0% sys, 5.0% idle\nCPU usage: 7.31% user, 12.19% sys, 80.48% idle\n"

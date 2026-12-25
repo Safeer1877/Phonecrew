@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -22,6 +24,7 @@ type Fleet struct {
 	installed *sync.Map // which build of the app each phone has, by phone name
 	memory    func(context.Context) (Memory, error)
 	relay     *Relay // set when somebody else keeps the relay open
+	anyway    bool   // start phones even when memory is low
 }
 
 // Report tells the person what happened on a phone, or in general when p is nil.
@@ -80,7 +83,7 @@ func (f *Fleet) with(ctx context.Context, p *Phone, do func(Device) error) error
 func (f *Fleet) each(ctx context.Context, phones []*Phone, slots chan struct{}, do func(*Phone) error) error {
 	var wg sync.WaitGroup
 	var mu sync.Mutex
-	failed := 0
+	failed, reasons := 0, map[string]bool{}
 	for _, p := range phones {
 		select {
 		case slots <- struct{}{}:
@@ -95,6 +98,7 @@ func (f *Fleet) each(ctx context.Context, phones []*Phone, slots chan struct{}, 
 				f.say(p, "FAILED: %v", err)
 				mu.Lock()
 				failed++
+				reasons[err.Error()] = true
 				mu.Unlock()
 			}
 		})
@@ -103,10 +107,14 @@ func (f *Fleet) each(ctx context.Context, phones []*Phone, slots chan struct{}, 
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	if failed > 0 {
-		return fmt.Errorf("%d of %d phones failed", failed, len(phones))
+	if failed == 0 {
+		return nil
 	}
-	return nil
+	why := ""
+	if len(reasons) == 1 { // the same for all of them, so it is worth saying once more
+		why = ": " + slices.Collect(maps.Keys(reasons))[0]
+	}
+	return fmt.Errorf("%d of %d phones failed%s", failed, len(phones), why)
 }
 
 // slots makes room for n phones at a time.
@@ -119,15 +127,15 @@ var errLowMemory = errors.New("not started, this computer is low on memory")
 
 func (f *Fleet) checkMemory(ctx context.Context) error {
 	limit := *f.c.Limits.MinFreePercent
-	if limit == 0 {
+	if limit == 0 || f.anyway {
 		return nil
 	}
 	m, err := f.memory(ctx)
 	if err != nil {
 		return fmt.Errorf("%w (set limits.min_free_percent: 0 to skip this check)", err)
 	}
-	if m.Tight {
-		return fmt.Errorf("%w (the Mac reports memory pressure)", errLowMemory)
+	if m.Pressure >= urgent {
+		return fmt.Errorf("%w (the Mac says it is about to run out)", errLowMemory)
 	}
 	if m.FreePercent < limit {
 		return fmt.Errorf("%w (%d%% free, limit %d%%)", errLowMemory, m.FreePercent, limit)
@@ -242,6 +250,9 @@ func alternate(phones []*Phone) []*Phone {
 
 // Up starts the phones and installs the app, and opens it if asked to.
 func (f *Fleet) Up(ctx context.Context, phones []*Phone, open bool) error {
+	if m, err := f.memory(ctx); err == nil && m.Pressure == filled {
+		f.say(nil, "This Mac's memory is already well used. Phones start, but closing apps you don't need leaves room for more of them.")
+	}
 	return f.each(ctx, alternate(phones), f.boots, func(p *Phone) error {
 		start := time.Now()
 		f.say(p, "starting")

@@ -46,7 +46,7 @@ func askKernel() (Memory, error) {
 	if free == 0 || free > 100 || len(swap) < 24 {
 		return Memory{}, errNoMemory
 	}
-	return Memory{FreePercent: int(free), SwapMB: int(binary.LittleEndian.Uint64(swap[16:]) >> 20), Tight: level > 1}, nil
+	return Memory{FreePercent: int(free), SwapMB: int(binary.LittleEndian.Uint64(swap[16:]) >> 20), Pressure: Pressure(level)}, nil
 }
 
 // cpuPercent measures for a while how busy the whole processor is.

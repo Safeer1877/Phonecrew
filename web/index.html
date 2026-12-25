@@ -73,7 +73,7 @@ main > section { max-width: 1160px; }
 .phone .who { display: flex; align-items: center; gap: 7px; margin-top: 7px; font-weight: 600; }
 .phone .who span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .phone small { display: block; font-size: 12.5px; line-height: 1.35; color: var(--soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.phone small.bad { color: var(--bad); white-space: normal; max-height: 4.1em; }
+.phone small.bad { color: var(--bad); white-space: normal; overflow-wrap: anywhere; }
 
 aside { width: min(460px, 45vw); display: flex; flex-direction: column; background: var(--sheet); border-left: 1px solid var(--line); min-height: 0; }
 aside .bar { padding: 10px 12px; margin: 0; border-bottom: 1px solid var(--line); }
@@ -256,6 +256,12 @@ function nextStep() {
 const removedNote = () => h('p', { className: 'soft' }, `${state.removed} ${state.removed === 1 ? 'phone is' : 'phones are'} no longer in your setup and still ${state.removed === 1 ? 'uses' : 'use'} disk space. `,
   button('Delete them', () => work('clear')));
 
+// Phones that were not started because the Mac is low on memory.
+const refused = () => state.jobs.length ? [] : state.phones.filter(p => p.state === 'off' && p.note.includes('low on memory')).map(p => p.name);
+const memoryNote = names => h('div', { className: 'next' }, h('div', {}, h('h3', {}, 'Your Mac is low on memory'),
+  h('p', { className: 'soft' }, `${names.length === 1 ? 'One phone was' : names.length + ' phones were'} not started. Close apps you don\u2019t need, such as browser windows with many tabs, and press Start again. If you start ${names.length === 1 ? 'it' : 'them'} anyway, the whole Mac may become slow.`)),
+  button('Start anyway', () => work('start', names, { anyway: true })));
+
 function phonesPage() {
   const some = () => [...chosen];
   const target = h('b', { id: 'target' });
@@ -271,7 +277,7 @@ function phonesPage() {
     h('label', {}, h('input', { type: 'checkbox', checked: pictures, onchange: e => { pictures = e.target.checked; live(); } }), 'Show screens'));
   tiles.clear();
   const groups = Map.groupBy(state.phones, p => p.group);
-  return [nextStep(), state.removed > 0 && !state.jobs.length && removedNote(), bar, ...[...groups].map(([name, phones]) => h('div', { className: 'group' },
+  return [refused().length > 0 && memoryNote(refused()), nextStep(), state.removed > 0 && !state.jobs.length && removedNote(), bar, ...[...groups].map(([name, phones]) => h('div', { className: 'group' },
     h('div', { className: 'bar' },
       h('label', {}, h('input', { type: 'checkbox', checked: phones.every(p => chosen.has(p.name)), onchange: e => {
         for (const p of phones) { if (e.target.checked) chosen.add(p.name); else chosen.delete(p.name); tiles.get(p.name).check.checked = e.target.checked; }
@@ -306,7 +312,7 @@ function updatePhones() {
     if (rosterShape !== 'welcome') { rosterShape = 'welcome'; checkMac().catch(e => toast(e.message)); }
     return;
   }
-  const shape = JSON.stringify([state.removed, state.scripts, state.routines, state.app, state.jobs.length > 0, state.phones.some(up), state.phones.map(p => [p.name, p.role, p.login, p.ip])]);
+  const shape = JSON.stringify([refused(), state.removed, state.scripts, state.routines, state.app, state.jobs.length > 0, state.phones.some(up), state.phones.map(p => [p.name, p.role, p.login, p.ip])]);
   if (shape !== rosterShape) {
     rosterShape = shape;
     for (const name of chosen) if (!state.phones.some(p => p.name === name)) chosen.delete(name);

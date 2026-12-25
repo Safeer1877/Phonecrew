@@ -17,6 +17,7 @@ type request struct {
 	Script  string   `json:"script"`
 	Link    string   `json:"link"`
 	Steps   []Step   `json:"steps"`
+	Anyway  bool     `json:"anyway"` // start also when memory is low
 }
 
 // job is one piece of work, such as starting phones or running scripts. Several
@@ -136,7 +137,10 @@ func (s *Server) plan(in request, phones []*Phone) (*job, error) {
 	switch in.Action {
 	case "start":
 		j.Name = "Starting " + who
-		j.work = func(ctx context.Context, f *Fleet) error { return f.Up(ctx, phones, true) }
+		j.work = func(ctx context.Context, f *Fleet) error {
+			f.anyway = in.Anyway // f is this job's own copy
+			return f.Up(ctx, phones, true)
+		}
 	case "stop", "erase":
 		erase, all := in.Action == "erase", len(in.Only) == 0
 		j.Name = map[bool]string{false: "Switching off ", true: "Deleting "}[erase] + who

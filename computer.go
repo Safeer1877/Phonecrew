@@ -13,10 +13,19 @@ type Memory struct {
 	FreePercent int
 	// SwapMB is memory the computer has moved to its much slower disk. When it
 	// grows, the phones no longer really fit.
-	SwapMB int
-	// Tight means the Mac itself says that memory is running out.
-	Tight bool
+	SwapMB   int
+	Pressure Pressure
 }
+
+// Pressure is how the Mac itself judges its memory, the colour in Activity
+// Monitor.
+type Pressure int
+
+const (
+	calm   Pressure = 1 // green
+	filled Pressure = 2 // yellow: usual on a Mac with many apps open, and it still copes
+	urgent Pressure = 4 // red: about to run out
+)
 
 var (
 	errNoCPU    = errors.New("could not read how busy the processor is")
@@ -39,8 +48,12 @@ func parseMacMemory(pressure, swap string) (Memory, error) {
 	if perr != nil || serr != nil {
 		return Memory{}, errNoMemory
 	}
-	level := macLevelRE.FindStringSubmatch(swap) // 1 is normal, 2 a warning, 4 critical
-	return Memory{FreePercent: percent, SwapMB: mb, Tight: level != nil && level[1] != "1"}, nil
+	m := Memory{FreePercent: percent, SwapMB: mb}
+	if level := macLevelRE.FindStringSubmatch(swap); level != nil {
+		n, _ := strconv.Atoi(level[1])
+		m.Pressure = Pressure(n)
+	}
+	return m, nil
 }
 
 // parseMacCPU reads the last sample that top printed.

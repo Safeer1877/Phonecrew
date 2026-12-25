@@ -14,7 +14,7 @@ limits:
   boot_together: 2            # phones starting at the same time
   run_together: 0             # scripts at the same time, 0 = all
   script_minutes: 15          # stop a script that runs longer
-  min_free_percent: 20        # stop adding phones below this much free memory
+  min_free_percent: 20        # start no more phones below this much free memory; 0 turns the check off
 
 ios:
   device: iPhone 17
