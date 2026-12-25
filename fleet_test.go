@@ -426,6 +426,17 @@ func TestActions(t *testing.T) {
 	}
 }
 
+func TestWidgetSpots(t *testing.T) {
+	pages := `[[{"elements":[{"widgetIdentifier":"Maps"}],"iconType":"custom","gridSize":"small"},{"gridSize":"small"},"com.apple.mobilecal",
+		{"listType":"folder","displayName":"Tools","iconLists":[["com.apple.Maps"]]}],["com.apple.news",{"iconType":"custom"}]]`
+	if got := widgetSpots([]byte(pages)); strings.Join(got, " ") != "1.1 0.1 0.0" {
+		t.Errorf("widgets at %v", got)
+	}
+	if got := widgetSpots([]byte(`{"other":1}`)); got != nil {
+		t.Errorf("found widgets in something else: %v", got)
+	}
+}
+
 func TestClock(t *testing.T) {
 	r := newRig(t, "android: {first_port: 5562}\ngroups: [{name: a, platform: android, count: 2, app: crew}]")
 	ctx := context.Background()

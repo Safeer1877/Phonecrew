@@ -91,6 +91,12 @@ func stepNode(s Step) (*yaml.Node, error) {
 		value = "${PASSWORD}"
 	case "find":
 		value = map[string]string{"element": s.Text}
+	case "link":
+		link, err := fullLink(s.Text)
+		if err != nil {
+			return nil, err
+		}
+		value = link
 	default:
 		value = s.Text
 	}

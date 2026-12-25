@@ -28,6 +28,7 @@ type simulator struct {
 	UDID  string `json:"udid"`
 	Name  string `json:"name"`
 	State string `json:"state"`
+	Data  string `json:"dataPath"`
 }
 
 func newIOS(c *Config, tell func(string)) *iosDevice {
@@ -157,6 +158,9 @@ func (d *iosDevice) start(ctx context.Context, p *Phone, sim *simulator) error {
 			return err
 		}
 	}
+	if sim.State != "Booted" && *d.c.IOS.Slim && !slices.Contains(d.keep(p), "widgets") {
+		tidyHome(ctx, sim.Data)
+	}
 	if _, err := d.change(ctx, "bootstatus", sim.UDID, "-b"); err != nil {
 		return err
 	}
@@ -164,6 +168,44 @@ func (d *iosDevice) start(ctx context.Context, p *Phone, sim *simulator) error {
 	defer d.mu.Unlock()
 	d.started[sim.UDID] = how
 	return nil
+}
+
+// tidyHome takes the widgets off a phone's home screen. Their service is off on
+// slim phones, so they would only be white boxes. It changes nothing when the
+// file is not as expected.
+func tidyHome(ctx context.Context, data string) {
+	file := filepath.Join(data, "Library", "SpringBoard", "IconState.plist")
+	if _, err := os.Stat(file); data == "" || err != nil {
+		return
+	}
+	out, err := output(ctx, nil, "plutil", "-extract", "iconLists", "json", "-o", "-", file)
+	if err != nil {
+		return
+	}
+	for _, spot := range widgetSpots([]byte(out)) {
+		if run(ctx, "plutil", "-remove", "iconLists."+spot, file) != nil {
+			return
+		}
+	}
+}
+
+// widgetSpots finds the widgets in the pages of a home screen, as "page.place".
+// The last one comes first, so that removing it moves no other.
+func widgetSpots(pages []byte) (spots []string) {
+	var lists [][]any
+	if json.Unmarshal(pages, &lists) != nil {
+		return nil
+	}
+	for page, list := range lists {
+		for place, item := range list {
+			// Apps are plain names and folders have lists of their own.
+			if m, ok := item.(map[string]any); ok && m["iconLists"] == nil && (m["iconType"] == "custom" || m["gridSize"] != nil) {
+				spots = append(spots, fmt.Sprintf("%d.%d", page, place))
+			}
+		}
+	}
+	slices.Reverse(spots)
+	return spots
 }
 
 // keep lists the services that stay on, in SimSlim's words.
@@ -301,7 +343,11 @@ func (d *iosDevice) Stop(ctx context.Context, p *Phone) error {
 }
 
 func (d *iosDevice) OpenURL(ctx context.Context, p *Phone, url string) error {
-	return d.simctl(ctx, p, "openurl", url)
+	if err := d.simctl(ctx, p, "openurl", url); err != nil && strings.Contains(err.Error(), "NSOSStatusErrorDomain") {
+		return errNoAppFor(url)
+	} else {
+		return err
+	}
 }
 
 func (d *iosDevice) Screenshot(ctx context.Context, p *Phone, file string) error {

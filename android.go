@@ -104,7 +104,11 @@ func (d androidDevice) Stop(ctx context.Context, p *Phone) error {
 }
 
 func (d androidDevice) OpenURL(ctx context.Context, p *Phone, url string) error {
-	return amResult(d.adb(ctx, p, "shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", quote(url)))
+	err := amResult(d.adb(ctx, p, "shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", quote(url)))
+	if err != nil && strings.Contains(err.Error(), "unable to resolve Intent") {
+		return errNoAppFor(url)
+	}
+	return err
 }
 
 func (d androidDevice) Screenshot(ctx context.Context, p *Phone, file string) error {

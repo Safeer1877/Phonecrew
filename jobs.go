@@ -184,7 +184,11 @@ func (s *Server) plan(in request, phones []*Phone) (*job, error) {
 	case "launch", "install", "open":
 		words := []string{in.Action}
 		if in.Action == "open" {
-			words = append(words, in.Link)
+			link, err := fullLink(in.Link) // so a mistake shows at once, and not under every phone
+			if err != nil {
+				return nil, err
+			}
+			words = append(words, link)
 		}
 		j.Name = map[string]string{"launch": "Opening the app on ", "install": "Installing the app on ", "open": "Opening a link on "}[in.Action] + who
 		j.work = func(ctx context.Context, f *Fleet) error { return do(ctx, f, phones, words) }

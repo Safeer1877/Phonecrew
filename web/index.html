@@ -374,8 +374,11 @@ function openPhone(name) {
   localStorage.setItem('zoes-device-inspector', 'off');
   const others = state.phones.filter(q => q.name !== name && up(q));
   const groups = [...new Set(others.map(q => q.group))];
-  const copy = pick('', [['', 'Only this phone'], ...groups.map(g => ['g:' + g, 'Also all ' + g]), ...(groups.length > 1 ? [['all', 'Also every phone']] : [])],
-    v => { api('follow', { phone: name, phones: others.filter(q => v === 'all' || 'g:' + q.group === v).map(q => q.name) }).catch(e => toast(e.message)); },
+  // Phones that were chosen copy the one that is opened.
+  const ticked = others.filter(q => chosen.has(q.name)), follow = names => api('follow', { phone: name, phones: names }).catch(e => toast(e.message));
+  if (ticked.length) follow(ticked.map(q => q.name));
+  const copy = pick(ticked.length ? 'chosen' : '', [['', 'Only this phone'], ...(ticked.length ? [['chosen', `Also the ${ticked.length} you chose`]] : []), ...groups.map(g => ['g:' + g, 'Also all ' + g]), ...(groups.length > 1 ? [['all', 'Also every phone']] : [])],
+    v => follow((v === 'chosen' ? ticked : others.filter(q => v === 'all' || 'g:' + q.group === v)).map(q => q.name)),
     { 'aria-label': 'Who else gets your touches' });
   $('aside').replaceChildren(...[
     h('div', { className: 'bar' }, h('h3', {}, name), copy, h('span', { className: 'gap' }), h('button', { className: 'plain', onclick: closePhone }, 'Close')),

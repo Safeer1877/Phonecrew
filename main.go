@@ -19,7 +19,7 @@ import (
 	"syscall"
 )
 
-const version = "1.0.3"
+const version = "1.0.4"
 
 const usage = `phonecrew runs many light test phones at once.
 
@@ -178,6 +178,12 @@ func do(ctx context.Context, f *Fleet, phones []*Phone, words []string) error {
 	}
 	if needs := action == "open" || action == "shot"; needs != (arg != "") {
 		return fmt.Errorf("do %s: wrong number of words, see phonecrew help", action)
+	}
+	if action == "open" {
+		var err error
+		if arg, err = fullLink(arg); err != nil {
+			return err
+		}
 	}
 	if action == "shot" {
 		if err := os.MkdirAll(arg, 0o755); err != nil {
