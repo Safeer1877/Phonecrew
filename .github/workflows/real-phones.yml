@@ -47,6 +47,10 @@ jobs:
       - run: npm install -g "$MAESTRO_RUNNER"
       - name: Let the emulator use the processor's virtualization
         run: sudo chmod 666 /dev/kvm
+      - name: Make room, each emulator needs about 7 GB
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/.ghcup /opt/hostedtoolcache/CodeQL "$ANDROID_HOME/ndk"
+          df -h /
       - name: Install the emulator and make a virtual device
         run: |
           image='system-images;android-34;google_apis;x86_64'
@@ -55,10 +59,6 @@ jobs:
           "$sdk/sdkmanager" emulator platform-tools "$image" >/dev/null
           mkdir -p "$ANDROID_AVD_HOME"
           echo no | "$sdk/avdmanager" create avd --name crew --package "$image" --device pixel_5
-          # Three phones must fit on this machine's small disk.
-          sed -i '/^disk.dataPartition.size/d' "$ANDROID_AVD_HOME/crew.avd/config.ini"
-          echo 'disk.dataPartition.size=2G' >> "$ANDROID_AVD_HOME/crew.avd/config.ini"
-          df -h /tmp
           echo "$ANDROID_HOME/emulator" >> "$GITHUB_PATH"
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
       - run: e2e/android/build.sh
