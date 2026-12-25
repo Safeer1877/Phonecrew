@@ -1,21 +1,34 @@
-# phonecrew
+# Phonecrew
 
-Runs many light iPhone and Android simulators on one Mac, and lets you control
-them from a page in your browser. Each phone has its own role, login and IP
-address. Use one phone by hand, let others copy it, or play a script on all of
-them, one group, or each group its own.
+Run many light iPhone and Android simulators on one Mac, and control them all
+from a page in your browser. Each phone has its own role, login and IP address.
+
+**[Download for Mac](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.0.2.dmg)**
+(version 1.0.2, 82 MB, needs Apple silicon and macOS 15 or newer)
+
+![Demo: one guard's phone is used by hand while three others copy it, then all 15 phones play their own script](docs/images/demo.gif)
+
+> The demo and the pictures show the real Phonecrew page with a made-up staff app
+> on **stand-ins for phones**, not on real simulators. They show how it works, not
+> how fast it is. See [what is proven](#what-is-proven-so-far).
+
+## What you can do
+
+- **Use one phone, and let others copy it.** Each phone types its own login.
+- **Play scripts** on all phones, one group, or each group its own.
+- **Build scripts without code,** from steps such as *tap* and *type the password*.
+- **Give each phone its own IP address,** which your test backend sees.
+- **Test with Google services** on Android phones: sign-in, push and maps.
+- **Let an AI use the phones:** Claude, ChatGPT or another one ([guide](docs/ai.md)).
 
 ## Start
 
-You need a Mac with Apple silicon (M1 or newer) and macOS 15 or newer.
-
-1. Open the **`.dmg`** file and drag Phonecrew onto the **Applications**
-   folder.
+1. Open the downloaded file and drag Phonecrew onto the **Applications** folder.
 2. Open Phonecrew. The first time, the Mac says it could not verify it, because
    it is not signed with a paid Apple developer account. Press **Done**, then
    go to **System Settings, Privacy & Security** and press **Open Anyway**.
 3. The page opens in your browser. Choose how many iPhones and Android phones
-   you want, and press **Start**.
+   you want, and press **Start**. The first start takes a few minutes.
 
 The page then shows the next step: add your app, then logins, then a script.
 Each can wait. If something is missing on your Mac, it says what, and where to
@@ -26,36 +39,68 @@ get it:
   Android Studio, also free. Make it once in its **Device Manager**, with a
   **Google APIs** system image. The original is not changed.
 
-Your setup, logins, scripts and reports are in the folder **Phonecrew** in your
-home folder. The helper tools (about 200 MB) unpack themselves into
-`~/Library/Application Support/Phonecrew`. No password is needed, and nothing
-runs in the background after you press **Quit** with the phones switched off.
+Your app needs a small change to use separate IP addresses, and iPhones need a
+simulator build. [Prepare your app](docs/your-app.md) explains both.
 
-**To update,** drag the newer Phonecrew onto Applications and open it. **To
-remove it,** press **Delete all phones and masters** in the **Setup** tab, then
-**Quit**, and delete Phonecrew and those two folders.
+## A look around
 
-### From source instead
+### Phones
 
-Download this repository (**Code, Download ZIP**), unpack it, and open
-**`Start Phonecrew.command`**. It downloads about 250 MB of tools, builds the
-program, and keeps everything, your setup too, inside that folder.
-`release/build.sh` makes the `.dmg` on a Linux computer.
+Click a phone to use it by hand. Choose who copies your touches at the top: here,
+all guards signed in and clocked in together, each as someone else. Different
+groups can do different things at the same time, and each job has its own **Stop**.
 
-## The page
+![The Phones page with one guard's phone open and the other guards copying it](docs/images/phones.png)
 
-| Tab | What you do there |
-| --- | --- |
-| **Phones** | Start, watch and switch off phones. Click a screen to use it by hand, and choose which phones copy every touch. Each phone types its own login. |
-| **Scripts** | Build scripts from steps such as *tap*, *type the password* and *check a text*, without code. |
-| **Setup** | Your apps, backend, groups, logins and routines. |
-| **Speed test** | Measures how many phones stay smooth on your Mac. |
-| **Connect AI** | Lets Claude, ChatGPT or another AI use the phones ([guide](docs/ai.md)). |
+### Scripts
 
-Several things can go on at once on different phones: let the guards play a
-script while you use a manager by hand. Each has its own **Stop**.
+Build a script once, try it on one phone, and play it on all of them.
 
-The page works only on this Mac, and only with a secret key in its address.
+![The script builder with seven steps that sign in and clock in](docs/images/scripts.png)
+
+### Setup
+
+Make a group for each role, choose its kind of phone and script, and paste its
+logins from a list.
+
+![The setup of a group of four guards, each with a login](docs/images/setup.png)
+
+A routine plays scripts in order: supervisors confirm the team, then everyone
+starts work, then managers approve the hours.
+
+![A routine with three steps for five groups](docs/images/routine.png)
+
+### Speed test and Connect AI
+
+**Speed test** adds phones one by one and measures how many stay smooth on your
+Mac. **Connect AI** shows what to copy into Claude, ChatGPT or another AI app.
+
+## If something goes wrong
+
+- **"Your Mac is low on memory":** close apps you don't need, such as browser
+  windows with many tabs, and press **Start** again. **Start anyway** skips the
+  check, but the whole Mac may become slow.
+- **A phone fails:** the reason is in red under the phone. The arrow at the bottom
+  left opens the full log.
+- **To free disk space:** press **Delete all phones and masters** at the end of
+  the **Setup** tab. Your own simulators and Android Studio phones are never
+  touched. Reports of old runs are in `Phonecrew/.phonecrew/reports`; delete them
+  when you like.
+- **To update,** drag the newer Phonecrew onto Applications and open it. Your
+  setup is kept.
+- **To remove it,** delete all phones as above, press **Quit**, and delete
+  Phonecrew, the **Phonecrew** folder in your home folder, and
+  `~/Library/Application Support/Phonecrew`.
+
+## Your data
+
+Your setup, logins, scripts and reports stay on your Mac, in the folder
+**Phonecrew** in your home folder. The logins are readable only by you. The page
+works only on this Mac, and only with a secret key in its address. Nothing runs
+in the background after you press **Quit** with the phones switched off.
+
+Use test accounts. Reports can contain what was typed, passwords included, and
+an AI that you connect sees what is on the screens.
 
 ## How it stays light
 
@@ -64,15 +109,13 @@ The page works only on this Mac, and only with a secret key in its address.
   The other phones share its files.
 - **No windows.** Phones draw nothing on your desk. Small pictures are taken only
   while you look at the page, and full video runs only for the phone you open.
-- **Waiting costs little.** The page asks nothing while nothing changes, and looks
-  less often at screens where nothing moves. Android keeps the processor busy
-  even when nobody uses it, so an Android phone with Google services falls asleep
-  after 3 minutes without use, and wakes when you open it or run something on it.
-  While it sleeps it gets no push messages. Change the minutes, or turn it off,
-  under **Setup, More options**.
+- **Waiting costs little.** Android keeps the processor busy even when nobody uses
+  it, so an Android phone with Google services falls asleep after 3 minutes
+  without use, and wakes when you open it or run something on it. While it sleeps
+  it gets no push messages. Change this under **Setup, More options**.
 - **It protects your Mac.** Phones start a few at a time. Before each one it
-  checks the free memory, and it adds none when less than 20% is left or macOS
-  says memory is running out.
+  checks the memory, and it adds none when less than 20% is free or macOS says it
+  is about to run out.
 
 Measured by GitHub's test computers, which are weaker than a 2021 MacBook Pro, the Android ones with Android 14:
 
@@ -84,114 +127,33 @@ Measured by GitHub's test computers, which are weaker than a 2021 MacBook Pro, t
 | Android, memory | 3.4 GB | 0.75 GB at first, 1.1 to 1.3 GB after a few minutes |
 | Android, disk | | one master of about 2 GB for all, plus each copy's own changes |
 
-> **Not proven yet.** The iPhone side passed a full test on real simulators:
-> copies, live screen, copied touches, scripts and AI control. For Android, shared
-> memory and fast starts were measured on a real emulator, but the finished
-> program has not passed its full emulator test yet, and Android copies have not
-> run on a Mac at all. Sleep was measured on a real emulator, by hand: a sleeping
-> phone used 0.5% of a processor and answered within 2 seconds. Version 1.0 itself
-> has only run with stand-ins for the phones so far, and never with more than 3 real
-> ones. The speed test shows how it does on your Mac.
->
-> The `.dmg` was made and checked on Linux: its contents, its seal, and the first
-> start with stand-ins for the phones. It has not been opened on a Mac yet.
+## What is proven so far
 
-**How many fit on your Mac?** Run the **Speed test**. It adds phones one by one,
-drags a finger over one of them, and measures how fast the picture follows. It
-stops before the Mac runs out of memory. Phones that wait cost little; phones
-that all work at the same moment share the same processor, so expect fewer
-smooth ones then.
+| | |
+| --- | --- |
+| **On a real Mac** | Version 1.0.1 installed and its page opened. No phone has started there yet: a memory check was too strict, which 1.0.2 fixes. |
+| **iPhones** | An earlier version passed a full test with 3 real simulators: copies, live screen, copied touches, scripts and AI control. |
+| **Android** | Shared memory, fast starts and sleep were measured on a real emulator on Linux. The finished program has not passed its full emulator test, and copies have not run on a Mac. |
+| **10 to 15 phones** | Tried only with stand-ins. Never more than 3 real phones at once so far. |
+| **Not tried yet** | Signing in with a Google account, and ChatGPT. |
 
-**To free disk space:** press **Delete all phones and masters** at the end of
-the **Setup** tab. Your own simulators and Android Studio phones are never
-touched. Reports of old runs are in `.phonecrew/reports`; delete them when you
-like.
+Phones that wait cost little, but phones that all work at the same moment share
+one processor, so expect fewer smooth ones then. The **Speed test** gives the
+number for your Mac.
 
-## Your app
+## More
 
-- **iPhone:** a simulator build, the `.app` from Xcode. Simulators can't run App
-  Store downloads or `.ipa` files.
-- **Android:** any APK that supports ARM phones, also a downloaded one. Android
-  phones with Google services start fresh each time.
+- [Prepare your app](docs/your-app.md): builds, separate IP addresses, signing in
+- [Let an AI use the phones](docs/ai.md)
+- [Phonecrew in Terminal](docs/terminal.md), and [all settings](fleet.example.yaml)
+- [Android phones as containers](docs/android-containers.md), without Google services
 
-### Separate IPs
+## Build it yourself
 
-Each phone talks to its own port on your Mac. phonecrew passes the request to
-your backend, online or on the Mac, with that phone's IP in the `X-Phone-IP`
-header, and also in the usual `X-Forwarded-For` and `X-Real-IP`. Prefer
-`X-Phone-IP` for an online backend, because hosting services often rewrite the
-other two.
-
-**1. Your app's test build must use the address it is given.** phonecrew passes
-`BACKEND_URL` when the app starts:
-
-```swift
-// iPhone: iOS turns the launch argument into a setting for that launch only
-let given = UserDefaults.standard.string(forKey: "BACKEND_URL") ?? ""
-let base = given.isEmpty ? "https://api.example.com" : given
-```
-```kotlin
-// Android, in the first activity
-val base = intent.getStringExtra("BACKEND_URL").orEmpty().ifEmpty { "https://api.example.com" }
-```
-
-The address is plain `http://localhost`, so allow that in the test build only:
-`NSAllowsLocalNetworking` on iPhone, a debug network security config on Android.
-Without a test backend in the setup, `BACKEND_URL` is missing or empty, and the
-app uses its usual address. If an app never uses the relay, a script run prints a warning. The apps in
-[`e2e`](e2e) are small working examples for both.
-
-An app that you can't change, such as a downloaded one, still runs and can be
-scripted, but its phones all show your Mac's own IP.
-
-The relay also carries live connections (WebSockets), and adjusts redirects and
-cookies so logins keep working. It can't change full addresses written inside
-your backend's replies: an app that follows those leaves the relay.
-
-**2. Your test backend must trust the header.** Accept it only together with a
-secret, such as the `X-Relay-Key` header in the [example file](fleet.example.yaml).
-**Never turn this on in production:** it lets the caller choose their own IP.
-
-**Real public IPs** are needed only when something you don't control checks the
-IP. Give the group one proxy per phone in the fleet file:
-
-```yaml
-proxies: [http://user:pass@proxy1.example:8080, http://user:pass@proxy2.example:8080]
-```
-
-### Signing in
-
-Use test accounts, one per phone. For Google sign-in, use phones with Google
-services. Google may block scripted sign-ins, so do the first sign-in by hand.
-
-The logins are stored in `fleet.yaml` on your Mac, readable only by you. Reports
-can contain what was typed, passwords included. Git ignores both.
-
-## For Terminal
-
-Everything also works without the page. `alias phonecrew="$PWD/.phonecrew/tools/phonecrew"`
-saves typing; `phonecrew help` lists all commands. With the Mac app, the program
-is `/Applications/Phonecrew.app/Contents/MacOS/phonecrew`, and it uses the setup in
-your Phonecrew folder.
-
-```sh
-phonecrew plan                        # who is who; starts nothing
-phonecrew up                          # start phones, install the app
-phonecrew run shift-day               # a routine, step by step
-phonecrew run --only guards --flow flows/other.yaml
-phonecrew do open myapp://inbox       # the same action on every phone
-phonecrew speed                       # how many phones stay smooth?
-phonecrew down                        # switch off
-```
-
-The page and Terminal share one file, `fleet.yaml`.
-[`fleet.example.yaml`](fleet.example.yaml) shows what more it can do. Scripts are
-[Maestro](https://docs.maestro.dev) files and can use `${USERNAME}`,
-`${PASSWORD}`, `${ROLE}`, `${GROUP}`, `${PHONE}`, `${PHONE_INDEX}`, `${PHONE_IP}`,
-`${APP_ID}`, `${BACKEND_URL}`, and anything under a group's `env`.
-
-Android phones without Google services can also run as
-[containers](docs/android-containers.md).
+Download this repository (**Code, Download ZIP**), unpack it, and open
+**`Start Phonecrew.command`**. It downloads about 250 MB of tools, builds the
+program, and keeps everything, your setup too, inside that folder.
+`release/build.sh` makes the `.dmg` on a Linux computer.
 
 ## What it is built on
 

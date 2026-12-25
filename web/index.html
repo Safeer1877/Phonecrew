@@ -582,7 +582,7 @@ function connectPage() {
     h('div', { className: 'card' }, h('h3', {}, 'Claude desktop app'), h('p', { className: 'soft' }, 'Open Settings, Developer, Edit Config. Add this to the file, then restart Claude.'),
       code(JSON.stringify({ mcpServers: { phonecrew: { command: program, args: ['mcp', '-f', file] } } }, null, 2))),
     h('div', { className: 'card' }, h('h3', {}, 'Codex'), h('p', { className: 'soft' }, 'Run this once in Terminal.'), code('codex mcp add phonecrew -- ' + command)),
-    h('div', { className: 'card' }, h('h3', {}, 'ChatGPT'), h('p', { className: 'soft' }, 'ChatGPT runs on OpenAI\u2019s computers, so it needs OpenAI\u2019s free tunnel to reach this Mac, and an account that allows your own connectors. The steps are in ', h('a', { href: 'https://github.com/Safeer1877/Phone-simulators/blob/main/docs/ai.md', target: '_blank', rel: 'noreferrer' }, 'docs/ai.md'), '. Give the tunnel this command:'), code(command)),
+    h('div', { className: 'card' }, h('h3', {}, 'ChatGPT'), h('p', { className: 'soft' }, 'ChatGPT runs on OpenAI\u2019s computers, so it needs OpenAI\u2019s free tunnel to reach this Mac, and an account that allows your own connectors. The steps are in ', h('a', { href: 'https://github.com/Safeer1877/Phonecrew/blob/main/docs/ai.md', target: '_blank', rel: 'noreferrer' }, 'docs/ai.md'), '. Give the tunnel this command:'), code(command)),
     h('div', { className: 'card' }, h('h3', {}, 'Any other AI app'), h('p', { className: 'soft' }, 'If it supports MCP, give it this command:'), code(command))));
 }
 
