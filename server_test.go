@@ -1,0 +1,487 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"image"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/mingo023/zoes-device/device"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+// handset stands in for a phone in the live view and writes down what is done
+// to it. The picture answers every touch at once.
+type handset struct {
+	device.Session
+	id     string
+	inputs *notes
+	stream *film
+}
+
+type notes struct {
+	mu    sync.Mutex
+	lines []string
+}
+
+func (n *notes) add(line string) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.lines = append(n.lines, line)
+}
+
+func (n *notes) has(line string) bool {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return slices.Contains(n.lines, line)
+}
+
+func (h *handset) Screen() device.Screen { return device.Screen{Width: 720, Height: 1280} }
+func (h *handset) Close() error          { return nil }
+func (h *handset) Touch(_ context.Context, t device.Touch) error {
+	if t.Phase == device.Down {
+		h.inputs.add(fmt.Sprintf("%s touch %.2f %.2f", h.id, t.X, t.Y))
+	}
+	if h.stream != nil {
+		h.stream.show(1000)
+	}
+	return nil
+}
+func (h *handset) Press(_ context.Context, b device.Button) error {
+	h.inputs.add(h.id + " press " + string(b))
+	return nil
+}
+func (h *handset) Type(_ context.Context, text string) error {
+	h.inputs.add(h.id + " type " + text)
+	return nil
+}
+func (h *handset) UI(context.Context) ([]device.Element, error) {
+	return []device.Element{
+		{Type: "android.widget.Button", Label: "Clock in", Enabled: true, Frame: device.Rect{X: .4, Y: .7, W: .2, H: .1}},
+		{Type: "android.widget.EditText", Label: "PIN", Value: "1234", Secure: true, Enabled: true},
+	}, nil
+}
+func (h *handset) OpenStream(context.Context, device.StreamOptions) (device.Stream, error) {
+	h.stream = &film{frames: make(chan device.Frame, 1000)}
+	h.stream.show(20)
+	return h.stream, nil
+}
+
+type film struct{ frames chan device.Frame }
+
+func (f *film) show(size int)               { f.frames <- device.Frame{Data: make([]byte, size), At: time.Now()} }
+func (f *film) Frames() <-chan device.Frame { return f.frames }
+func (f *film) Err() error                  { return nil }
+func (f *film) Close() error                { return nil }
+
+type shelf struct {
+	platform device.Platform
+	inputs   *notes
+}
+
+func (s shelf) Platform() device.Platform                   { return s.platform }
+func (s shelf) Available(context.Context) error             { return nil }
+func (s shelf) List(context.Context) ([]device.Info, error) { return nil, errors.New("not used") }
+func (s shelf) Open(_ context.Context, id string) (device.Session, error) {
+	return &handset{id: id, inputs: s.inputs}, nil
+}
+
+type desk struct {
+	*rig
+	s      *Server
+	web    *httptest.Server
+	inputs *notes
+}
+
+func newDesk(t *testing.T, rest string) *desk {
+	t.Helper()
+	d := &desk{rig: newRig(t, rest), inputs: &notes{}}
+	real := libraries
+	libraries = func(string) []device.Backend {
+		return []device.Backend{shelf{device.IOS, d.inputs}, shelf{device.Android, d.inputs}}
+	}
+	t.Cleanup(func() { libraries = real })
+	var err error
+	d.s, err = NewServer(context.Background(), filepath.Join(d.c.dir, "fleet.yaml"), 8700)
+	d.must(err)
+	d.s.reload()
+	if d.s.fleet != nil {
+		d.s.fleet.memory = d.memory
+	}
+	d.web = httptest.NewServer(d.s.handler())
+	t.Cleanup(func() {
+		if d.s.c != nil {
+			d.s.fleet.Down(context.Background(), d.s.c.phones, true)
+		}
+		d.s.quit()
+		d.s.close()
+		d.web.Close()
+	})
+	return d
+}
+
+func (d *desk) call(method, path string, body any, change func(*http.Request)) (int, string) {
+	d.t.Helper()
+	data, _ := json.Marshal(body)
+	r, _ := http.NewRequest(method, d.web.URL+path, bytes.NewReader(data))
+	r.Header.Set("Authorization", "Bearer "+d.s.key)
+	if change != nil {
+		change(r)
+	}
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	resp, err := client.Do(r)
+	d.must(err)
+	defer resp.Body.Close()
+	out, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, string(out)
+}
+
+func (d *desk) ask(path string, body any) string {
+	d.t.Helper()
+	code, out := d.call("POST", path, body, nil)
+	if code != 200 {
+		d.t.Fatalf("%s: %d %s", path, code, out)
+	}
+	return out
+}
+
+func (d *desk) finish(in request) error {
+	d.t.Helper()
+	job, err := d.s.start(in)
+	d.must(err)
+	<-job.done
+	return job.err
+}
+
+const crewOfThree = `
+android: {first_port: 5584}
+groups:
+  - {name: guards, platform: ios, count: 2, app: crew, flow: clock-in.yaml, accounts: [{username: g1, password: secret1}, {username: g2, password: secret2}]}
+  - {name: bosses, platform: android, count: 1, app: crew, accounts: [{username: b1, password: secret3}]}
+`
+
+func TestOnlyTheOwnerGetsIn(t *testing.T) {
+	d := newDesk(t, crewOfThree)
+	for name, tc := range map[string]struct {
+		change func(*http.Request)
+		want   int
+	}{
+		"with the key":       {nil, 200},
+		"without a key":      {func(r *http.Request) { r.Header.Del("Authorization") }, 401},
+		"with a wrong key":   {func(r *http.Request) { r.Header.Set("Authorization", "Bearer x") }, 401},
+		"from another site":  {func(r *http.Request) { r.Header.Set("Origin", "https://evil.example") }, 403},
+		"under another name": {func(r *http.Request) { r.Host = "evil.example:8700" }, 403},
+		"with the page's key": {func(r *http.Request) {
+			r.Header.Del("Authorization")
+			r.AddCookie(&http.Cookie{Name: "phonecrew", Value: d.s.key})
+		}, 200},
+	} {
+		for _, path := range []string{"/api/state", "/live/api/devices", "/"} {
+			if code, _ := d.call("GET", path, nil, tc.change); code != tc.want {
+				t.Errorf("%s %s: %d, want %d", path, name, code, tc.want)
+			}
+		}
+	}
+	noKey := func(r *http.Request) { r.Header.Del("Authorization") }
+	if code, _ := d.call("GET", "/?key="+d.s.key, nil, noKey); code != 303 {
+		t.Errorf("the start link answered %d, want a redirect that drops the key", code)
+	}
+	if info, err := os.Stat(filepath.Join(d.c.dir, ".phonecrew", "key")); err != nil || info.Mode().Perm() != 0o600 {
+		t.Errorf("others can read the key: %v %v", info.Mode(), err)
+	}
+	if _, out := d.call("GET", "/api/state", nil, nil); strings.Contains(out, "secret") {
+		t.Error("the page's state contains a password")
+	}
+}
+
+func TestPhonesFromThePage(t *testing.T) {
+	d := newDesk(t, crewOfThree)
+	d.must(d.finish(request{Action: "start"}))
+	st := d.s.state()
+	for _, p := range st.Phones {
+		if p.State != "on" || p.Note != "ready" {
+			t.Errorf("%s: %s, %q", p.Name, p.State, p.Note)
+		}
+	}
+	d.s.screens.round()
+	code, picture := d.call("GET", "/api/screen/bosses-1", nil, nil)
+	if small, kind, err := image.Decode(strings.NewReader(picture)); code != 200 || err != nil || kind != "jpeg" || small.Bounds().Dx() != thumbWidth {
+		t.Errorf("small picture: %d %s %v", code, kind, err)
+	}
+
+	// Touches go to the copying phones too, and each types its own login.
+	d.ask("/api/follow", map[string]any{"phone": "guards-1", "phones": []string{"guards-1", "guards-2"}})
+	d.ask("/live/api/devices/guards-1/input", map[string]any{"type": "touch", "phase": "down", "x": .5, "y": .25})
+	d.ask("/api/type-login", map[string]string{"phone": "guards-1", "field": "password"})
+	first, second := "UDID-phonecrew.demo.guards-1", "UDID-phonecrew.demo.guards-2"
+	d.must(waitFor(context.Background(), "the copy", 5*time.Second, func() (bool, error) { return d.inputs.has(second + " type secret2"), nil }))
+	for _, want := range []string{first + " touch 0.50 0.25", second + " touch 0.50 0.25", first + " type secret1"} {
+		if !d.inputs.has(want) {
+			t.Errorf("missing: %s, got %v", want, d.inputs.lines)
+		}
+	}
+	d.ask("/api/follow", map[string]any{"phone": "guards-1", "phones": []string{}})
+	d.ask("/live/api/devices/guards-1/input", map[string]any{"type": "press", "button": "home"})
+	time.Sleep(50 * time.Millisecond)
+	if d.inputs.has(second + " press home") {
+		t.Error("a phone went on copying after it was told to stop")
+	}
+	if code, _ := d.call("GET", "/live/api/devices/USER-OWN/screenshot", nil, nil); code == 200 {
+		t.Error("the user's own simulator can be seen")
+	}
+
+	d.must(d.finish(request{Action: "run", Only: []string{"guards"}}))
+	if len(d.visits) != 2 {
+		t.Errorf("backend saw %d visits, want 2", len(d.visits))
+	}
+	d.must(d.finish(request{Action: "stop"}))
+	if _, err := d.s.live.read(context.Background(), "guards-1"); err == nil {
+		t.Error("a phone that is off can still be used")
+	}
+}
+
+func TestOneJobAtATime(t *testing.T) {
+	d := newDesk(t, crewOfThree)
+	d.must(d.finish(request{Action: "start", Only: []string{"guards"}}))
+	d.must(d.s.scripts.Save("hang.yaml", "appId: x\n---\n- back\n"))
+	job, err := d.s.start(request{Action: "run", Script: "hang.yaml", Only: []string{"guards"}})
+	d.must(err)
+	if _, err := d.s.start(request{Action: "start"}); !errors.Is(err, errBusy) {
+		t.Errorf("a second job was accepted: %v", err)
+	}
+	if err := d.s.save(Settings{}); !errors.Is(err, errBusy) {
+		t.Errorf("the setup changed during a job: %v", err)
+	}
+	d.s.cancel()
+	select {
+	case <-job.done:
+	case <-time.After(15 * time.Second):
+		t.Fatal("the job did not stop")
+	}
+	if !strings.HasSuffix(d.s.log.tail(1)[0], "Stopped") {
+		t.Errorf("last message: %v", d.s.log.tail(1))
+	}
+}
+
+func TestSetupFromNothing(t *testing.T) {
+	d := newDesk(t, crewOfThree)
+	os.Remove(d.s.file)
+	d.s.reload()
+	if st := d.s.state(); st.Ready || st.Problem != "" {
+		t.Errorf("a new user sees a problem: %+v", st)
+	}
+	in := Settings{Backend: "https://staging.example.com",
+		Apps: []AppSetting{{Name: "crew", IOSID: "com.example.crew", IOSPath: "/apps/Crew.app"}},
+		Groups: []GroupSetting{{Name: "guards", Platform: "ios", Count: 2, App: "crew", Push: true,
+			Accounts: []LoginSetting{{"g1", "a"}, {"g2", "b"}}}}}
+	d.must(d.s.scripts.Save("clock-in.yaml", "appId: x\n---\n- back\n"))
+	in.Groups[0].Script = "clock-in.yaml"
+	in.Routines = []RoutineSetting{{"shift", []map[string]string{{"guards": "clock-in.yaml"}}}}
+	d.ask("/api/settings", in)
+	if info, _ := os.Stat(d.s.file); info.Mode().Perm() != 0o600 {
+		t.Error("others can read the logins")
+	}
+	got, err := d.s.settings()
+	d.must(err)
+	in.Groups[0].Was = "guards"
+	if fmt.Sprint(got) != fmt.Sprint(in) {
+		t.Errorf("saved and read back:\n%+v\nwant:\n%+v", got, in)
+	}
+	if err := d.s.deleteScript("clock-in.yaml"); err == nil {
+		t.Error("deleted a script that is in use")
+	}
+
+	before, _ := os.ReadFile(d.s.file)
+	in.Groups[0].Count = 3 // but only two logins
+	if code, out := d.call("POST", "/api/settings", in, nil); code == 200 || !strings.Contains(out, "guards") {
+		t.Errorf("a mistake was accepted: %d %s", code, out)
+	}
+	if after, _ := os.ReadFile(d.s.file); !bytes.Equal(before, after) {
+		t.Error("a mistake changed the file")
+	}
+}
+
+func TestSetupKeepsWhatThePageDoesNotShow(t *testing.T) {
+	t.Setenv("BOSS_PW", "from outside")
+	d := newDesk(t, `limits: {boot_together: 4}
+groups: [{name: guards, platform: ios, count: 1, app: crew, first_ip: 10.1.1.1, env: {SITE: north}, accounts: [{username: g, password: "${BOSS_PW}"}]}]`)
+	in, err := d.s.settings()
+	d.must(err)
+	in.Groups[0].Name = "night-guards"
+	d.ask("/api/settings", in)
+	p := d.s.config().phones[0]
+	if p.Name != "night-guards-1" || p.IP.String() != "10.1.1.1" || p.Env["SITE"] != "north" || p.Account.Password != "from outside" || d.s.config().Limits.BootTogether != 4 {
+		t.Errorf("lost part of the setup: %+v", p)
+	}
+	if data, _ := os.ReadFile(d.s.file); !strings.Contains(string(data), "${BOSS_PW}") || strings.Contains(string(data), "from outside") {
+		t.Error("a secret from the environment was written to the file")
+	}
+}
+
+func TestScriptsAndSteps(t *testing.T) {
+	steps := []Step{{"open-fresh", ""}, {"tap", "Sign in: now"}, {"username", ""}, {"password", ""}, {"type", "yes"}, {"see", "Welcome"},
+		{"not-see", "Error"}, {"find", "Rota"}, {"clear", ""}, {"back", ""}, {"hide-keys", ""}, {"photo", "end"}, {"link", "crew://home"}, {"open", ""}}
+	text, err := StepsToScript(steps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if back, ok := ScriptToSteps(text); !ok || !slices.Equal(back, steps) {
+		t.Errorf("the steps changed on the way:\n%v\n%s", back, text)
+	}
+	for _, other := range []string{text + "- repeat:\n    times: 3\n    commands: [back]\n", strings.Replace(text, "---", "tags: [x]\n---", 1), "# note\n" + text, "", "appId: ${APP_ID}\n---\n- tapOn:\n    id: x\n"} {
+		if _, ok := ScriptToSteps(other); ok {
+			t.Errorf("the builder would lose part of:\n%s", other)
+		}
+	}
+	for _, bad := range [][]Step{nil, {{"tap", " "}}, {{"dance", ""}}} {
+		if _, err := StepsToScript(bad); err == nil {
+			t.Errorf("accepted %v", bad)
+		}
+	}
+	s := Scripts{filepath.Join(t.TempDir(), "flows")}
+	for _, name := range []string{"../x.yaml", "x", ".yaml", "a/b.yaml"} {
+		if s.Save(name, text) == nil {
+			t.Errorf("accepted the name %q", name)
+		}
+	}
+	if s.Save("x.yaml", "just text") == nil {
+		t.Error("accepted a broken script")
+	}
+}
+
+func TestAIApps(t *testing.T) {
+	d := newDesk(t, crewOfThree)
+	ctx := context.Background()
+	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil)
+	ai, err := client.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: d.web.URL + "/mcp", HTTPClient: &http.Client{Transport: withKey(d.s.key)}}, nil)
+	d.must(err)
+	defer ai.Close()
+	use := func(name string, args map[string]any) (string, bool) {
+		t.Helper()
+		res, err := ai.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args})
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if picture, ok := res.Content[0].(*mcp.ImageContent); ok {
+			return picture.MIMEType, res.IsError
+		}
+		return res.Content[0].(*mcp.TextContent).Text, res.IsError
+	}
+	want := func(name string, args map[string]any, text string, fails bool) {
+		t.Helper()
+		if got, failed := use(name, args); failed != fails || !strings.Contains(got, text) {
+			t.Errorf("%s: failed=%v\n%s\nwant: %s", name, failed, got, text)
+		}
+	}
+	phone := map[string]any{"phone": "bosses-1"}
+	want("list_phones", nil, "bosses-1: off, group bosses", false)
+	want("read_screen", phone, "bosses-1 is not running", true)
+	want("start_phones", map[string]any{"phones": []string{"bosses"}}, "Starting bosses: done.", false)
+	want("read_screen", phone, `Button "Clock in" at 0.50, 0.75`, false)
+	if got, _ := use("read_screen", phone); strings.Contains(got, "1234") {
+		t.Error("a password field was read out")
+	}
+	want("see_screen", phone, "image/jpeg", false)
+	want("tap", map[string]any{"phone": "bosses-1", "text": "clock IN"}, "Done.", false)
+	want("tap", map[string]any{"phone": "bosses-1", "text": "Fly"}, `"Fly" is not on the screen`, true)
+	want("type_login", map[string]any{"phone": "bosses-1", "field": "password"}, "Typed.", false)
+	if !d.inputs.has("emulator-5584 touch 0.50 0.75") || !d.inputs.has("emulator-5584 type secret3") {
+		t.Errorf("the phone got: %v", d.inputs.lines)
+	}
+	steps := []map[string]any{{"do": "open"}, {"do": "see", "text": "Clock in"}}
+	want("save_script", map[string]any{"name": "look.yaml", "steps": steps}, "Saved", false)
+	want("save_script", map[string]any{"name": "look.yaml", "steps": steps}, "already a script", true)
+	d.s.live.readAt = map[string]time.Time{} // don't wait for the screen reader
+	want("run_script", map[string]any{"phones": []string{"bosses"}, "script": "look.yaml"}, "done", false)
+
+	d.must(d.s.scripts.Save("hang.yaml", "appId: x\n---\n- back\n"))
+	wait := mcpWait
+	mcpWait = 100 * time.Millisecond
+	want("run_script", map[string]any{"phones": []string{"bosses"}, "script": "hang.yaml"}, "still working", false)
+	want("cancel_work", nil, "Stopping", false)
+	mcpWait = wait
+	want("get_progress", nil, "did not work", true)
+
+	tools, err := ai.ListTools(ctx, nil)
+	d.must(err)
+	for _, tool := range tools.Tools {
+		if strings.Contains(tool.Name, "erase") || strings.Contains(tool.Name, "delete") {
+			t.Errorf("an AI can use %s", tool.Name)
+		}
+	}
+}
+
+func TestSpeedTest(t *testing.T) {
+	d := newDesk(t, crewOfThree)
+	left := 80
+	d.s.fleet.memory = func(context.Context) (Memory, error) { left -= 9; return Memory{FreePercent: left}, nil }
+	d.must(d.finish(request{Action: "speed"}))
+	rows := d.s.state().Speed
+	if len(rows) != 4 || !rows[3].All || rows[2].Phones != 3 {
+		t.Fatalf("rows: %v\n%s", rows, d.s.log.since(0))
+	}
+	for _, r := range rows {
+		if r.Verdict != "smooth" {
+			t.Errorf("%s", r)
+		}
+	}
+	if !strings.Contains(d.s.log.since(0), "Result: smooth with up to 3 phones on. With all 3 used at the same moment it was smooth.") {
+		t.Errorf("no result:\n%s", d.s.log.since(0))
+	}
+	// Too little memory for another phone ends the test instead of failing it.
+	d.must(d.finish(request{Action: "stop"}))
+	left = 40
+	d.must(d.finish(request{Action: "speed"}))
+	if !strings.Contains(d.s.log.since(0), "Stopped: another phone would not fit in memory.") {
+		t.Errorf("did not stop:\n%s", d.s.log.since(0))
+	}
+}
+
+func TestRest(t *testing.T) {
+	ctx := context.Background()
+	if _, err := rest(ctx, func() []device.Frame { return nil }); err == nil {
+		t.Error("a phone without a picture counted as resting")
+	}
+	last := device.Frame{Data: make([]byte, 900), At: time.Now()}
+	if still, err := rest(ctx, func() []device.Frame { return []device.Frame{last} }); err != nil || still != 0 {
+		t.Errorf("still %d, %v", still, err)
+	}
+	if time.Since(last.At) < restHome {
+		t.Error("did not wait until the picture stood still")
+	}
+	clock := func() []device.Frame { return []device.Frame{{Data: make([]byte, 40), At: time.Now()}} }
+	if still, err := rest(ctx, clock); err != nil || still != 40 {
+		t.Errorf("still %d with a moving clock, %v", still, err)
+	}
+}
+
+func TestFollowed(t *testing.T) {
+	began := time.Now()
+	at := func(ms, size int) device.Frame {
+		return device.Frame{Data: make([]byte, size), At: began.Add(time.Duration(ms) * time.Millisecond)}
+	}
+	frames := []device.Frame{at(-300, 60), at(-200, 50), at(20, 60), at(40, 55)}
+	for ms := 100; ms <= 1000; ms += 20 {
+		frames = append(frames, at(ms, 900))
+	}
+	still := stillSize(frames[:2], began.Add(-time.Second))
+	response, fps := followed(frames, still, began, time.Second)
+	if response != 100*time.Millisecond || fps < 48 || fps > 52 {
+		t.Errorf("response %v, %d a second", response, fps)
+	}
+	if _, fps := followed(frames[:4], still, began, time.Second); fps != 0 {
+		t.Error("a still picture counted as movement")
+	}
+}

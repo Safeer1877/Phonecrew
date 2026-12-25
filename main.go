@@ -7,18 +7,26 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
 	"syscall"
 )
 
+const version = "0.2.0"
+
 const usage = `phonecrew runs many light test phones at once.
+
+  phonecrew                       open the page in your browser and do everything there
 
   phonecrew check                 is everything installed?
   phonecrew plan                  list the phones, without starting any
-  phonecrew capacity              add phones one by one and find how many fit
+  phonecrew speed                 add phones one by one and measure how smooth it stays
   phonecrew up                    start the phones and install the app
   phonecrew run [scenario]        play each group's script, or a named scenario
   phonecrew do launch|stop|install
@@ -27,12 +35,16 @@ const usage = `phonecrew runs many light test phones at once.
   phonecrew relay                 keep the relay open while you use phones by hand
   phonecrew status
   phonecrew down [--erase]        switch phones off; --erase also deletes them
+  phonecrew mcp                   for AI apps: let them use the phones
 
 Options, after the command:
   -f file       fleet file (default fleet.yaml)
   --only list   some groups or phones, for example --only guards,managers-1
   --flow file   with run: the same script on every chosen phone
+  --port n      port of the page (default 8700)
 `
+
+var helpWords = []string{"help", "-h", "-help", "--help"}
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -44,7 +56,11 @@ func main() {
 }
 
 func cli(ctx context.Context, args []string) error {
-	if len(args) == 0 || args[0] == "help" || args[0] == "-h" || args[0] == "--help" {
+	findTools()
+	if len(args) == 0 || strings.HasPrefix(args[0], "-") && !slices.Contains(helpWords, args[0]) {
+		args = append([]string{"page"}, args...)
+	}
+	if slices.Contains(helpWords, args[0]) {
 		fmt.Print(usage)
 		return nil
 	}
@@ -55,6 +71,8 @@ func cli(ctx context.Context, args []string) error {
 	only := fs.String("only", "", "")
 	flow := fs.String("flow", "", "")
 	erase := fs.Bool("erase", false, "")
+	port := fs.Int("port", defaultPagePort, "")
+	hidden := fs.Bool("no-browser", false, "")
 
 	// Accept options before and after words, as in: run shift-day --only guards
 	var words []string
@@ -71,7 +89,7 @@ func cli(ctx context.Context, args []string) error {
 		words = append(words, fs.Arg(0))
 		rest = fs.Args()[1:]
 	}
-	most, known := map[string]int{"check": 0, "plan": 0, "capacity": 0, "up": 0, "run": 1, "do": 2, "relay": 0, "status": 0, "down": 0}[command]
+	most, known := map[string]int{"check": 0, "plan": 0, "speed": 0, "page": 0, "mcp": 0, "up": 0, "run": 1, "do": 2, "relay": 0, "status": 0, "down": 0}[command]
 	if !known {
 		return fmt.Errorf("unknown command %q, see phonecrew help", command)
 	}
@@ -79,6 +97,12 @@ func cli(ctx context.Context, args []string) error {
 		return fmt.Errorf("%s doesn't understand %q", command, words[most])
 	}
 
+	switch command {
+	case "page":
+		return openPage(ctx, *file, *port, !*hidden)
+	case "mcp":
+		return bridgeMCP(ctx, *file, *port)
+	}
 	c, err := LoadConfig(*file)
 	if err != nil {
 		return err
@@ -107,8 +131,8 @@ func cli(ctx context.Context, args []string) error {
 			f.say(p, "%-8s %-12s %-15s %-22s %s", p.Platform, p.Role, p.IP, p.BackendURL(), user)
 		}
 		return nil
-	case "capacity":
-		return f.Capacity(ctx, phones)
+	case "speed":
+		return speedOnly(ctx, *file, phones)
 	case "up":
 		return f.Up(ctx, phones)
 	case "run":
@@ -131,7 +155,10 @@ func cli(ctx context.Context, args []string) error {
 	case "status":
 		return f.Status(ctx, phones)
 	default:
-		return f.Down(ctx, phones, *erase)
+		if err := f.Down(ctx, phones, *erase); err != nil || !*erase || *only != "" {
+			return err
+		}
+		return f.EraseMasters(ctx)
 	}
 }
 
@@ -182,23 +209,24 @@ func do(ctx context.Context, f *Fleet, phones []*Phone, words []string) error {
 func check(ctx context.Context, c *Config, phones []*Phone) error {
 	type need struct{ tool, fix string }
 	needs := []need{{"maestro-runner", "see https://github.com/devicelab-dev/maestro-runner#install"}}
-	platforms := map[string]bool{}
+	uses := map[string]bool{}
 	for _, p := range phones {
-		platforms[p.Platform] = true
+		uses[p.Engine] = true
 	}
-	if platforms["ios"] {
+	if uses["ios"] {
 		needs = append(needs, need{"xcrun", "install Xcode from the App Store"})
 		if *c.IOS.Slim {
 			needs = append(needs, need{"simslim", "run: brew install mobai-app/tap/simslim"})
 		}
 	}
-	if platforms["android"] {
-		needs = append(needs, need{"adb", "install Android Studio, then add its platform-tools folder to PATH"})
-		if c.Android.Engine == "redroid" {
-			needs = append(needs, need{"docker", "see docs/android-containers.md"})
-		} else {
-			needs = append(needs, need{"emulator", "install Android Studio, then add its emulator folder to PATH"})
-		}
+	if uses["emulator"] || uses["redroid"] {
+		needs = append(needs, need{"adb", "in Android Studio, open SDK Manager and install Platform-Tools"})
+	}
+	if uses["emulator"] {
+		needs = append(needs, need{"emulator", "in Android Studio, open SDK Manager and install Android Emulator"})
+	}
+	if uses["redroid"] {
+		needs = append(needs, need{"docker", "see docs/android-containers.md"})
 	}
 	problems := 0
 	report := func(ok bool, what, fix string) {
@@ -232,4 +260,64 @@ func check(ctx context.Context, c *Config, phones []*Phone) error {
 		return fmt.Errorf("%d things are missing", problems)
 	}
 	return nil
+}
+
+// openPage shows the page in the browser. When it is already open somewhere,
+// it only opens another window.
+func openPage(ctx context.Context, file string, port int, browser bool) error {
+	s, err := NewServer(ctx, file, port)
+	if err != nil {
+		return err
+	}
+	link := s.url() + "/?key=" + s.key
+	show := func() {
+		if browser && run(ctx, "open", link) == nil {
+			return
+		}
+		fmt.Println("Open this address in your browser:", link)
+	}
+	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
+	if err != nil {
+		if pageAt(ctx, s.url(), s.key) {
+			show()
+			return nil
+		}
+		return fmt.Errorf("port %d is used by another program, try: phonecrew --port %d", port, port+1)
+	}
+	s.reload()
+	fmt.Println("phonecrew is running. Close it with Quit on the page, or press Ctrl-C here.")
+	show()
+	return s.Serve(ln)
+}
+
+// startPage opens the page in the background, for an AI app that came first.
+func startPage(exe, file string, port int) error {
+	logs := filepath.Join(filepath.Dir(file), ".phonecrew", "logs")
+	if err := os.MkdirAll(logs, 0o700); err != nil {
+		return err
+	}
+	out, err := os.Create(filepath.Join(logs, "page.log"))
+	if err != nil {
+		return err
+	}
+	defer out.Close()
+	cmd := exec.Command(exe, "page", "--no-browser", "--port", strconv.Itoa(port), "-f", file)
+	cmd.Stdout, cmd.Stderr = out, out
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true} // keeps running after the AI app closes
+	return cmd.Start()
+}
+
+// speedOnly runs the speed test in the terminal.
+func speedOnly(ctx context.Context, file string, phones []*Phone) error {
+	s, err := NewServer(ctx, file, 0)
+	if err != nil {
+		return err
+	}
+	s.reload()
+	defer s.close()
+	if s.problem != "" {
+		return errors.New(s.problem)
+	}
+	s.log.echo = os.Stdout
+	return s.SpeedTest(ctx, phones)
 }

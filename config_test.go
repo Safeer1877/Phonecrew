@@ -88,7 +88,7 @@ func TestMistakesAreExplained(t *testing.T) {
 		"built-in env":    {group(", env: {PASSWORD: x}"), "can't be used"},
 		"bad app id":      {strings.Replace(group(""), "ios: {id: com.example.crew", "ios: {id: --help", 1), "needs an ios id"},
 		"aab":             {base[:strings.Index(base, "android:")] + "android: {id: com.x.y, path: a.aab}\nandroid: {avd: l}\ngroups: [{name: a, platform: android, count: 1, app: crew}]", "install .apk"},
-		"ports overlap":   {strings.Replace(base, "avd: lite", "engine: redroid, first_port: 8802", 1) + "\ngroups: [{name: a, platform: android, count: 3, app: crew}]", "overlap"},
+		"ports overlap":   {strings.Replace(base, "avd: lite", "engine: redroid, container_port: 8802", 1) + "\ngroups: [{name: a, platform: android, count: 3, app: crew}]", "overlap"},
 		"ipa":             {strings.Replace(group(""), "Crew.app", "Crew.ipa", 1), "can't install .ipa"},
 		"unknown group":   {group("") + "\nscenarios: {s: [{b: x.yaml}]}", "unknown group"},
 		"too many":        {base + "\ngroups: [{name: a, platform: android, count: 17, app: crew}]", "allow 16"},
@@ -140,14 +140,21 @@ func TestAccountsFile(t *testing.T) {
 
 func TestMemoryReadings(t *testing.T) {
 	pressure := "The system has 34359738368 (2097152 pages with a page size of 16384).\nSystem-wide memory free percentage: 63%\n"
-	swap := "total = 2048.00M  used = 1037.25M  free = 1010.75M  (encrypted)\n"
-	if got, err := parseMacMemory(pressure, swap); got != (Memory{63, 1037}) || err != nil {
+	swap := "vm.swapusage: total = 2048.00M  used = 1037.25M  free = 1010.75M  (encrypted)\nkern.memorystatus_vm_pressure_level: 1\n"
+	if got, err := parseMacMemory(pressure, swap); got != (Memory{63, 1037, false}) || err != nil {
 		t.Errorf("mac: %v, %v", got, err)
 	}
-	if got, err := parseLinuxMemory("MemTotal:       1000 kB\nMemFree: 1 kB\nMemAvailable:    250 kB\nSwapTotal: 4096 kB\nSwapFree: 2048 kB\n"); got != (Memory{25, 2}) || err != nil {
+	if got, err := parseLinuxMemory("MemTotal:       1000 kB\nMemFree: 1 kB\nMemAvailable:    250 kB\nSwapTotal: 4096 kB\nSwapFree: 2048 kB\n"); got != (Memory{25, 2, false}) || err != nil {
 		t.Errorf("linux: %v, %v", got, err)
 	}
 	if _, err := parseMacMemory("nothing", swap); err == nil {
 		t.Error("unreadable text was accepted")
+	}
+	if got, _ := parseMacMemory(pressure, strings.Replace(swap, "level: 1", "level: 2", 1)); !got.Tight {
+		t.Error("the Mac's own warning was missed")
+	}
+	top := "CPU usage: 90.0% user, 5.0% sys, 5.0% idle\nCPU usage: 7.31% user, 12.19% sys, 80.48% idle\n"
+	if got, err := parseMacCPU(top); got != 20 || err != nil {
+		t.Errorf("processor: %d, %v", got, err)
 	}
 }

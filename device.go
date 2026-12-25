@@ -29,10 +29,10 @@ type Device interface {
 }
 
 func (c *Config) device(p *Phone) Device {
-	switch {
-	case p.Platform == "ios":
+	switch p.Engine {
+	case "ios":
 		return &iosDevice{c}
-	case c.Android.Engine == "redroid":
+	case "redroid":
 		return newRedroid(c)
 	default:
 		return newEmulator(c)
@@ -44,6 +44,16 @@ func (c *Config) device(p *Phone) Device {
 // Fleet names can't contain dots, so two fleets never share a prefix.
 func (c *Config) devicePrefix() string { return "phonecrew." + c.Fleet + "." }
 
+// usesContainers avoids asking Docker anything when this fleet doesn't use it.
+func (c *Config) usesContainers() bool {
+	for _, p := range c.phones {
+		if p.Engine == "redroid" {
+			return true
+		}
+	}
+	return c.Android.Engine == "redroid"
+}
+
 func (c *Config) deviceName(p *Phone) string { return c.devicePrefix() + p.Name }
 
 // leftovers finds phones of this fleet that still exist although the fleet
@@ -51,31 +61,64 @@ func (c *Config) deviceName(p *Phone) string { return c.devicePrefix() + p.Name 
 func (c *Config) leftovers(ctx context.Context) ([]*Phone, error) {
 	listed := map[string]bool{}
 	for _, p := range c.phones {
-		listed[p.Platform+p.Name] = true
+		listed[p.Engine+" "+p.Name] = true
 	}
 	var out []*Phone
-	add := func(platform string, names []string, err error) error {
+	add := func(platform, engine string, names []string, err error) error {
 		for _, n := range names {
-			if name, ours := strings.CutPrefix(n, c.devicePrefix()); ours && !listed[platform+name] {
-				out = append(out, &Phone{Name: name, Group: "-", Platform: platform})
+			if name, ours := strings.CutPrefix(n, c.devicePrefix()); ours && !listed[engine+" "+name] {
+				out = append(out, &Phone{Name: name, Group: "-", Platform: platform, Engine: engine})
 			}
 		}
 		return err
 	}
 	if _, err := exec.LookPath("xcrun"); err == nil {
 		names, err := (&iosDevice{c}).names(ctx)
-		if err := add("ios", names, err); err != nil {
+		if err := add("ios", "ios", names, err); err != nil {
 			return nil, err
 		}
 	}
-	var names []string
-	var err error
-	if c.Android.Engine == "redroid" {
-		names, err = newRedroid(c).names(ctx)
-	} else {
-		names, err = newEmulator(c).names()
+	names, err := newEmulator(c).names()
+	if err := add("android", "emulator", names, err); err != nil {
+		return nil, err
 	}
-	return out, add("android", names, err)
+	if c.usesContainers() {
+		names, err := newRedroid(c).names(ctx)
+		if err := add("android", "redroid", names, err); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// states tells for every phone whether it is on. It asks Apple's tool only
+// once, because that is slow with many phones.
+func (c *Config) states(ctx context.Context) map[string]string {
+	out := map[string]string{}
+	booted := map[string]bool{}
+	for _, p := range c.phones {
+		if p.Engine == "ios" {
+			sims, _ := (&iosDevice{c}).list(ctx)
+			for _, s := range sims {
+				booted[s.Name] = s.State == "Booted"
+			}
+			break
+		}
+	}
+	for _, p := range c.phones {
+		var on bool
+		switch d := c.device(p).(type) {
+		case *iosDevice:
+			on = booted[c.deviceName(p)]
+		case *emulatorDevice:
+			on = d.on(ctx, p)
+		default:
+			_, err := d.ID(ctx, p)
+			on = err == nil
+		}
+		out[p.Name] = map[bool]string{true: "on", false: "off"}[on]
+	}
+	return out
 }
 
 // output runs a tool and returns what it printed. Errors include its message.

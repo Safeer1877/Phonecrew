@@ -26,10 +26,13 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v5
+      - name: Set up the way a new user does, on a Mac without Go
+        run: |
+          PATH="$(echo "$PATH" | tr ':' '\n' | grep -v go | paste -sd: -)" "./Start Phonecrew.command" help
+          du -sh .phonecrew/tools
+          for dir in tools tools/maestro-runner/bin tools/idb; do echo "$PWD/.phonecrew/$dir" >> "$GITHUB_PATH"; done
       - uses: actions/setup-go@v6
         with: {go-version-file: go.mod}
-      - run: npm install -g "$MAESTRO_RUNNER"
-      - run: brew install mobai-app/tap/simslim
       - run: e2e/ios/build.sh
       - run: e2e/check.sh iphone
       - uses: actions/upload-artifact@v6

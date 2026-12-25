@@ -6,11 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -19,79 +21,86 @@ import (
 // Config is the fleet file: which phones exist, who is signed in on each one,
 // and which scripts they run.
 type Config struct {
-	Fleet     string                         `yaml:"fleet"`
-	Backend   string                         `yaml:"backend"`
-	Relay     RelayConfig                    `yaml:"relay"`
-	Limits    Limits                         `yaml:"limits"`
-	IOS       IOSConfig                      `yaml:"ios"`
-	Android   AndroidConfig                  `yaml:"android"`
-	Apps      map[string]App                 `yaml:"apps"`
-	Groups    []Group                        `yaml:"groups"`
-	Scenarios map[string][]map[string]string `yaml:"scenarios"`
+	Fleet     string                         `yaml:"fleet,omitempty"`
+	Backend   string                         `yaml:"backend,omitempty"`
+	Relay     RelayConfig                    `yaml:"relay,omitempty"`
+	Limits    Limits                         `yaml:"limits,omitempty"`
+	IOS       IOSConfig                      `yaml:"ios,omitempty"`
+	Android   AndroidConfig                  `yaml:"android,omitempty"`
+	Apps      map[string]App                 `yaml:"apps,omitempty"`
+	Groups    []Group                        `yaml:"groups,omitempty"`
+	Scenarios map[string][]map[string]string `yaml:"scenarios,omitempty"`
 
 	dir     string // folder of the fleet file; relative paths start here
 	backend *url.URL
 	phones  []*Phone
+	say     func(string) // tells the person what is going on
 }
 
 type RelayConfig struct {
-	FirstPort int               `yaml:"first_port"`
-	Headers   map[string]string `yaml:"headers"`
+	FirstPort int               `yaml:"first_port,omitempty"`
+	Headers   map[string]string `yaml:"headers,omitempty"`
 }
 
 type Limits struct {
-	BootTogether   int  `yaml:"boot_together"`
-	RunTogether    int  `yaml:"run_together"` // 0 = every phone at once
-	ScriptMinutes  int  `yaml:"script_minutes"`
-	MinFreePercent *int `yaml:"min_free_percent"` // 0 turns the check off
+	BootTogether   int  `yaml:"boot_together,omitempty"`
+	RunTogether    int  `yaml:"run_together,omitempty"` // 0 = every phone at once
+	ScriptMinutes  int  `yaml:"script_minutes,omitempty"`
+	MinFreePercent *int `yaml:"min_free_percent,omitempty"` // 0 turns the check off
 }
 
 type IOSConfig struct {
-	Device  string   `yaml:"device"`
-	Runtime string   `yaml:"runtime"`
-	Slim    *bool    `yaml:"slim"`
-	Keep    []string `yaml:"keep"`
+	Device  string   `yaml:"device,omitempty"`
+	Runtime string   `yaml:"runtime,omitempty"`
+	Slim    *bool    `yaml:"slim,omitempty"`
+	Keep    []string `yaml:"keep,omitempty"`
 }
 
 type AndroidConfig struct {
-	Engine    string   `yaml:"engine"` // emulator or redroid
-	AVD       string   `yaml:"avd"`
-	Image     string   `yaml:"image"`
-	MemoryMB  int      `yaml:"memory_mb"`
-	Cores     int      `yaml:"cores"`
-	Show      bool     `yaml:"show"`
-	FirstPort int      `yaml:"first_port"`
-	ExtraArgs []string `yaml:"extra_args"`
+	Engine    string `yaml:"engine,omitempty"` // emulator or redroid, for groups that don't choose
+	AVD       string `yaml:"avd,omitempty"`
+	Image     string `yaml:"image,omitempty"`
+	MemoryMB  int    `yaml:"memory_mb,omitempty"` // of each emulator
+	Cores     int    `yaml:"cores,omitempty"`
+	Show      bool   `yaml:"show,omitempty"`
+	OwnIDs    bool   `yaml:"own_ids,omitempty"`    // emulators: give each its own ANDROID_ID
+	FirstPort int    `yaml:"first_port,omitempty"` // emulators
+	// For redroid containers: the first port, and the most memory each may use.
+	ContainerPort     int      `yaml:"container_port,omitempty"`
+	ContainerMemoryMB int      `yaml:"container_memory_mb,omitempty"`
+	ExtraArgs         []string `yaml:"extra_args,omitempty"`
 }
 
 type App struct {
-	IOS     *Build `yaml:"ios"`
-	Android *Build `yaml:"android"`
+	IOS     *Build `yaml:"ios,omitempty"`
+	Android *Build `yaml:"android,omitempty"`
 }
 
 type Build struct {
-	ID   string `yaml:"id"`
-	Path string `yaml:"path"`
+	ID   string `yaml:"id,omitempty"`
+	Path string `yaml:"path,omitempty"`
 }
 
 type Account struct {
-	Username string `yaml:"username"`
-	Password string `yaml:"password"`
+	Username string `yaml:"username,omitempty"`
+	Password string `yaml:"password,omitempty"`
 }
 
 type Group struct {
-	Name         string            `yaml:"name"`
-	Role         string            `yaml:"role"`
-	Platform     string            `yaml:"platform"`
-	Count        int               `yaml:"count"`
-	App          string            `yaml:"app"`
-	Flow         string            `yaml:"flow"`
-	Accounts     []Account         `yaml:"accounts"`
-	AccountsFile string            `yaml:"accounts_file"`
-	ShareAccount bool              `yaml:"share_account"`
-	FirstIP      string            `yaml:"first_ip"`
-	Proxies      []string          `yaml:"proxies"`
-	Env          map[string]string `yaml:"env"`
+	Name         string            `yaml:"name,omitempty"`
+	Role         string            `yaml:"role,omitempty"`
+	Platform     string            `yaml:"platform,omitempty"`
+	Engine       string            `yaml:"engine,omitempty"` // Android only
+	Push         bool              `yaml:"push,omitempty"`   // iPhone only: keep push notifications on
+	Count        int               `yaml:"count,omitempty"`
+	App          string            `yaml:"app,omitempty"`
+	Flow         string            `yaml:"flow,omitempty"`
+	Accounts     []Account         `yaml:"accounts,omitempty"`
+	AccountsFile string            `yaml:"accounts_file,omitempty"`
+	ShareAccount bool              `yaml:"share_account,omitempty"`
+	FirstIP      string            `yaml:"first_ip,omitempty"`
+	Proxies      []string          `yaml:"proxies,omitempty"`
+	Env          map[string]string `yaml:"env,omitempty"`
 }
 
 // Phone is one simulated phone, worked out from its group.
@@ -100,8 +109,10 @@ type Phone struct {
 	Group    string
 	Role     string
 	Platform string
+	Engine   string // ios, emulator or redroid
+	Push     bool
 	Index    int // 1-based, inside the group
-	Slot     int // 0-based, among all phones of the same platform
+	Slot     int // 0-based, among all phones of the same engine
 	App      Build
 	Flow     string
 	Account  Account
@@ -136,26 +147,30 @@ const maxPhones = 200
 func LoadConfig(path string) (*Config, error) {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, fmt.Errorf("no fleet file at %s: copy fleet.example.yaml to fleet.yaml and edit it", path)
+		return nil, fmt.Errorf("no fleet file at %s: run phonecrew without a command to set one up in your browser, or copy fleet.example.yaml", path)
 	}
 	if err != nil {
 		return nil, err
+	}
+	return ParseConfig(data, path)
+}
+
+// ParseConfig checks a fleet file and works out its phones. path is where the
+// file is, or will be.
+func ParseConfig(data []byte, path string) (*Config, error) {
+	// The first pass only rejects unknown keys, which are usually typos. It reads
+	// the original text so that line numbers in errors match the file.
+	if _, err := parseRaw(data); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	var root yaml.Node
 	if err := yaml.Unmarshal(data, &root); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
-	// The first pass only rejects unknown keys, which are usually typos. It reads
-	// the original text so that line numbers in errors match the file.
-	strict := yaml.NewDecoder(bytes.NewReader(data))
-	strict.KnownFields(true)
-	if err := strict.Decode(&Config{}); err != nil && !errors.Is(err, io.EOF) {
-		return nil, fmt.Errorf("%s: %w", path, err)
-	}
 	if err := expandVars(&root); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
-	c := &Config{}
+	c := &Config{say: func(string) {}}
 	if root.Kind != 0 { // 0 means the file is empty
 		if err := root.Decode(c); err != nil {
 			return nil, fmt.Errorf("%s: %w", path, err)
@@ -169,6 +184,17 @@ func LoadConfig(path string) (*Config, error) {
 	c.setDefaults()
 	if err := c.build(); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return c, nil
+}
+
+// parseRaw reads a fleet file as written: no defaults, and ${NAME} left alone.
+func parseRaw(data []byte) (*Config, error) {
+	c := &Config{}
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	dec.KnownFields(true)
+	if err := dec.Decode(c); err != nil && !errors.Is(err, io.EOF) {
+		return nil, err
 	}
 	return c, nil
 }
@@ -211,7 +237,7 @@ func (c *Config) setDefaults() {
 	setDefault(&c.Limits.BootTogether, 2)
 	setDefault(&c.Limits.ScriptMinutes, 15)
 	if c.Limits.MinFreePercent == nil {
-		c.Limits.MinFreePercent = ptr(12)
+		c.Limits.MinFreePercent = ptr(20)
 	}
 	setDefault(&c.IOS.Device, "iPhone 17")
 	if c.IOS.Slim == nil {
@@ -219,13 +245,11 @@ func (c *Config) setDefaults() {
 	}
 	setDefault(&c.Android.Engine, "emulator")
 	setDefault(&c.Android.Image, "redroid/redroid:15.0.0_64only-latest")
-	setDefault(&c.Android.MemoryMB, 1536)
+	setDefault(&c.Android.MemoryMB, 1152)
+	setDefault(&c.Android.ContainerMemoryMB, 1536)
 	setDefault(&c.Android.Cores, 2)
-	if c.Android.Engine == "redroid" {
-		setDefault(&c.Android.FirstPort, 5701)
-	} else {
-		setDefault(&c.Android.FirstPort, 5554)
-	}
+	setDefault(&c.Android.FirstPort, 5554)
+	setDefault(&c.Android.ContainerPort, 5701)
 }
 
 func (c *Config) path(p string) string {
@@ -244,8 +268,8 @@ func (c *Config) build() error {
 		return errors.New("backend: must be a full address such as https://staging.example.com")
 	}
 	c.backend = u
-	if e := c.Android.Engine; e != "emulator" && e != "redroid" {
-		return fmt.Errorf("android.engine: %q is not known, use emulator or redroid", e)
+	if !androidEngine(c.Android.Engine) {
+		return fmt.Errorf("android.engine: %q is not known, use emulator or redroid", c.Android.Engine)
 	}
 	if l := c.Limits; l.BootTogether < 1 || l.RunTogether < 0 || l.ScriptMinutes < 1 || *l.MinFreePercent < 0 || *l.MinFreePercent > 90 {
 		return errors.New("limits: boot_together and script_minutes must be 1 or more, run_together 0 or more, min_free_percent 0 to 90")
@@ -279,14 +303,15 @@ func (c *Config) build() error {
 				return fmt.Errorf("group %s: first_ip %q is not an IP address", g.Name, g.FirstIP)
 			}
 		}
-		app := c.Apps[g.App].IOS
+		app, engine := c.Apps[g.App].IOS, "ios"
 		if g.Platform == "android" {
-			app = c.Apps[g.App].Android
+			app, engine = c.Apps[g.App].Android, g.Engine
+			setDefault(&engine, c.Android.Engine)
 		}
 		for i := 1; i <= g.Count; i++ {
 			p := &Phone{
-				Name: fmt.Sprintf("%s-%d", g.Name, i), Group: g.Name, Role: g.Role, Platform: g.Platform,
-				Index: i, Slot: slots[g.Platform], App: Build{ID: app.ID, Path: c.path(app.Path)},
+				Name: fmt.Sprintf("%s-%d", g.Name, i), Group: g.Name, Role: g.Role, Platform: g.Platform, Engine: engine, Push: g.Push,
+				Index: i, Slot: slots[engine], App: Build{ID: app.ID, Path: c.path(app.Path)},
 				Flow: c.path(g.Flow), IP: ip, Port: c.Relay.FirstPort + len(c.phones), Env: g.Env,
 			}
 			setDefault(&p.Role, g.Name)
@@ -306,7 +331,7 @@ func (c *Config) build() error {
 					return fmt.Errorf("group %s: proxy %d is not a full address such as http://user:pass@host:port", g.Name, i)
 				}
 			}
-			slots[g.Platform]++
+			slots[engine]++
 			ip = ip.Next()
 			c.phones = append(c.phones, p)
 		}
@@ -314,7 +339,7 @@ func (c *Config) build() error {
 	if c.Relay.FirstPort < 1024 || c.Relay.FirstPort > 65000 {
 		return errors.New("relay.first_port: choose a port from 1024 to 65000")
 	}
-	if err := c.checkAndroidPorts(slots["android"]); err != nil {
+	if err := c.checkAndroidPorts(slots["emulator"], slots["redroid"]); err != nil {
 		return err
 	}
 	return c.checkScenarios(groups)
@@ -328,6 +353,10 @@ func (c *Config) checkGroup(g Group, seen map[string]bool) error {
 		return fmt.Errorf("groups: %s is listed twice", g.Name)
 	case g.Platform != "ios" && g.Platform != "android":
 		return fmt.Errorf("group %s: platform must be ios or android", g.Name)
+	case g.Engine != "" && (g.Platform != "android" || !androidEngine(g.Engine)):
+		return fmt.Errorf("group %s: engine is for Android groups and must be emulator or redroid", g.Name)
+	case g.Push && g.Platform != "ios":
+		return fmt.Errorf("group %s: push is for iPhone groups, Android emulators with Google services always have it", g.Name)
 	case len(g.Proxies) > 0 && len(g.Proxies) < g.Count:
 		return fmt.Errorf("group %s: %d proxies for %d phones, list one per phone", g.Name, len(g.Proxies), g.Count)
 	}
@@ -357,27 +386,25 @@ func (c *Config) checkGroup(g Group, seen map[string]bool) error {
 	return nil
 }
 
-func (c *Config) checkAndroidPorts(n int) error {
-	if n == 0 {
-		return nil
-	}
-	if c.Android.Engine == "redroid" {
-		first, relay := c.Android.FirstPort, c.Relay.FirstPort
+func androidEngine(e string) bool { return e == "emulator" || e == "redroid" }
+
+func (c *Config) checkAndroidPorts(emulators, containers int) error {
+	if containers > 0 {
+		first, relay := c.Android.ContainerPort, c.Relay.FirstPort
 		if first < 1024 || first > 65000 {
-			return errors.New("android.first_port: choose a port from 1024 to 65000")
+			return errors.New("android.container_port: choose a port from 1024 to 65000")
 		}
-		if first < relay+len(c.phones) && relay < first+n {
-			return errors.New("android.first_port and relay.first_port overlap, move them further apart")
+		if first < relay+len(c.phones) && relay < first+containers {
+			return errors.New("android.container_port and relay.first_port overlap, move them further apart")
 		}
-		return nil
 	}
-	if c.Android.AVD == "" {
-		return errors.New("android.avd: name the Android Studio virtual device to copy")
+	if emulators == 0 {
+		return nil
 	}
 	// adb only notices emulators on even ports from 5554 to 5584.
 	first := c.Android.FirstPort
-	if first < 5554 || first%2 != 0 || first+2*(n-1) > 5584 {
-		return fmt.Errorf("android: %d emulators starting at port %d don't fit, Android's tools allow 16 (even ports 5554 to 5584)", n, first)
+	if first < 5554 || first%2 != 0 || first+2*(emulators-1) > 5584 {
+		return fmt.Errorf("android: %d emulators starting at port %d don't fit, Android's tools allow 16 (even ports 5554 to 5584)", emulators, first)
 	}
 	return nil
 }
@@ -439,6 +466,19 @@ func readAccounts(path string) ([]Account, error) {
 		out = append(out, Account{Username: row[0], Password: row[1]})
 	}
 	return out, nil
+}
+
+func (c *Config) phone(name string) *Phone {
+	for _, p := range c.phones {
+		if p.Name == name {
+			return p
+		}
+	}
+	return nil
+}
+
+func sortedKeys[V any](m map[string]V) []string {
+	return slices.Sorted(maps.Keys(m))
 }
 
 // Select returns the phones named by a comma-separated list of groups and
