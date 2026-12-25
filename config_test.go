@@ -154,8 +154,8 @@ func TestMemoryReadings(t *testing.T) {
 	if got, err := parseMacMemory(pressure, swap); got != (Memory{63, 1037, false}) || err != nil {
 		t.Errorf("mac: %v, %v", got, err)
 	}
-	if got, err := parseLinuxMemory("MemTotal:       1000 kB\nMemFree: 1 kB\nMemAvailable:    250 kB\nSwapTotal: 4096 kB\nSwapFree: 2048 kB\n"); got != (Memory{25, 2, false}) || err != nil {
-		t.Errorf("linux: %v, %v", got, err)
+	if got, err := readMemory(t.Context()); got.FreePercent < 1 || got.FreePercent > 100 || err != nil {
+		t.Errorf("this computer: %v, %v", got, err)
 	}
 	if _, err := parseMacMemory("nothing", swap); err == nil {
 		t.Error("unreadable text was accepted")

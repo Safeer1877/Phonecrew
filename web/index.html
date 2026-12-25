@@ -48,7 +48,8 @@ nav button[aria-current=page] { color: var(--ink); font-weight: 600; border-colo
 #memory { color: var(--soft); font-variant-numeric: tabular-nums; }
 
 #problem { background: var(--bad-bg); color: var(--bad); padding: 10px 20px; white-space: pre-wrap; }
-#work { display: flex; gap: 12px; align-items: center; background: var(--vis); color: var(--vis-ink); padding: 8px 20px; font-weight: 600; }
+#work { background: var(--vis); color: var(--vis-ink); padding: 4px 20px; font-weight: 600; }
+#work div { display: flex; gap: 12px; align-items: center; padding: 4px 0; }
 #work small { flex: 1; font-size: 14px; font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #work button { background: transparent; border-color: currentColor; }
 #middle { flex: 1; display: flex; min-height: 0; }
@@ -65,6 +66,8 @@ main > section { max-width: 1160px; }
 .phone .screen { position: relative; display: block; width: 100%; aspect-ratio: 9 / 18; padding: 0; border: 3px solid var(--line); border-radius: 14px;
   background: var(--well); overflow: hidden; white-space: normal; color: var(--soft); font-size: 13px; }
 .phone.on .screen { border-color: var(--ink); }
+.phone.asleep img { opacity: .4; }
+.phone.asleep .screen span { position: relative; z-index: 1; padding: 3px 9px; border-radius: 6px; background: var(--sheet); color: var(--ink); }
 .phone.open .screen { border-color: var(--vis); box-shadow: 0 0 0 2px var(--vis); }
 .phone img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: top; }
 .phone .who { display: flex; align-items: center; gap: 7px; margin-top: 7px; font-weight: 600; }
@@ -131,7 +134,7 @@ th { color: var(--soft); font-size: 13.5px; }
   <button class="plain" id="quit">Quit</button>
 </header>
 <div id="problem" role="alert" hidden></div>
-<div id="work" role="status" hidden><span></span><small></small><button>Stop this</button></div>
+<div id="work" role="status" hidden></div>
 <div id="middle">
   <main></main>
   <aside hidden aria-label="Open phone"></aside>
@@ -155,9 +158,9 @@ function h(tag, props, ...children) {
   return el;
 }
 
-async function api(path, body, method) {
-  const r = await fetch('/api/' + path, body === undefined && !method ? {} :
-    { method: method ?? 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body ?? {}) });
+async function api(path, body, method, signal) {
+  const r = await fetch('/api/' + path, body === undefined && !method ? { signal } :
+    { signal, method: method ?? 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body ?? {}) });
   const text = await r.text();
   let data;
   try { data = JSON.parse(text); } catch { throw new Error(text || r.statusText); }
@@ -178,13 +181,13 @@ const act = fn => async e => {
   const b = e?.currentTarget;
   if (b) b.disabled = true;
   try { await fn(e); } catch (err) { toast(err.message); } finally { if (b) b.disabled = false; }
-  refresh();
 };
 const button = (text, fn, props) => h('button', { type: 'button', onclick: act(fn), ...props }, text);
 const pick = (value, options, onchange, props) => h('select', { onchange: e => onchange(e.target.value), ...props },
   options.map(([v, text]) => h('option', { value: v, selected: v === value }, text)));
 
-let state = { phones: [], scripts: [], routines: [], log: [] };
+let state = { version: 0, phones: [], scripts: [], routines: [], log: [], jobs: [] };
+const up = p => p.state === 'on' || p.state === 'asleep'; // a phone that is asleep wakes when it is used
 let tab = 'phones', opened = null, pictures = true;
 const chosen = new Set();
 const work = (action, only, more) => api('do', { action, only: only ?? [], ...more });
@@ -239,7 +242,7 @@ function drawWelcome() {
 // it or put it aside.
 function nextStep() {
   const aside = k => localStorage.getItem('later-' + k);
-  if (state.working || !state.phones.some(p => p.state === 'on')) return null;
+  if (state.jobs.length || !state.phones.some(up)) return null;
   const step = !state.app ? ['app', 'Your phones work. Now add your app', 'Choose the app file, and Phonecrew installs it on every phone.', 'Add my app', () => show('setup')] :
     !state.phones.some(p => p.login) ? ['logins', 'Give each phone its own login', 'Add test accounts to a group. Each phone then signs in as someone else.', 'Add logins', () => show('setup')] :
     !state.scripts.length ? ['script', 'Let the phones do a job by themselves', 'Make a script, such as signing in. All phones can then play it together.', 'Make a script', async () => { show('scripts'); await openScript(); }] : null;
@@ -299,7 +302,7 @@ function updatePhones() {
     if (rosterShape !== 'welcome') { rosterShape = 'welcome'; checkMac().catch(e => toast(e.message)); }
     return;
   }
-  const shape = JSON.stringify([state.scripts, state.routines, state.app, Boolean(state.working), state.phones.some(p => p.state === 'on'), state.phones.map(p => [p.name, p.role, p.login, p.ip])]);
+  const shape = JSON.stringify([state.scripts, state.routines, state.app, state.jobs.length > 0, state.phones.some(up), state.phones.map(p => [p.name, p.role, p.login, p.ip])]);
   if (shape !== rosterShape) {
     rosterShape = shape;
     for (const name of chosen) if (!state.phones.some(p => p.name === name)) chosen.delete(name);
@@ -309,9 +312,10 @@ function updatePhones() {
   for (const p of state.phones) {
     const t = tiles.get(p.name);
     if (!t) continue;
-    const on = p.state === 'on';
-    t.root.className = 'phone' + (on ? ' on' : '') + (opened === p.name ? ' open' : '');
-    t.text.textContent = on ? 'On' : p.state === 'off' ? 'Off' : '';
+    const on = up(p);
+    t.root.className = 'phone' + (on ? ' ' + p.state : '') + (opened === p.name ? ' open' : '');
+    t.text.textContent = { on: 'On', off: 'Off', asleep: 'Asleep' }[p.state] ?? '';
+    t.screen.title = p.state === 'asleep' ? 'Asleep, so it does not keep the processor busy. It wakes when you open it or run something on it.' : 'Open ' + p.name;
     const bad = p.note.startsWith('FAILED');
     t.note.textContent = bad ? p.note.replace('FAILED: ', '') : p.note;
     t.note.title = p.note;
@@ -323,7 +327,7 @@ function updatePhones() {
       next.src = `/api/screen/${p.name}?${p.picture}`;
     }
   }
-  const first = showFirst && state.phones.find(p => p.state === 'on' && p.note === 'ready');
+  const first = showFirst && state.phones.find(p => p.state === 'on' && p.note.startsWith('ready'));
   if (first) { showFirst = false; openPhone(first.name); }
 }
 
@@ -331,11 +335,11 @@ function updatePhones() {
 
 function openPhone(name) {
   const p = state.phones.find(p => p.name === name);
-  if (p.state !== 'on') { toast(name + ' is off. Choose it and press Start.'); return; }
+  if (!up(p)) { toast(name + ' is off. Choose it and press Start.'); return; }
   if (opened) api('follow', { phone: opened, phones: [] });
   opened = name;
   localStorage.setItem('zoes-device-inspector', 'off');
-  const others = state.phones.filter(q => q.name !== name && q.state === 'on');
+  const others = state.phones.filter(q => q.name !== name && up(q));
   const groups = [...new Set(others.map(q => q.group))];
   const copy = pick('', [['', 'Only this phone'], ...groups.map(g => ['g:' + g, 'Also all ' + g]), ...(groups.length > 1 ? [['all', 'Also every phone']] : [])],
     v => { api('follow', { phone: name, phones: others.filter(q => v === 'all' || 'g:' + q.group === v).map(q => q.name) }).catch(e => toast(e.message)); },
@@ -364,10 +368,12 @@ function closePhone() {
 /* ---------- Setup ---------- */
 
 let settings, built = [];
+const modelList = h('datalist', { id: 'models' }); // the iPhones that the installed iOS can be
 async function setupPage() {
   [settings, built] = await Promise.all([api('settings'), api('built')]);
   if (!settings.apps.length) settings.apps.push({ name: '', iosId: '', iosPath: '', androidId: '', androidPath: '' });
   drawSetup();
+  if (!modelList.children.length) modelList.append(...((await api('welcome')).ios.models ?? []).map(m => h('option', { value: m })));
 }
 
 function drawSetup() {
@@ -394,11 +400,14 @@ function drawSetup() {
       h('p', {}), h('button', { onclick: again(() => s.apps.push({ name: '' })) }, 'Add another app'),
       h('div', { className: 'fields' }, h('span', {}, 'Test backend (optional)'), bind(s, 'backend', { placeholder: 'https://staging.example.com' }),
         h('p', { className: 'help' }, 'Online, or on this Mac such as http://localhost:3000. Every phone then reaches it through its own IP address.')),
-      h('details', { open: s.more, ontoggle: e => { s.more = e.target.open; } }, h('summary', {}, 'More options'), h('div', { className: 'fields' }, h('span', {}, 'iPhone model'), bind(s, 'device', { placeholder: 'iPhone 17' }),
+      h('details', { open: s.more, ontoggle: e => { s.more = e.target.open; } }, h('summary', {}, 'More options'), h('div', { className: 'fields' }, h('span', {}, 'iPhone model'), bind(s, 'device', { placeholder: 'iPhone 17', list: 'models' }), modelList,
+        h('p', { className: 'help' }, 'An iPhone SE has the smallest screen, so it is the lightest to show. A new model counts for new phones: delete the old ones first.'),
         h('span', {}, 'Android phone to copy'), bind(s, 'avd', { placeholder: 'found automatically' }),
         h('p', { className: 'help' }, 'The name of a virtual device in Android Studio. Phonecrew makes one light master from it and leaves the original alone.'),
         h('span', {}, 'Android phone ids'), h('label', {}, h('input', { type: 'checkbox', checked: s.ownIds, onchange: e => { s.ownIds = e.target.checked; } }), 'Give each phone its own ANDROID_ID'),
-        h('p', { className: 'help' }, 'Only for apps that lock an account to one device. Phones then start slower and use more memory.')))),
+        h('p', { className: 'help' }, 'Only for apps that lock an account to one device. Phones then start slower and use more memory.'),
+        h('span', {}, 'Android phones sleep'), h('div', { className: 'row' }, 'after', h('input', { type: 'number', min: 0, max: 600, value: s.sleepAfterMinutes, 'aria-label': 'Minutes until an unused Android phone sleeps', oninput: e => { s.sleepAfterMinutes = +e.target.value; } }), 'minutes without use, 0 for never'),
+        h('p', { className: 'help' }, 'Android keeps the processor busy even when nobody uses it. A phone that sleeps continues where it was as soon as you open it or run something on it. Push messages reach it only then.')))),
     ...s.groups.map((g, i) => h('div', { className: 'card' },
       h('div', { className: 'row' }, h('h3', {}, g.name || 'New group'), h('span', { style: 'flex:1' }),
         h('button', { className: 'risk', onclick: again(() => s.groups.splice(i, 1)) }, 'Remove group')),
@@ -433,7 +442,7 @@ function drawSetup() {
         for (const g of s.groups) if (!s.apps.some(a => a.name === g.app)) g.app = s.apps[0].name;
         await api('settings', s);
         rosterShape = '';
-        toast(state.phones.some(p => p.state === 'on') ? 'Setup saved. Press Start on the Phones page to use it.' : 'Setup saved');
+        toast(state.phones.some(up) ? 'Setup saved. Press Start on the Phones page to use it.' : 'Setup saved');
         setupPage();
       }, { className: 'main' }),
       button('Delete all phones and masters', () => { if (confirm('Delete every phone and master that phonecrew made? This gives back their disk space. Your own simulators stay.')) return work('erase'); }, { className: 'plain risk' })),
@@ -465,7 +474,7 @@ async function openScript(name) {
 }
 
 function drawScripts(texts) {
-  const on = state.phones.filter(p => p.state === 'on');
+  const on = state.phones.filter(up);
   if (!on.some(p => p.name === helper)) helper = on[0]?.name ?? '';
   const s = script;
   const again = fn => () => { fn(); drawScripts(); };
@@ -520,7 +529,7 @@ function updateSpeed() {
   speedShape = shape;
   const smooth = Math.max(0, ...rows.filter(r => !r.all && r.verdict === 'smooth').map(r => r.phones));
   $('main').replaceChildren(h('section', {}, h('h2', {}, 'How many phones stay smooth on this Mac?'),
-    h('p', {}, 'This adds your phones one at a time. After each one it drags a finger over the first phone and measures how fast the picture follows, how busy the Mac is, and how much memory and disk are used. It stops before the Mac runs out of memory. At the end it uses all phones at the same moment.'),
+    h('p', {}, 'This adds your phones one at a time. After each one it drags a finger over the first phone and measures how fast the picture follows, how busy the Mac is, and how much memory and disk are used. It stops before the Mac runs out of memory. Android phones that wait are asleep, as in daily use. At the end it uses all phones at the same moment.'),
     h('p', { className: 'soft' }, 'Close other heavy programs first, and keep the Mac on its charger. It takes about a minute for each phone.'),
     h('div', { className: 'bar' }, button('Start the speed test', () => work('speed'), { className: 'main', disabled: !state.ready })),
     rows.length > 0 && h('div', { className: 'card' }, h('h3', {}, smooth ? `Smooth with up to ${smooth} ${smooth === 1 ? 'phone' : 'phones'} on` : 'Not smooth yet'),
@@ -565,10 +574,9 @@ function update() {
   if (tab === 'speed') updateSpeed();
   $('#problem').hidden = !state.problem;
   $('#problem').textContent = state.problem;
-  $('#work').hidden = !state.working;
-  $('#work span').textContent = state.working + ' \u2026';
-  $('#work small').textContent = (state.log.at(-1) ?? '').replace(/^\u2014 .*|^[\d:]+ /, '');
-  $('#memory').textContent = state.free ? `${state.phones.filter(p => p.state === 'on').length} phones on, ${state.free}% memory free` : '';
+  updateWork();
+  const asleep = state.phones.filter(p => p.state === 'asleep').length;
+  $('#memory').textContent = state.free ? `${state.phones.filter(up).length} phones on${asleep ? `, ${asleep} of them asleep` : ''}, ${state.free}% memory free` : '';
   const log = $('#log'), bottom = log.scrollTop + log.clientHeight > log.scrollHeight - 30;
   const text = state.log.join('\n');
   if (log.textContent !== text) {
@@ -579,33 +587,57 @@ function update() {
   if (opened && state.phones.find(p => p.name === opened)?.state === 'off') closePhone();
 }
 
-let timer, gone = false;
-async function refresh() {
-  clearTimeout(timer);
-  if (gone) return;
-  try { state = await api('state'); update(); } catch {
-    $('#problem').hidden = false;
-    $('#problem').textContent = 'Phonecrew is not running. Open Phonecrew again, then reload this page.';
+// One line for each piece of work, each with its own Stop.
+let workShape = '';
+function updateWork() {
+  const shape = state.jobs.map(j => j.id).join();
+  if (shape !== workShape) {
+    workShape = shape;
+    $('#work').hidden = !state.jobs.length;
+    $('#work').replaceChildren(...state.jobs.map(j => h('div', {}, h('span', {}, j.name + ' \u2026'), h('small', {}),
+      button(state.jobs.length > 1 ? 'Stop' : 'Stop this', () => api('cancel', { id: j.id })))));
   }
-  clearTimeout(timer);
-  timer = setTimeout(refresh, document.hidden ? 10000 : state.working ? 1000 : 2500);
+  document.querySelectorAll('#work small').forEach((el, i) => { el.textContent = state.jobs[i].news.replace(/^\u2014 .*/, ''); });
+}
+
+// take shows an answer of the server, unless a newer one came first.
+function take(next) { if (next.version >= state.version) { state = next; update(); } }
+const refresh = async () => take(await api('state'));
+
+// follow asks for the state and names the version it has. The server answers when
+// something is new, so nothing is sent while nothing happens.
+let gone = false, waiting = null;
+async function follow() {
+  while (!gone) {
+    if (document.hidden) {
+      await new Promise(done => document.addEventListener('visibilitychange', done, { once: true }));
+      continue;
+    }
+    waiting = new AbortController();
+    try { take(await api('state?since=' + state.version, undefined, undefined, waiting.signal)); } catch (e) {
+      if (e.name === 'AbortError' || gone) continue;
+      state.version = 0;
+      $('#problem').hidden = false;
+      $('#problem').textContent = 'Phonecrew is not running. Open Phonecrew again, then reload this page.';
+      await new Promise(done => setTimeout(done, 3000));
+    }
+  }
 }
 
 // Pictures of the screens cost processor time, so ask for them only while they are looked at.
 function live() { if (!document.hidden && !gone && tab === 'phones') api('live', { on: pictures }).catch(() => {}); }
-setInterval(live, 8000);
-document.addEventListener('visibilitychange', () => { live(); if (!document.hidden) refresh(); });
+setInterval(live, 20000);
+document.addEventListener('visibilitychange', () => { live(); if (document.hidden) waiting?.abort(); });
 
-$('#work button').addEventListener('click', act(() => api('cancel', {})));
 $('#quit').addEventListener('click', act(async () => {
-  if (state.phones.some(p => p.state === 'on')) {
+  if (state.phones.some(up)) {
     if (!confirm('Some phones are on. They stay on after you quit, and use memory. Quit anyway? Press Cancel to switch them off first.')) return;
   }
   await api('quit', {});
   gone = true;
   document.body.replaceChildren(h('main', {}, h('h2', {}, 'Phonecrew is closed'), h('p', {}, 'You can close this tab. Open Phonecrew again to go on.')));
 }));
-refresh().then(() => show('phones'));
+refresh().catch(() => {}).then(() => { show('phones'); follow(); });
 </script>
 </body>
 </html>

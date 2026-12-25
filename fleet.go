@@ -5,66 +5,99 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
-	"os/exec"
+	"io/fs"
 	"path/filepath"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 )
 
 // Fleet runs commands on many phones at once.
 type Fleet struct {
-	c   *Config
-	mu  sync.Mutex
-	out io.Writer
+	c       *Config
+	tell    Report
+	devices map[string]Device // by engine
+	boots   chan struct{}     // starting phones take turns here, whoever starts them
 
-	memory func(context.Context) (Memory, error)
-	relay  *Relay // set when somebody else keeps the relay open
+	installed *sync.Map // which build of the app each phone has, by phone name
+	memory    func(context.Context) (Memory, error)
+	relay     *Relay // set when somebody else keeps the relay open
 }
 
-func NewFleet(c *Config, out io.Writer) *Fleet {
-	f := &Fleet{c: c, out: out, memory: readMemory}
-	c.say = func(line string) {
-		f.mu.Lock()
-		defer f.mu.Unlock()
-		fmt.Fprintln(out, line)
+// Report tells the person what happened on a phone, or in general when p is nil.
+type Report func(p *Phone, text string)
+
+// printTo reports in a terminal.
+func printTo(w io.Writer) Report {
+	var mu sync.Mutex
+	return func(p *Phone, text string) {
+		mu.Lock()
+		defer mu.Unlock()
+		fmt.Fprintln(w, reportLine(p, text))
 	}
-	return f
 }
 
-func (f *Fleet) say(p *Phone, format string, args ...any) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	fmt.Fprintf(f.out, "%-20s %s\n", p.Name, fmt.Sprintf(format, args...))
+func reportLine(p *Phone, text string) string {
+	if p == nil {
+		return text
+	}
+	return fmt.Sprintf("%-20s %s", p.Name, text)
 }
 
-// each runs do on every phone, at most limit at a time (0 = all at once). One
+// engines lists every kind of phone.
+var engines = []string{"ios", "emulator", "redroid"}
+
+func NewFleet(c *Config, tell Report) *Fleet {
+	general := func(text string) { tell(nil, text) }
+	return &Fleet{c: c, tell: tell, memory: readMemory, installed: &sync.Map{}, boots: make(chan struct{}, c.Limits.BootTogether),
+		devices: map[string]Device{"ios": newIOS(c, general), "emulator": newEmulator(c, general), "redroid": newRedroid(c)}}
+}
+
+// reportingTo is the same fleet for one job, which wants to hear only its own news.
+func (f *Fleet) reportingTo(tell Report) *Fleet {
+	one := *f
+	one.tell = tell
+	return &one
+}
+
+func (f *Fleet) say(p *Phone, format string, args ...any) { f.tell(p, fmt.Sprintf(format, args...)) }
+
+func (f *Fleet) device(p *Phone) Device { return f.devices[p.Engine] }
+
+// with does something on a phone, and keeps the phone awake meanwhile.
+func (f *Fleet) with(ctx context.Context, p *Phone, do func(Device) error) error {
+	d := f.device(p)
+	done, err := d.Use(ctx, p)
+	if err != nil {
+		return err
+	}
+	defer done()
+	return do(d)
+}
+
+// each runs do on every phone, as many at a time as slots has room for. One
 // phone failing doesn't stop the others.
-func (f *Fleet) each(ctx context.Context, phones []*Phone, limit int, do func(*Phone) error) error {
-	if limit < 1 || limit > len(phones) {
-		limit = len(phones)
-	}
-	slots := make(chan struct{}, limit)
+func (f *Fleet) each(ctx context.Context, phones []*Phone, slots chan struct{}, do func(*Phone) error) error {
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	failed := 0
 	for _, p := range phones {
-		slots <- struct{}{}
+		select {
+		case slots <- struct{}{}:
+		case <-ctx.Done():
+		}
 		if ctx.Err() != nil {
 			break
 		}
-		wg.Add(1)
-		go func() {
-			defer func() { <-slots; wg.Done() }()
+		wg.Go(func() {
+			defer func() { <-slots }()
 			if err := do(p); err != nil {
 				f.say(p, "FAILED: %v", err)
 				mu.Lock()
 				failed++
 				mu.Unlock()
 			}
-		}()
+		})
 	}
 	wg.Wait()
 	if ctx.Err() != nil {
@@ -75,6 +108,12 @@ func (f *Fleet) each(ctx context.Context, phones []*Phone, limit int, do func(*P
 	}
 	return nil
 }
+
+// slots makes room for n phones at a time.
+func slots(n int) chan struct{} { return make(chan struct{}, max(1, n)) }
+
+// quick is how many phones do short things at the same time.
+const quick = 4
 
 var errLowMemory = errors.New("not started, this computer is low on memory")
 
@@ -104,13 +143,16 @@ const bringLimit = 15 * time.Minute
 func (f *Fleet) bring(ctx context.Context, p *Phone) error {
 	ctx, cancel := context.WithTimeout(ctx, bringLimit)
 	defer cancel()
-	d := f.c.device(p)
-	if _, err := d.ID(ctx, p); errors.Is(err, errNotRunning) {
+	d := f.device(p)
+	state, err := d.State(ctx, p)
+	if err != nil {
+		return err
+	}
+	if state == Off {
+		f.installed.Delete(p.Name)
 		if err := f.checkMemory(ctx); err != nil {
 			return err
 		}
-	} else if err != nil {
-		return err
 	}
 	if err := d.Up(ctx, p); err != nil {
 		return err
@@ -118,14 +160,95 @@ func (f *Fleet) bring(ctx context.Context, p *Phone) error {
 	if p.App.Path == "" {
 		return nil
 	}
-	return d.Install(ctx, p)
+	build, err := buildOf(p.App.Path)
+	if err != nil {
+		return err
+	}
+	if has, _ := f.installed.Load(p.Name); has == build {
+		return nil
+	}
+	return f.install(ctx, p)
 }
 
-func (f *Fleet) Up(ctx context.Context, phones []*Phone) error {
-	return f.each(ctx, phones, f.c.Limits.BootTogether, func(p *Phone) error {
+func (f *Fleet) install(ctx context.Context, p *Phone) error {
+	build, err := buildOf(p.App.Path)
+	if err != nil {
+		return err
+	}
+	if err := f.with(ctx, p, func(d Device) error { return d.Install(ctx, p) }); err != nil {
+		return err
+	}
+	f.installed.Store(p.Name, build)
+	return nil
+}
+
+// buildOf changes whenever an app is built again. It is an .apk file, or a
+// folder for iPhone apps.
+func buildOf(path string) (string, error) {
+	files, size, newest := 0, int64(0), time.Time{}
+	err := filepath.WalkDir(path, func(_ string, e fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		info, err := e.Info()
+		if err != nil {
+			return err
+		}
+		files++
+		size += info.Size()
+		if info.ModTime().After(newest) {
+			newest = info.ModTime()
+		}
+		return nil
+	})
+	return fmt.Sprintf("%s %d %d %d", path, files, size, newest.UnixNano()), err
+}
+
+// launch opens the app from the setup. When that fails although the app was
+// installed earlier, somebody may have removed it, so it is installed again.
+func (f *Fleet) launch(ctx context.Context, p *Phone) error {
+	open := func() error { return f.with(ctx, p, func(d Device) error { return d.Launch(ctx, p) }) }
+	err := open()
+	if err == nil || p.App.Path == "" || ctx.Err() != nil {
+		return err
+	}
+	if f.install(ctx, p) != nil {
+		return err
+	}
+	return open()
+}
+
+// alternate mixes iPhones and Android phones, so that the first two phones make
+// both masters at the same time instead of one after the other.
+func alternate(phones []*Phone) []*Phone {
+	kinds := map[string][]*Phone{}
+	for _, p := range phones {
+		kinds[p.Platform] = append(kinds[p.Platform], p)
+	}
+	var out []*Phone
+	for a, b := kinds["ios"], kinds["android"]; len(a)+len(b) > 0; {
+		for _, kind := range []*[]*Phone{&a, &b} {
+			if len(*kind) > 0 {
+				out = append(out, (*kind)[0])
+				*kind = (*kind)[1:]
+			}
+		}
+	}
+	return out
+}
+
+// Up starts the phones and installs the app, and opens it if asked to.
+func (f *Fleet) Up(ctx context.Context, phones []*Phone, open bool) error {
+	return f.each(ctx, alternate(phones), f.boots, func(p *Phone) error {
 		start := time.Now()
+		f.say(p, "starting")
 		if err := f.bring(ctx, p); err != nil {
 			return err
+		}
+		if open && p.App.ID != "" {
+			if err := f.launch(ctx, p); err != nil {
+				return err
+			}
 		}
 		f.say(p, "ready in %s", time.Since(start).Round(time.Second))
 		return nil
@@ -133,8 +256,9 @@ func (f *Fleet) Up(ctx context.Context, phones []*Phone) error {
 }
 
 func (f *Fleet) Down(ctx context.Context, phones []*Phone, erase bool) error {
-	return f.each(ctx, phones, 4, func(p *Phone) error {
-		if err := f.c.device(p).Down(ctx, p, erase); err != nil {
+	return f.each(ctx, phones, slots(quick), func(p *Phone) error {
+		f.installed.Delete(p.Name)
+		if err := f.device(p).Down(ctx, p, erase); err != nil {
 			return err
 		}
 		if erase {
@@ -146,13 +270,74 @@ func (f *Fleet) Down(ctx context.Context, phones []*Phone, erase bool) error {
 	})
 }
 
+// leftovers finds phones of this fleet that still exist although the fleet
+// file no longer lists them, for example after a count was lowered.
+func (f *Fleet) leftovers(ctx context.Context) ([]*Phone, error) {
+	listed := map[string]bool{}
+	for _, p := range f.c.phones {
+		listed[p.Engine+" "+p.Name] = true
+	}
+	var out []*Phone
+	for _, engine := range engines {
+		names, err := f.devices[engine].Names(ctx)
+		if err != nil {
+			return nil, err
+		}
+		platform := "android"
+		if engine == "ios" {
+			platform = "ios"
+		}
+		for _, n := range names {
+			if name, ours := strings.CutPrefix(n, f.c.devicePrefix()); ours && !listed[engine+" "+name] {
+				out = append(out, &Phone{Name: name, Group: "-", Platform: platform, Engine: engine})
+			}
+		}
+	}
+	return out, nil
+}
+
 // EraseMasters deletes what new phones are copied from.
 func (f *Fleet) EraseMasters(ctx context.Context) error {
-	err := newEmulator(f.c).eraseMaster(ctx)
-	if _, missing := exec.LookPath("xcrun"); missing == nil {
-		err = errors.Join(err, (&iosDevice{f.c}).eraseMasters(ctx))
+	var err error
+	for _, engine := range engines {
+		if d, ok := f.devices[engine].(interface{ EraseMasters(context.Context) error }); ok {
+			err = errors.Join(err, d.EraseMasters(ctx))
+		}
 	}
 	return err
+}
+
+// States tells which phones are on. Phones it can't tell about are left out.
+func (f *Fleet) States(ctx context.Context) (map[string]State, error) {
+	states, failed := map[string]State{}, map[string]error{}
+	for _, p := range f.c.phones {
+		if failed[p.Engine] != nil {
+			continue // the same tool would fail again
+		}
+		state, err := f.device(p).State(ctx, p)
+		if err != nil {
+			failed[p.Engine] = err
+			continue
+		}
+		states[p.Name] = state
+	}
+	return states, errors.Join(failed["ios"], failed["emulator"], failed["redroid"])
+}
+
+// Sleep lets phones sleep that nobody has used for a while, where that saves
+// something. It tells whether any did.
+func (f *Fleet) Sleep(ctx context.Context, phones []*Phone, unused time.Duration) (any bool, err error) {
+	for _, p := range phones {
+		d, ok := f.device(p).(interface {
+			Sleep(context.Context, *Phone, time.Duration) (bool, error)
+		})
+		if !ok {
+			continue
+		}
+		slept, serr := d.Sleep(ctx, p, unused)
+		any, err = any || slept, errors.Join(err, serr)
+	}
+	return any, err
 }
 
 func (f *Fleet) Status(ctx context.Context, phones []*Phone) error {
@@ -161,238 +346,11 @@ func (f *Fleet) Status(ctx context.Context, phones []*Phone) error {
 			f.say(p, "%-8s no longer in the fleet file, `phonecrew down --erase` removes it", p.Platform)
 			continue
 		}
-		state := "running"
-		if _, err := f.c.device(p).ID(ctx, p); errors.Is(err, errNotRunning) {
-			state = "off"
-		} else if err != nil {
-			state = err.Error()
+		state, err := f.device(p).State(ctx, p)
+		if err != nil {
+			state = State(err.Error())
 		}
 		f.say(p, "%-8s %-15s %-22s %s", p.Platform, p.IP, p.BackendURL(), state)
 	}
 	return ctx.Err()
-}
-
-// job is one phone running one script.
-type job struct {
-	phone *Phone
-	flow  string
-}
-
-// plan works out the steps to run: a named scenario, one flow for everyone, or
-// each group's own flow.
-func (f *Fleet) plan(phones []*Phone, scenario, flow string) ([][]job, error) {
-	if scenario == "" {
-		var step []job
-		for _, p := range phones {
-			file := flow
-			if file == "" {
-				file = p.Flow
-			}
-			if file == "" {
-				return nil, fmt.Errorf("group %s has no flow, add one or use --flow", p.Group)
-			}
-			step = append(step, job{p, file})
-		}
-		return [][]job{step}, checkFlows(step)
-	}
-	steps, ok := f.c.Scenarios[scenario]
-	if !ok {
-		return nil, fmt.Errorf("no scenario is called %q (known: %s)", scenario, strings.Join(sortedKeys(f.c.Scenarios), ", "))
-	}
-	if flow != "" {
-		return nil, errors.New("use a scenario or --flow, not both")
-	}
-	var out [][]job
-	for i, s := range steps {
-		var step []job
-		for _, p := range phones {
-			if file := s[p.Group]; file != "" {
-				step = append(step, job{p, f.c.path(file)})
-			}
-		}
-		if len(step) == 0 {
-			fmt.Fprintf(f.out, "Leaving out step %d of %s: none of the chosen phones take part\n", i+1, scenario)
-			continue
-		}
-		if err := checkFlows(step); err != nil {
-			return nil, err
-		}
-		out = append(out, step)
-	}
-	if len(out) == 0 {
-		return nil, fmt.Errorf("none of the chosen phones take part in %s", scenario)
-	}
-	return out, nil
-}
-
-func checkFlows(step []job) error {
-	for _, j := range step {
-		if _, err := os.Stat(j.flow); err != nil {
-			return fmt.Errorf("flow for %s: %w", j.phone.Name, err)
-		}
-	}
-	return nil
-}
-
-// open starts the app from the setup, if there is one.
-func (f *Fleet) open(ctx context.Context, p *Phone) error {
-	if p.App.ID == "" {
-		return nil
-	}
-	return f.c.device(p).Launch(ctx, p)
-}
-
-// Open starts the phones and opens the app on each one.
-func (f *Fleet) Open(ctx context.Context, phones []*Phone) error {
-	return f.each(ctx, phones, f.c.Limits.BootTogether, func(p *Phone) error {
-		f.say(p, "starting")
-		if err := f.bring(ctx, p); err != nil {
-			return err
-		}
-		if err := f.open(ctx, p); err != nil {
-			return err
-		}
-		f.say(p, "ready")
-		return nil
-	})
-}
-
-// Run plays the scripts. Phones in one step run together; a step starts only
-// after the step before it passed on every phone.
-func (f *Fleet) Run(ctx context.Context, phones []*Phone, scenario, flow string) error {
-	steps, err := f.plan(phones, scenario, flow)
-	if err != nil {
-		return err
-	}
-	used := map[string]*Phone{}
-	for _, step := range steps {
-		for _, j := range step {
-			used[j.phone.Name] = j.phone
-		}
-	}
-	var active []*Phone
-	for _, p := range phones {
-		if used[p.Name] != nil {
-			if p.App.ID == "" {
-				return fmt.Errorf("%s: scripts work on your app, and this phone has none yet, add one in the setup", p.Name)
-			}
-			active = append(active, p)
-		}
-	}
-	err = f.each(ctx, active, 4, func(p *Phone) error { return f.c.device(p).Connect(ctx, p) })
-	if err != nil {
-		return err
-	}
-	relay := f.relay
-	if relay == nil {
-		if relay, err = StartRelay(f.c, active); err != nil {
-			return err
-		}
-		defer relay.Close()
-	}
-	before := map[string]int64{}
-	for _, p := range active {
-		before[p.Name] = relay.Count(p.Name)
-	}
-
-	reports := filepath.Join(f.c.dir, ".phonecrew", "reports", time.Now().Format("2006-01-02_15-04-05"))
-	for i, step := range steps {
-		if len(steps) > 1 {
-			fmt.Fprintf(f.out, "Step %d of %d\n", i+1, len(steps))
-		}
-		flows := map[string]string{}
-		var who []*Phone
-		for _, j := range step {
-			flows[j.phone.Name] = j.flow
-			who = append(who, j.phone)
-		}
-		err := f.each(ctx, who, f.c.Limits.RunTogether, func(p *Phone) error {
-			return f.play(ctx, p, flows[p.Name], filepath.Join(reports, fmt.Sprintf("step-%d", i+1), p.Name))
-		})
-		if err != nil {
-			fmt.Fprintf(f.out, "Reports: %s\n", reports)
-			if i+1 < len(steps) {
-				return fmt.Errorf("step %d: %w, so the later steps were skipped", i+1, err)
-			}
-			return err
-		}
-	}
-	for _, p := range active {
-		if p.App.ID != "" && p.Port != 0 && relay.Count(p.Name) == before[p.Name] {
-			f.say(p, "WARNING: the app never used %s, so the backend did not see this phone's own IP", p.BackendURL())
-		}
-	}
-	fmt.Fprintf(f.out, "Reports: %s\n", reports)
-	return nil
-}
-
-// flowEnv is what a script can use on this phone, for example ${USERNAME}.
-func flowEnv(p *Phone) map[string]string {
-	env := map[string]string{}
-	for k, v := range p.Env {
-		env[k] = v
-	}
-	env["BACKEND_URL"] = p.BackendURL()
-	env["PHONE"] = p.Name
-	env["PHONE_INDEX"] = fmt.Sprint(p.Index)
-	env["PHONE_IP"] = p.IP.String()
-	env["GROUP"] = p.Group
-	env["ROLE"] = p.Role
-	env["APP_ID"] = p.App.ID
-	env["USERNAME"] = p.Account.Username
-	env["PASSWORD"] = p.Account.Password
-	return env
-}
-
-func (f *Fleet) play(ctx context.Context, p *Phone, flow, dir string) error {
-	limit := time.Duration(f.c.Limits.ScriptMinutes) * time.Minute
-	ctx, cancel := context.WithTimeout(ctx, limit)
-	defer cancel()
-	id, err := f.c.device(p).ID(ctx, p)
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	logFile := filepath.Join(dir, "log.txt")
-	logf, err := os.Create(logFile)
-	if err != nil {
-		return err
-	}
-	defer logf.Close()
-
-	args := []string{"--platform", p.Platform, "--device", id, "--no-ansi", "test", "--output", dir, "--flatten"}
-	f.say(p, "playing %s", filepath.Base(flow))
-	cmd := exec.CommandContext(ctx, "maestro-runner")
-	cmd.Env = append(os.Environ(), "MAESTRO_RUNNER_NO_UPDATE_CHECK=1")
-	// Pass names on the command line and values through the environment, so
-	// passwords don't show up in the computer's process list.
-	for k, v := range flowEnv(p) {
-		cmd.Env = append(cmd.Env, k+"="+v)
-		args = append(args, "-e", k)
-	}
-	cmd.Args = append(cmd.Args, append(args, flow)...)
-	cmd.Stdout, cmd.Stderr = logf, logf
-	// In its own process group, so Ctrl-C reaches it once, through Cancel. Two
-	// interrupts would make it quit without cleaning up the phone.
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGINT) }
-	cmd.WaitDelay = 15 * time.Second
-
-	start := time.Now()
-	if err := cmd.Run(); err != nil {
-		if ctx.Err() == context.DeadlineExceeded {
-			return fmt.Errorf("%s ran longer than %s and was stopped, see %s", filepath.Base(flow), limit, logFile)
-		}
-		if ctx.Err() != nil {
-			return errors.New("stopped")
-		}
-		if errors.Is(err, exec.ErrNotFound) {
-			return errors.New("maestro-runner is not installed: see README.md")
-		}
-		return fmt.Errorf("%s: %w, see %s", filepath.Base(flow), err, logFile)
-	}
-	f.say(p, "passed %s in %s", filepath.Base(flow), time.Since(start).Round(time.Second))
-	return nil
 }

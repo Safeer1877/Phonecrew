@@ -15,7 +15,8 @@ type Settings struct {
 	Backend  string           `json:"backend"`
 	Device   string           `json:"device"`
 	AVD      string           `json:"avd"`
-	OwnIDs   bool             `json:"ownIds"` // Android: each phone gets its own ANDROID_ID
+	OwnIDs   bool             `json:"ownIds"`            // Android: each phone gets its own ANDROID_ID
+	Sleep    int              `json:"sleepAfterMinutes"` // Android: 0 for never
 	Apps     []AppSetting     `json:"apps"`
 	Groups   []GroupSetting   `json:"groups"`
 	Routines []RoutineSetting `json:"routines"`
@@ -64,6 +65,10 @@ const (
 func settingsOf(raw *Config) Settings {
 	s := Settings{Backend: raw.Backend, Device: raw.IOS.Device, AVD: raw.Android.AVD, OwnIDs: raw.Android.OwnIDs,
 		Apps: []AppSetting{}, Groups: []GroupSetting{}, Routines: []RoutineSetting{}}
+	s.Sleep = defaultSleep
+	if m := raw.Android.SleepAfterMinutes; m != nil {
+		s.Sleep = *m
+	}
 	for _, name := range sortedKeys(raw.Apps) {
 		a, app := raw.Apps[name], AppSetting{Name: name}
 		if a.IOS != nil {
@@ -115,6 +120,7 @@ func (s Settings) apply(raw *Config) error {
 	raw.Backend = strings.TrimSpace(s.Backend)
 	raw.IOS.Device = strings.TrimSpace(s.Device)
 	raw.Android.AVD, raw.Android.OwnIDs = strings.TrimSpace(s.AVD), s.OwnIDs
+	raw.Android.SleepAfterMinutes = &s.Sleep
 
 	raw.Apps = map[string]App{}
 	for _, a := range s.Apps {

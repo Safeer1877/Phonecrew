@@ -46,15 +46,15 @@ var settle, watchCPU, restHome = 15 * time.Second, 2 * time.Second, time.Second
 // is left, and how fast one phone answers a finger. It stops before the
 // computer runs out of memory, or when the phone in use gets slow. At the end
 // it uses all phones at once.
-func (s *Server) SpeedTest(ctx context.Context, phones []*Phone) error {
+func (s *Server) SpeedTest(ctx context.Context, f *Fleet, phones []*Phone) error {
 	s.mu.Lock()
 	s.speed = nil
 	s.mu.Unlock()
-	start, err := s.fleet.memory(ctx)
+	start, err := f.memory(ctx)
 	if err != nil {
 		return err
 	}
-	diskStart, err := freeDiskMB(s.c.dir)
+	diskStart, err := freeDiskMB(f.c.dir)
 	if err != nil {
 		return err
 	}
@@ -62,6 +62,17 @@ func (s *Server) SpeedTest(ctx context.Context, phones []*Phone) error {
 		used := on[:1]
 		if all {
 			used = on
+			for _, p := range on { // all awake before the processor is watched
+				done, err := f.device(p).Use(ctx, p)
+				if err != nil {
+					return SpeedRow{}, fmt.Errorf("%s: %w", p.Name, err)
+				}
+				defer done()
+			}
+		} else if *f.c.Android.SleepAfterMinutes > 0 { // as they would be after a while
+			if _, err := f.Sleep(ctx, on[1:], 0); err != nil {
+				return SpeedRow{}, err
+			}
 		}
 		cpu, err := cpuPercent(ctx, watchCPU)
 		if err != nil {
@@ -71,11 +82,11 @@ func (s *Server) SpeedTest(ctx context.Context, phones []*Phone) error {
 		if err != nil {
 			return SpeedRow{}, err
 		}
-		m, err := s.fleet.memory(ctx)
+		m, err := f.memory(ctx)
 		if err != nil {
 			return SpeedRow{}, err
 		}
-		disk, err := freeDiskMB(s.c.dir)
+		disk, err := freeDiskMB(f.c.dir)
 		if err != nil {
 			return SpeedRow{}, err
 		}
@@ -84,22 +95,24 @@ func (s *Server) SpeedTest(ctx context.Context, phones []*Phone) error {
 		s.mu.Lock()
 		s.speed = append(s.speed, row)
 		s.mu.Unlock()
-		s.log.add(row.String())
+		f.say(nil, "%s", row)
 		return row, nil
 	}
 
 	var on []*Phone
 	why := "All phones in the setup fit. Raise the numbers in the setup to find the limit."
 	for _, p := range phones {
-		s.log.add(fmt.Sprintf("Adding phone %d", len(on)+1))
-		if err := s.fleet.bring(ctx, p); errors.Is(err, errLowMemory) {
+		f.say(p, "adding it as phone %d", len(on)+1)
+		if err := f.bring(ctx, p); errors.Is(err, errLowMemory) {
 			why = "Stopped: another phone would not fit in memory."
 			break
 		} else if err != nil {
 			return fmt.Errorf("%s: %w", p.Name, err)
 		}
-		if err := s.fleet.open(ctx, p); err != nil {
-			return fmt.Errorf("%s: %w", p.Name, err)
+		if p.App.ID != "" {
+			if err := f.launch(ctx, p); err != nil {
+				return fmt.Errorf("%s: %w", p.Name, err)
+			}
 		}
 		on = append(on, p)
 		s.refresh()
@@ -124,8 +137,8 @@ func (s *Server) SpeedTest(ctx context.Context, phones []*Phone) error {
 			return err
 		}
 	}
-	s.log.add(why)
-	s.log.add(s.speedResult())
+	f.say(nil, "%s", why)
+	f.say(nil, "%s", s.speedResult())
 	return nil
 }
 
@@ -155,15 +168,6 @@ func (s *Server) speedResult() string {
 		}
 	}
 	return fmt.Sprintf("Result: smooth with up to %d phones on.%s", smooth, together)
-}
-
-func pause(ctx context.Context, d time.Duration) error {
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-time.After(d):
-		return nil
-	}
 }
 
 func freeDiskMB(dir string) (int, error) {

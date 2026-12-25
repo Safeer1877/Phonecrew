@@ -1,0 +1,453 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+)
+
+// emulatorDevice runs phones on Google's emulator, as copies of one light
+// master (see master.go). Android keeps the processor busy even when nobody uses
+// it, so a phone that waits is put to sleep and wakes when it is used.
+type emulatorDevice struct {
+	androidDevice
+	c    *Config
+	tell func(string)
+}
+
+func newEmulator(c *Config, tell func(string)) *emulatorDevice {
+	d := &emulatorDevice{c: c, tell: tell}
+	d.androidDevice = androidDevice{serial: d.running, reach: d.answer}
+	return d
+}
+
+func emulatorSerial(port int) string { return fmt.Sprintf("emulator-%d", port) }
+
+// note is what phonecrew writes down about an emulator, in a small file. The
+// file does two more jobs: whoever uses the phone holds a lock on it, and its
+// date tells when the phone was last used. Because it is a file, this also works
+// between the page and a phonecrew command in Terminal.
+type note struct {
+	pid, port int
+	status    string
+}
+
+const (
+	noteExt    = ".emulator"
+	noteBusy   = "starts"
+	noteReady  = "ready"
+	noteAsleep = "asleep"
+)
+
+func (d *emulatorDevice) runDir() string { return filepath.Join(d.c.dir, ".phonecrew", "run") }
+func (d *emulatorDevice) noteFile(name string) string {
+	return filepath.Join(d.runDir(), name+noteExt)
+}
+
+// note reads what is known about an emulator that is running. ok is false when
+// it isn't.
+func (d *emulatorDevice) note(name string) (n note, ok bool) {
+	data, err := os.ReadFile(d.noteFile(name))
+	if err != nil {
+		return note{}, false
+	}
+	fmt.Sscan(string(data), &n.pid, &n.port, &n.status)
+	// Computers reuse process numbers, so check that this one is still our emulator.
+	if n.pid <= 1 || !strings.Contains(commandLine(n.pid), fmt.Sprintf("\x00-port\x00%d\x00", n.port)) {
+		return note{}, false
+	}
+	return n, true
+}
+
+// write replaces the note in one go and always with the same length, so nobody
+// ever reads half of it.
+func (d *emulatorDevice) write(name string, n note) error {
+	f, err := os.OpenFile(d.noteFile(name), os.O_WRONLY|os.O_CREATE, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = f.WriteAt(fmt.Appendf(nil, "%-10d %-5d %-6s\n", n.pid, n.port, n.status), 0)
+	return errors.Join(err, f.Close())
+}
+
+// Names lists the emulators phonecrew has a note about.
+func (d *emulatorDevice) Names(context.Context) ([]string, error) {
+	files, err := filepath.Glob(filepath.Join(d.runDir(), "*"+noteExt))
+	for i, f := range files {
+		files[i] = strings.TrimSuffix(filepath.Base(f), noteExt)
+	}
+	return files, err
+}
+
+// State doesn't ask the phone, which may be too busy to answer.
+func (d *emulatorDevice) State(_ context.Context, p *Phone) (State, error) {
+	n, _ := d.note(d.c.deviceName(p))
+	switch n.status {
+	case noteReady:
+		return On, nil
+	case noteAsleep:
+		return Asleep, nil
+	}
+	return Off, nil
+}
+
+// hold keeps an emulator from falling asleep until the file is closed.
+func (d *emulatorDevice) hold(ctx context.Context, name string) (*os.File, error) {
+	f, err := os.Open(d.noteFile(name))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, errNotRunning
+	}
+	if err != nil {
+		return nil, err
+	}
+	for {
+		err := syscall.Flock(int(f.Fd()), syscall.LOCK_SH|syscall.LOCK_NB)
+		if err == syscall.EWOULDBLOCK { // it is just falling asleep
+			err = pause(ctx, 20*time.Millisecond)
+			if err == nil {
+				continue
+			}
+		}
+		if err != nil {
+			f.Close()
+			return nil, err
+		}
+		return f, nil
+	}
+}
+
+func (d *emulatorDevice) Use(ctx context.Context, p *Phone) (func(), error) {
+	name := d.c.deviceName(p)
+	held, err := d.hold(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	if err := d.wake(ctx, p); err != nil {
+		held.Close()
+		return nil, err
+	}
+	return sync.OnceFunc(func() {
+		now := time.Now()
+		os.Chtimes(d.noteFile(name), now, now)
+		held.Close()
+	}), nil
+}
+
+func (d *emulatorDevice) wake(ctx context.Context, p *Phone) error {
+	name := d.c.deviceName(p)
+	n, ok := d.note(name)
+	if !ok {
+		return errNotRunning
+	}
+	if n.status != noteAsleep {
+		return nil
+	}
+	serial := emulatorSerial(n.port)
+	if err := console(ctx, serial, "avd", "resume"); err != nil {
+		return err
+	}
+	if err := d.answer(ctx, p, serial); err != nil {
+		return err
+	}
+	if err := d.setClock(ctx, name, serial); err != nil {
+		return err
+	}
+	// adb forgets the way to the relay if it lost sight of the phone meanwhile.
+	if err := d.Connect(ctx, p); err != nil {
+		return err
+	}
+	n.status = noteReady
+	return d.write(name, n)
+}
+
+// Sleep stops a phone's processor when nobody has used the phone for a while.
+// It keeps its memory and continues where it was. It tells whether the phone
+// went to sleep now.
+func (d *emulatorDevice) Sleep(ctx context.Context, p *Phone, unused time.Duration) (bool, error) {
+	name := d.c.deviceName(p)
+	f, err := os.Open(d.noteFile(name))
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	defer f.Close()
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		return false, nil // in use
+	}
+	info, err := f.Stat()
+	n, ok := d.note(name)
+	if err != nil || !ok || n.status != noteReady || time.Since(info.ModTime()) < unused {
+		return false, err
+	}
+	// Write it down first: if phonecrew ends here, the next use wakes the phone.
+	n.status = noteAsleep
+	if err := d.write(name, n); err != nil {
+		return false, err
+	}
+	if err := console(ctx, emulatorSerial(n.port), "avd", "pause"); err != nil {
+		console(context.WithoutCancel(ctx), emulatorSerial(n.port), "avd", "resume")
+		n.status = noteReady
+		return false, errors.Join(err, d.write(name, n))
+	}
+	return true, nil
+}
+
+// console gives an order to the emulator itself, not to the phone inside it.
+func console(ctx context.Context, serial string, order ...string) error {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	out, err := adb(ctx, serial, append([]string{"emu"}, order...)...)
+	if err == nil && strings.Contains(out, "KO") {
+		err = fmt.Errorf("the emulator refused %s: %s", strings.Join(order, " "), strings.TrimSpace(out))
+	}
+	return err
+}
+
+// Capture never wakes a phone, and doesn't count as using it.
+func (d *emulatorDevice) Capture(ctx context.Context, p *Phone) ([]byte, error) {
+	name := d.c.deviceName(p)
+	held, err := d.hold(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	defer held.Close()
+	if n, _ := d.note(name); n.status != noteReady {
+		return nil, errNotRunning
+	}
+	return d.androidDevice.Capture(ctx, p)
+}
+
+func (d *emulatorDevice) Up(ctx context.Context, p *Phone) error {
+	name := d.c.deviceName(p)
+	n, on := d.note(name)
+	if on && n.status != noteBusy {
+		done, err := d.Use(ctx, p)
+		if err != nil {
+			return err
+		}
+		defer done()
+		return d.Connect(ctx, p)
+	}
+	var exited <-chan struct{}
+	if !on {
+		n.port = d.c.Android.FirstPort + 2*p.Slot
+		err := d.master(ctx, n.port)
+		if err != nil {
+			return err
+		}
+		if n.pid, exited, err = d.start(name, n.port, "-read-only"); err != nil {
+			return err
+		}
+	}
+	if err := d.booted(ctx, name, n.port, exited); err != nil {
+		return err
+	}
+	if !on && d.c.Android.OwnIDs {
+		if err := d.ownID(ctx, emulatorSerial(n.port)); err != nil {
+			return err
+		}
+		if err := d.booted(ctx, name, n.port, exited); err != nil {
+			return err
+		}
+	}
+	if err := d.setClock(ctx, name, emulatorSerial(n.port)); err != nil {
+		return err
+	}
+	n.status = noteReady
+	if err := d.write(name, n); err != nil {
+		return err
+	}
+	return d.Connect(ctx, p)
+}
+
+// setClock makes sure that a phone knows the time. It continues from the moment
+// it was saved or fell asleep. The emulator should correct the clock itself; if
+// it didn't, set it, or where phones are locked, ask Android to get the time
+// from the internet.
+func (d *emulatorDevice) setClock(ctx context.Context, name, serial string) error {
+	right := func() (bool, error) {
+		out, err := adb(ctx, serial, "shell", "date", "+%s")
+		if err != nil {
+			return false, err
+		}
+		phone, err := strconv.ParseInt(strings.TrimSpace(out), 10, 64)
+		return err == nil && abs(time.Since(time.Unix(phone, 0)).Seconds()) < 5, err
+	}
+	if ok, err := right(); ok || err != nil {
+		return err
+	}
+	if _, err := adb(ctx, serial, "shell", "su", "0", "date", fmt.Sprintf("@%d", time.Now().Unix())); err != nil {
+		adb(ctx, serial, "shell", "cmd", "network_time_update_service", "force_refresh")
+	}
+	if waitFor(ctx, "setting the clock", clockLimit, right) != nil {
+		d.tell("Warning: the clock of " + name + " is wrong. Logins and times in your app may fail on it.")
+	}
+	return ctx.Err()
+}
+
+// booted waits until Android has started.
+func (d *emulatorDevice) booted(ctx context.Context, name string, port int, exited <-chan struct{}) error {
+	return waitFor(ctx, "starting Android", bootLimit, func() (bool, error) {
+		select {
+		case <-exited:
+			return false, fmt.Errorf("the emulator closed while starting: %s (more in %s)", emulatorProblem(d.logFile(name)), d.logFile(name))
+		default:
+			return adbReady(ctx, emulatorSerial(port)), nil
+		}
+	})
+}
+
+// emulatorProblem finds the first complaint in an emulator's log, or its last line.
+func emulatorProblem(file string) string {
+	data, _ := os.ReadFile(file)
+	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+	for _, line := range lines {
+		for _, level := range []string{"FATAL", "ERROR"} {
+			if rest, ok := strings.CutPrefix(line, level); ok {
+				return strings.TrimLeft(rest, " |:")
+			}
+		}
+	}
+	return lines[len(lines)-1]
+}
+
+func (d *emulatorDevice) logFile(name string) string {
+	return filepath.Join(d.c.dir, ".phonecrew", "logs", name+".log")
+}
+
+// emulatorFeatures changes what Google's emulator does by default.
+//   - QuickbootFileBacked lets copies share the memory of the saved master, and
+//     use more only for what they change. Google switches it off with the words
+//     "stability issues"; if phones crash, android.extra_args can do the same.
+//   - Without WiFiPacketStream each phone gets its own Wi-Fi. With it, all copies
+//     join one network as the same phone, and only one of them gets through.
+//   - Bluetooth and Uwb would start one more program and serve no test here.
+var emulatorFeatures = []string{"-feature", "QuickbootFileBacked", "-feature", "-WiFiPacketStream", "-feature", "-BluetoothEmulation", "-feature", "-Uwb"}
+
+// start opens an emulator on the master, and returns a channel that closes
+// when the emulator does.
+func (d *emulatorDevice) start(name string, port int, more ...string) (pid int, exited <-chan struct{}, err error) {
+	if conn, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", port), time.Second); err == nil {
+		conn.Close()
+		return 0, nil, fmt.Errorf("port %d is already used by another emulator: close it, or change android.first_port in the fleet file", port)
+	}
+	a := d.c.Android
+	args := slices.Concat([]string{"-avd", masterAVD, "-port", strconv.Itoa(port), "-no-audio", "-no-boot-anim", "-no-metrics"}, emulatorFeatures, more)
+	if a.MemoryMB < 2560 {
+		// Without this, the emulator quietly raises small sizes to 2560 MB.
+		args = append(args, "-lowram")
+	}
+	if !a.Show {
+		args = append(args, "-no-window")
+	}
+	if runtime.GOOS == "darwin" {
+		// Without a window the emulator would draw with the processor, which is
+		// several times slower than the Mac's graphics chip.
+		args = append(args, "-gpu", "host")
+	}
+	for _, f := range []string{d.logFile(name), d.noteFile(name)} {
+		if err := os.MkdirAll(filepath.Dir(f), 0o700); err != nil {
+			return 0, nil, err
+		}
+	}
+	logf, err := os.Create(d.logFile(name))
+	if err != nil {
+		return 0, nil, err
+	}
+	defer logf.Close()
+	cmd := exec.Command("emulator", append(args, a.ExtraArgs...)...)
+	cmd.Env = append(os.Environ(), "ANDROID_AVD_HOME="+d.avdHome())
+	cmd.Stdout, cmd.Stderr = logf, logf
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true} // keeps running after phonecrew ends
+	if err := cmd.Start(); err != nil {
+		return 0, nil, err
+	}
+	gone := make(chan struct{})
+	go func() {
+		cmd.Wait()
+		close(gone)
+	}()
+	if err := d.write(name, note{cmd.Process.Pid, port, noteBusy}); err != nil {
+		cmd.Process.Kill() // without a note, nothing could close it later
+		return 0, nil, err
+	}
+	return cmd.Process.Pid, gone, nil
+}
+
+// running finds a phone's emulator. The port comes from the note, because the
+// fleet file may have changed since.
+func (d *emulatorDevice) running(_ context.Context, p *Phone) (string, error) {
+	n, ok := d.note(d.c.deviceName(p))
+	if !ok {
+		return "", errNotRunning
+	}
+	return emulatorSerial(n.port), nil
+}
+
+// answer gives a busy phone time. Only a phone whose emulator is gone counts as
+// switched off.
+func (d *emulatorDevice) answer(ctx context.Context, p *Phone, serial string) error {
+	return waitFor(ctx, "the phone's answer", adbPatience, func() (bool, error) {
+		if adbReady(ctx, serial) {
+			return true, nil
+		}
+		_, err := d.running(ctx, p)
+		return false, err
+	})
+}
+
+// Down closes the emulator. There is nothing more to erase: copies forget
+// everything when they close.
+func (d *emulatorDevice) Down(ctx context.Context, p *Phone, _ bool) error {
+	return d.stop(ctx, d.c.deviceName(p))
+}
+
+func (d *emulatorDevice) stop(ctx context.Context, name string) error {
+	if held, err := d.hold(ctx, name); err == nil {
+		defer held.Close()
+	}
+	if n, ok := d.note(name); ok {
+		if n.status == noteAsleep { // it can't close in its sleep
+			console(ctx, emulatorSerial(n.port), "avd", "resume")
+		}
+		// Ask politely first; the emulator may be too stuck to listen.
+		console(ctx, emulatorSerial(n.port), "kill")
+		if err := d.gone(ctx, name); err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if err := syscall.Kill(n.pid, syscall.SIGKILL); err != nil && err != syscall.ESRCH {
+				return err
+			}
+			if err := d.gone(ctx, name); err != nil {
+				return err
+			}
+		}
+	}
+	if err := os.Remove(d.noteFile(name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+func (d *emulatorDevice) gone(ctx context.Context, name string) error {
+	return waitFor(ctx, "closing the emulator", closeLimit, func() (bool, error) {
+		_, ok := d.note(name)
+		return !ok, nil
+	})
+}
+
+var closeLimit, clockLimit = 30 * time.Second, 15 * time.Second

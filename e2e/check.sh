@@ -36,7 +36,8 @@ crew check
 crew speed
 crew status
 if [ "$1" = emulator ]; then
-	# The phones continue from a saved moment, so their clocks must catch up.
+	# The phones continue from a saved moment, and slept during the speed test, so
+	# their clocks must catch up.
 	for phone in $(adb devices | awk '/^emulator/ {print $1}'); do
 		late=$(($(date +%s) - $(adb -s "$phone" shell date +%s | tr -d '\r')))
 		echo "$phone is $late seconds behind"

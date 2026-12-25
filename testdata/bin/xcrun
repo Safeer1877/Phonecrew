@@ -2,6 +2,7 @@
 # Stand-in for Apple's simctl. Each simulator is a file: "<state> <name>".
 echo "xcrun $*" >> "$FAKE/calls"
 [ "$1" = simctl ] || exit 64
+[ -f "$FAKE/xcode-broken" ] && { echo "You have not agreed to the Xcode license" >&2; exit 69; }
 verb=$2; id=$3
 sim="$FAKE/ios/$id"
 booted() { grep -q '^Booted ' "$sim" 2>/dev/null || { echo "Unable to lookup in current state: Shutdown" >&2; exit 149; }; }
@@ -25,9 +26,9 @@ bootstatus)
 	read -r _ name < "$sim"; echo "Booted $name" > "$sim" ;;
 install) booted; [ -e "$4" ] || exit 2; echo "$4" > "$FAKE/installed-$id" ;;
 launch) # launch --terminate-running-process <udid> <app> [-BACKEND_URL <address>]
-	id=$4; sim="$FAKE/ios/$id"; booted; [ $# = 5 ] || { [ "$6" = -BACKEND_URL ] && echo "$7" > "$FAKE/launched-$id"; } ;;
+	id=$4; sim="$FAKE/ios/$id"; booted; [ -f "$FAKE/installed-$id" ] || exit 4; [ $# = 5 ] || { [ "$6" = -BACKEND_URL ] && echo "$7" > "$FAKE/launched-$id"; } ;;
 terminate|openurl) booted ;;
-io) booted; [ "$4" = screenshot ] && cp "$FAKE/screen.png" "$5" ;;
+io) booted; [ "$4" = screenshot ] || exit 64; [ "$5" = --type=jpeg ] && shift; cp "$FAKE/screen.png" "$5" ;;
 shutdown) booted; read -r _ name < "$sim"; echo "Shutdown $name" > "$sim" ;;
 delete) rm "$sim" ;;
 *) exit 64 ;;

@@ -11,7 +11,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"time"
 )
 
 // All Android phones with Google services are copies of one master. The master
@@ -93,17 +92,17 @@ func (d *emulatorDevice) master(ctx context.Context, port int) error {
 		return d.writeINI(dir) // the folder may have been moved
 	}
 
-	names, err := d.names()
+	names, err := d.Names(ctx)
 	if err != nil {
 		return err
 	}
 	for _, name := range names {
-		pid, _ := d.process(ctx, name)
+		_, running := d.note(name)
 		if name == masterAVD { // an attempt that was interrupted
 			if err := d.stop(ctx, name); err != nil {
 				return err
 			}
-		} else if pid != 0 {
+		} else if running {
 			return errors.New("the Android settings changed: switch off all Android phones first, so their master can be made again")
 		}
 	}
@@ -119,7 +118,7 @@ func (d *emulatorDevice) master(ctx context.Context, port int) error {
 	if err := os.WriteFile(filepath.Join(dir, "config.ini"), []byte(settings), 0o644); err != nil {
 		return err
 	}
-	d.c.say("Making the light Android master from " + strings.TrimSuffix(filepath.Base(source), ".avd") + ". This happens once and takes a few minutes.")
+	d.tell("Making the light Android master from " + strings.TrimSuffix(filepath.Base(source), ".avd") + ". This happens once and takes a few minutes.")
 	if err := d.prepare(ctx, port); err != nil {
 		return errors.Join(fmt.Errorf("making the Android master: %w", err), d.stop(context.WithoutCancel(ctx), masterAVD))
 	}
@@ -132,7 +131,7 @@ func (d *emulatorDevice) writeINI(dir string) error {
 
 // prepare starts the master for the first time and slims it.
 func (d *emulatorDevice) prepare(ctx context.Context, port int) error {
-	exited, err := d.start(masterAVD, port)
+	_, exited, err := d.start(masterAVD, port)
 	if err != nil {
 		return err
 	}
@@ -178,8 +177,8 @@ func (d *emulatorDevice) prepare(ctx context.Context, port int) error {
 		return err
 	}
 	return waitFor(ctx, "saving the master", bootLimit, func() (bool, error) {
-		pid, _ := d.process(ctx, masterAVD)
-		return pid == 0, nil
+		_, running := d.note(masterAVD)
+		return !running, nil
 	})
 }
 
@@ -289,12 +288,10 @@ func sourceAVD(name string) (string, error) {
 	return best, nil
 }
 
-// eraseMaster gives back the master's disk space. The next start makes a new one.
-func (d *emulatorDevice) eraseMaster(ctx context.Context) error {
+// EraseMasters gives back the master's disk space. The next start makes a new one.
+func (d *emulatorDevice) EraseMasters(ctx context.Context) error {
 	if err := d.stop(ctx, masterAVD); err != nil {
 		return err
 	}
 	return os.RemoveAll(d.avdHome())
 }
-
-const adbPatience = 45 * time.Second

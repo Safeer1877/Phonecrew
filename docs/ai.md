@@ -55,10 +55,10 @@ connects the two without opening your Mac to the internet.
 
 | Tool | What it does |
 | --- | --- |
-| `list_phones` | who is who, and which phones are on |
+| `list_phones` | who is who, and which phones are on, off or asleep. A phone that is asleep wakes when it is used |
 | `start_phones`, `stop_phones` | switch some or all phones on or off |
 | `see_screen`, `read_screen` | a picture of a screen, or its texts and buttons |
 | `tap`, `swipe`, `press`, `type_text` | use a phone |
 | `type_login` | type the phone's own username or password |
 | `read_script`, `save_script`, `run_script` | make and play scripts |
-| `get_progress`, `cancel_work` | follow or stop longer work |
+| `get_progress`, `cancel_work` | follow the work that was started last, or stop all work |

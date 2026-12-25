@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"image"
@@ -29,14 +30,14 @@ type rig struct {
 	*Fleet
 	t      *testing.T
 	state  string
-	out    *bytes.Buffer
+	out    *printed
 	mu     sync.Mutex
 	visits []visit
 }
 
 func newRig(t *testing.T, rest string) *rig {
 	t.Helper()
-	r := &rig{t: t, state: t.TempDir(), out: &bytes.Buffer{}}
+	r := &rig{t: t, state: t.TempDir(), out: &printed{}}
 	bin, _ := filepath.Abs("testdata/bin")
 	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
 	t.Setenv("FAKE", r.state)
@@ -60,6 +61,7 @@ func newRig(t *testing.T, rest string) *rig {
 	var screen bytes.Buffer
 	png.Encode(&screen, image.NewRGBA(image.Rect(0, 0, 720, 1280)))
 	os.WriteFile(filepath.Join(r.state, "screen.png"), screen.Bytes(), 0o644)
+	r.show(1)
 
 	dir := t.TempDir()
 	for _, f := range []string{"Crew.app", "crew.apk", "clock-in.yaml", "approve.yaml", "fail.yaml", "idle.yaml", "hang.yaml"} {
@@ -73,11 +75,47 @@ func newRig(t *testing.T, rest string) *rig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r.Fleet = NewFleet(c, r.out)
+	r.Fleet = NewFleet(c, printTo(r.out))
 	r.memory = func(context.Context) (Memory, error) { return Memory{FreePercent: 80}, nil }
 	pollEvery, masterRest, settle, watchCPU, restHome = 10*time.Millisecond, 0, 0, 100*time.Millisecond, 100*time.Millisecond
 	return r
 }
+
+// printed is what a person would read. Phones report at the same time.
+type printed struct {
+	mu   sync.Mutex
+	text bytes.Buffer
+}
+
+func (p *printed) Write(data []byte) (int, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.text.Write(data)
+}
+
+func (p *printed) String() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.text.String()
+}
+
+func (p *printed) Reset() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.text.Reset()
+}
+
+// show puts a plain colour on the screen of every Android phone.
+func (r *rig) show(colour byte) {
+	screen := binary.LittleEndian.AppendUint32(nil, 720)
+	for _, n := range []uint32{1280, 1, 0} {
+		screen = binary.LittleEndian.AppendUint32(screen, n)
+	}
+	os.WriteFile(filepath.Join(r.state, "screen.raw"), append(screen, bytes.Repeat([]byte{colour}, 720*1280*4)...), 0o644)
+}
+
+// count is how often a tool was called this way.
+func (r *rig) count(call string) int { return strings.Count(r.calls(), call) }
 
 func (r *rig) must(err error) {
 	r.t.Helper()
@@ -106,8 +144,8 @@ func TestWholeShift(t *testing.T) {
 	r := newRig(t, twoRoles)
 	ctx := context.Background()
 	t.Cleanup(func() { r.Down(ctx, r.c.phones, true) })
-	r.must(r.Up(ctx, r.c.phones))
-	r.must(r.Up(ctx, r.c.phones)) // starting twice must not create more phones
+	r.must(r.Up(ctx, r.c.phones, false))
+	r.must(r.Up(ctx, r.c.phones, false)) // starting twice must not create more phones
 	calls := r.calls()
 	for call, want := range map[string]int{
 		"simctl create": 1, "simctl clone": 3, // one master, three copies
@@ -200,7 +238,7 @@ func TestFailureStopsLaterSteps(t *testing.T) {
 	r := newRig(t, twoRoles)
 	ctx := context.Background()
 	t.Cleanup(func() { r.Down(ctx, r.c.phones, true) })
-	r.must(r.Up(ctx, r.c.phones))
+	r.must(r.Up(ctx, r.c.phones, false))
 	err := r.Run(ctx, r.c.phones, "broken", "")
 	if err == nil || !strings.Contains(err.Error(), "step 1: 3 of 3 phones failed") {
 		t.Errorf("error = %v", err)
@@ -212,7 +250,7 @@ func TestFailureStopsLaterSteps(t *testing.T) {
 
 func TestWarnsWhenTheAppSkipsTheRelay(t *testing.T) {
 	r := newRig(t, "groups: [{name: a, platform: ios, count: 1, app: crew, flow: idle.yaml}]")
-	r.must(r.Up(context.Background(), r.c.phones))
+	r.must(r.Up(context.Background(), r.c.phones, false))
 	r.must(r.Run(context.Background(), r.c.phones, "", ""))
 	if !strings.Contains(r.out.String(), "WARNING: the app never used http://localhost:") {
 		t.Errorf("no warning:\n%s", r.out)
@@ -222,7 +260,7 @@ func TestWarnsWhenTheAppSkipsTheRelay(t *testing.T) {
 func TestEmulatorProblems(t *testing.T) {
 	r := newRig(t, "android: {first_port: 5576, extra_args: [broken]}\ngroups: [{name: a, platform: android, count: 1, app: crew}]")
 	start := time.Now()
-	if err := r.Up(context.Background(), r.c.phones); err == nil || !strings.Contains(r.out.String(), "closed while starting: Unknown AVD name [broken] (") {
+	if err := r.Up(context.Background(), r.c.phones, false); err == nil || !strings.Contains(r.out.String(), "closed while starting: Unknown AVD name [broken] (") {
 		t.Errorf("error = %v\n%s", err, r.out)
 	}
 	if time.Since(start) > 10*time.Second {
@@ -235,7 +273,7 @@ func TestEmulatorProblems(t *testing.T) {
 	}
 	defer ln.Close()
 	r.out.Reset()
-	if err := r.Up(context.Background(), r.c.phones); err == nil || !strings.Contains(r.out.String(), "already used by another emulator") {
+	if err := r.Up(context.Background(), r.c.phones, false); err == nil || !strings.Contains(r.out.String(), "already used by another emulator") {
 		t.Errorf("used a port that belongs to another emulator: %v\n%s", err, r.out)
 	}
 }
@@ -243,13 +281,13 @@ func TestEmulatorProblems(t *testing.T) {
 func TestContainers(t *testing.T) {
 	r := newRig(t, "android: {engine: redroid}\ngroups: [{name: a, platform: android, count: 2, app: crew, flow: clock-in.yaml}]")
 	ctx := context.Background()
-	r.must(r.Up(ctx, r.c.phones))
+	r.must(r.Up(ctx, r.c.phones, false))
 	r.must(r.Run(ctx, r.c.phones, "", ""))
 	if len(r.visits) != 2 {
 		t.Errorf("backend saw %d visits, want 2", len(r.visits))
 	}
 	r.must(r.Down(ctx, r.c.phones, false))
-	r.must(r.Up(ctx, r.c.phones))
+	r.must(r.Up(ctx, r.c.phones, false))
 	calls := r.calls()
 	if strings.Count(calls, "docker run") != 2 || strings.Count(calls, "docker start") != 2 {
 		t.Errorf("containers were not reused:\n%s", calls)
@@ -261,7 +299,7 @@ func TestStuckScriptIsStopped(t *testing.T) {
 	r := newRig(t, "groups: [{name: a, platform: ios, count: 1, app: crew, flow: hang.yaml}]")
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	r.must(r.Up(ctx, r.c.phones))
+	r.must(r.Up(ctx, r.c.phones, false))
 	start := time.Now()
 	if err := r.Run(ctx, r.c.phones, "", ""); err == nil {
 		t.Error("a script that never ends passed")
@@ -282,7 +320,7 @@ func TestFleetFileChangesWhilePhonesRun(t *testing.T) {
 groups: [{name: a, platform: android, count: 2, app: crew}, {name: b, platform: android, count: 1, app: crew}, {name: i, platform: ios, count: 2, app: crew}]`)
 			ctx := context.Background()
 			t.Cleanup(func() { r.Down(ctx, r.c.phones, true) })
-			r.must(r.Up(ctx, r.c.phones))
+			r.must(r.Up(ctx, r.c.phones, false))
 			before := r.c.phones
 
 			// The same fleet with a-2 and i-2 gone, so b-1 moves to another slot.
@@ -291,20 +329,20 @@ groups: [{name: a, platform: android, count: 2, app: crew}, {name: b, platform: 
 			os.WriteFile(file, bytes.ReplaceAll(text, []byte("count: 2"), []byte("count: 1")), 0o600)
 			c, err := LoadConfig(file)
 			r.must(err)
-			r.Fleet.c = c
+			r.Fleet = NewFleet(c, printTo(r.out))
 
-			r.must(r.Up(ctx, c.phones))
+			r.must(r.Up(ctx, c.phones, false))
 			if n := strings.Count(r.calls(), tc.tool); n != 3 {
 				t.Errorf("Android phones were started %d times, want 3", n)
 			}
-			old, err := c.leftovers(ctx)
+			old, err := r.leftovers(ctx)
 			r.must(err)
 			if len(old) != 2 || old[0].Name != "i-2" || old[1].Name != "a-2" {
 				t.Fatalf("leftovers = %v", old)
 			}
 			r.must(r.Down(ctx, append(old, c.phones...), true))
 			for _, p := range before {
-				if _, err := c.device(p).ID(ctx, p); !errors.Is(err, errNotRunning) {
+				if _, err := r.device(p).ID(ctx, p); !errors.Is(err, errNotRunning) {
 					t.Errorf("%s is still there: %v", p.Name, err)
 				}
 			}
@@ -316,7 +354,7 @@ func TestActions(t *testing.T) {
 	r := newRig(t, "android: {avd: lite, first_port: 5580}\ngroups: [{name: a, platform: ios, count: 1, app: crew}, {name: b, platform: android, count: 1, app: crew}]")
 	ctx := context.Background()
 	t.Cleanup(func() { r.Down(ctx, r.c.phones, true) })
-	r.must(r.Up(ctx, r.c.phones))
+	r.must(r.Up(ctx, r.c.phones, false))
 	shots := filepath.Join(t.TempDir(), "shots")
 	for _, words := range [][]string{{"launch"}, {"stop"}, {"install"}, {"open", "https://x.example/?a=1&b='2'"}, {"shot", shots}} {
 		r.must(do(ctx, r.Fleet, r.c.phones, words))
@@ -345,12 +383,12 @@ func TestClock(t *testing.T) {
 	t.Cleanup(func() { clockLimit = old })
 	late, offline := filepath.Join(r.state, "late"), filepath.Join(r.state, "offline")
 	r.must(os.WriteFile(late, nil, 0o600))
-	r.must(r.Up(ctx, r.c.phones[:1]))
+	r.must(r.Up(ctx, r.c.phones[:1], false))
 	if strings.Contains(r.out.String(), "the clock of") {
 		t.Errorf("warned about a clock that was set right:\n%s", r.out)
 	}
 	r.must(errors.Join(os.WriteFile(late, nil, 0o600), os.WriteFile(offline, nil, 0o600)))
-	r.must(r.Up(ctx, r.c.phones[1:]))
+	r.must(r.Up(ctx, r.c.phones[1:], false))
 	if !strings.Contains(r.out.String(), "the clock of phonecrew.demo.a-2 is wrong") {
 		t.Errorf("no warning about a wrong clock:\n%s", r.out)
 	}
@@ -360,7 +398,7 @@ func TestMasterFollowsTheSettings(t *testing.T) {
 	r := newRig(t, "android: {first_port: 5580}\ngroups: [{name: a, platform: android, count: 2, app: crew}]")
 	ctx := context.Background()
 	t.Cleanup(func() { r.Down(ctx, r.c.phones, true) })
-	r.must(r.Up(ctx, r.c.phones[:1]))
+	r.must(r.Up(ctx, r.c.phones[:1], false))
 	config, err := os.ReadFile(filepath.Join(r.c.dir, ".phonecrew", "android", "phonecrew.avd", "config.ini"))
 	r.must(err)
 	for _, want := range []string{"hw.ramSize=1152\n", "hw.lcd.width=720\n", "AvdId=phonecrew\n", "image.sysdir.1=system-images/android-36/google_apis/arm64-v8a/\n"} {
@@ -372,16 +410,16 @@ func TestMasterFollowsTheSettings(t *testing.T) {
 		t.Error("the original's memory size was kept")
 	}
 	r.c.Android.OwnIDs = true
-	r.must(r.Up(ctx, r.c.phones[:1])) // it is on already, so its id stays
+	r.must(r.Up(ctx, r.c.phones[:1], false)) // it is on already, so its id stays
 	if strings.Contains(r.calls(), "settings_ssaid.xml") {
 		t.Error("changed the id of a phone in use")
 	}
 	r.c.Android.MemoryMB = 2048
-	if err := r.Up(ctx, r.c.phones[1:]); err == nil || !strings.Contains(r.out.String(), "switch off all Android phones first") {
+	if err := r.Up(ctx, r.c.phones[1:], false); err == nil || !strings.Contains(r.out.String(), "switch off all Android phones first") {
 		t.Errorf("replaced the master under a running copy: %v\n%s", err, r.out)
 	}
 	r.must(r.Down(ctx, r.c.phones, false))
-	r.must(r.Up(ctx, r.c.phones[1:]))
+	r.must(r.Up(ctx, r.c.phones[1:], false))
 	if n := strings.Count(r.calls(), "settings_ssaid.xml"); n != 1 {
 		t.Errorf("%d phones got their own id, want only the new one", n)
 	}
@@ -409,5 +447,146 @@ func TestSourcePhone(t *testing.T) {
 	}
 	if _, err := sourceAVD("Gone"); err == nil || !strings.Contains(err.Error(), "Apis, Plain, Store") {
 		t.Errorf("for a name that doesn't exist: %v", err)
+	}
+}
+
+func (r *rig) states() string {
+	r.t.Helper()
+	states, err := r.States(context.Background())
+	r.must(err)
+	var out []string
+	for _, p := range r.c.phones {
+		out = append(out, string(states[p.Name]))
+	}
+	return strings.Join(out, " ")
+}
+
+func TestWaitingPhonesSleep(t *testing.T) {
+	r := newRig(t, "android: {first_port: 5574}\ngroups: [{name: a, platform: android, count: 2, app: crew, flow: clock-in.yaml}, {name: i, platform: ios, count: 1, app: crew}]")
+	ctx := context.Background()
+	t.Cleanup(func() { r.Down(ctx, r.c.phones, true) })
+	r.must(r.Up(ctx, r.c.phones, true))
+	sleep := func(unused time.Duration, want string) {
+		t.Helper()
+		_, err := r.Sleep(ctx, r.c.phones, unused)
+		r.must(err)
+		if got := r.states(); got != want {
+			t.Fatalf("states %q, want %q", got, want)
+		}
+	}
+	first := r.c.phones[0]
+	sleep(time.Minute, "on on on") // used a moment ago
+	old := time.Now().Add(-time.Hour)
+	d := r.device(first).(*emulatorDevice)
+	r.must(os.Chtimes(d.noteFile(r.c.deviceName(first)), old, old))
+	sleep(time.Minute, "asleep on on")
+	reversed := r.count("reverse")
+
+	// Using a phone wakes it, and it stays awake for as long as it is used.
+	r.must(r.with(ctx, first, func(d Device) error {
+		sleep(0, "on asleep on")
+		if r.count("reverse") == reversed {
+			t.Error("a phone woke up without its way to the relay")
+		}
+		return d.Launch(ctx, first)
+	}))
+	sleep(time.Minute, "on asleep on")
+	r.must(r.Run(ctx, r.c.phones[:2], "", ""))
+	if len(r.visits) != 2 {
+		t.Errorf("%d of 2 phones played their script", len(r.visits))
+	}
+
+	// A look at the screen for the page neither wakes a phone nor hangs.
+	sleep(0, "asleep asleep on")
+	if _, err := d.Capture(ctx, first); !errors.Is(err, errNotRunning) {
+		t.Errorf("took a picture of a sleeping phone: %v", err)
+	}
+	r.must(r.Up(ctx, r.c.phones[:1], true))
+	if got := r.states(); got != "on asleep on" {
+		t.Errorf("after starting a sleeping phone: %s", got)
+	}
+	start := time.Now()
+	r.must(r.Down(ctx, r.c.phones, false))
+	if got := r.states(); got != "off off off" || time.Since(start) > 5*time.Second {
+		t.Errorf("after switching off: %s in %s", got, time.Since(start))
+	}
+}
+
+func TestEmulatorThatCannotSleep(t *testing.T) {
+	r := newRig(t, "android: {first_port: 5572}\ngroups: [{name: a, platform: android, count: 1, app: crew}]")
+	ctx := context.Background()
+	t.Cleanup(func() { r.Down(ctx, r.c.phones, true) })
+	r.must(r.Up(ctx, r.c.phones, false))
+	r.must(os.WriteFile(filepath.Join(r.state, "no-pause"), nil, 0o600))
+	if any, err := r.Sleep(ctx, r.c.phones, 0); any || err == nil || !strings.Contains(err.Error(), "KO") {
+		t.Errorf("slept: %v, %v", any, err)
+	}
+	if got := r.states(); got != "on" {
+		t.Errorf("the phone is %s", got)
+	}
+}
+
+// Starting phones that are on already must cost next to nothing.
+func TestStartingAgainIsCheap(t *testing.T) {
+	r := newRig(t, "groups: [{name: a, platform: ios, count: 4, app: crew}]")
+	ctx := context.Background()
+	r.must(os.WriteFile(filepath.Join(r.state, "ios", "UDID-old"), []byte("Shutdown phonecrew-master iPhone 17//slim \n"), 0o600))
+	r.must(r.Up(ctx, r.c.phones, true))
+	if r.count("simctl create") != 0 {
+		t.Error("made a new master although an older version had left one")
+	}
+	installs, slims, lists := r.count("simctl install"), r.count("simslim"), r.count("simctl list")
+	r.must(r.Up(ctx, r.c.phones, true))
+	if r.count("simctl install") != installs || r.count("simslim") != slims || r.count("simctl list") > lists+1 {
+		t.Errorf("did it all again:\n%s", r.calls())
+	}
+	// A new build reaches every phone, and so does an app that somebody removed.
+	r.must(os.WriteFile(filepath.Join(r.c.dir, "Crew.app"), []byte("new"), 0o644))
+	r.must(r.Up(ctx, r.c.phones, true))
+	if n := r.count("simctl install") - installs; n != 4 {
+		t.Errorf("%d phones got the new build, want 4", n)
+	}
+	r.must(os.Remove(filepath.Join(r.state, "installed-UDID-phonecrew.demo.a-2")))
+	r.must(r.Up(ctx, r.c.phones, true))
+	if n := r.count("simctl install") - installs; n != 5 {
+		t.Errorf("%d installs, want one more for the removed app", n)
+	}
+}
+
+func TestAlternate(t *testing.T) {
+	var phones []*Phone
+	for _, n := range []string{"i1", "i2", "i3", "a1"} {
+		phones = append(phones, &Phone{Name: n, Platform: map[byte]string{'i': "ios", 'a': "android"}[n[0]]})
+	}
+	var got []string
+	for _, p := range alternate(phones) {
+		got = append(got, p.Name)
+	}
+	if strings.Join(got, " ") != "i1 a1 i2 i3" {
+		t.Errorf("order: %v", got)
+	}
+}
+
+func TestDecodeScreen(t *testing.T) {
+	words := func(n ...uint32) (out []byte) {
+		for _, w := range n {
+			out = binary.LittleEndian.AppendUint32(out, w)
+		}
+		return out
+	}
+	red := []byte{255, 0, 0, 255, 255, 0, 0, 255}
+	for name, header := range map[string][]byte{"now": words(1, 2, 1, 0), "before Android 9": words(1, 2, 1)} {
+		img, err := decodeScreen(append(header, red...))
+		if err != nil || img.Bounds() != image.Rect(0, 0, 1, 2) {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if r, g, _, _ := img.At(0, 1).RGBA(); r != 0xffff || g != 0 {
+			t.Errorf("%s: wrong colour", name)
+		}
+	}
+	for _, bad := range [][]byte{nil, words(1, 2, 1, 0), append(words(1, 2, 4, 0), red...), words(1<<31, 1<<31, 1, 0, 0)} {
+		if _, err := decodeScreen(bad); err == nil {
+			t.Errorf("accepted %v", bad)
+		}
 	}
 }

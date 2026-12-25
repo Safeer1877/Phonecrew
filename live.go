@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
@@ -51,6 +52,10 @@ func newLive(s *Server) *Live {
 // open gives a phone's session. Call the function it returns when done.
 func (l *Live) open(ctx context.Context, phone string) (device.Session, func(), error) {
 	sess, release, err := l.hub.Running(ctx, phone)
+	if errors.Is(err, device.ErrNotFound) {
+		l.s.refresh() // it may have been started a moment ago
+		sess, release, err = l.hub.Running(ctx, phone)
+	}
 	if errors.Is(err, device.ErrNotFound) {
 		return nil, nil, fmt.Errorf("%s is not running", phone)
 	}
@@ -223,18 +228,9 @@ type fleetBackend struct {
 // phone that needs it.
 func (fleetBackend) Available(context.Context) error { return nil }
 
-func (b fleetBackend) phones() []*Phone {
-	b.s.mu.Lock()
-	defer b.s.mu.Unlock()
-	var on []*Phone
-	if b.s.c != nil {
-		for _, p := range b.s.c.phones {
-			if p.Platform == string(b.Platform()) && b.s.states[p.Name] == "on" {
-				on = append(on, p)
-			}
-		}
-	}
-	return on
+func (b fleetBackend) phones() (*Fleet, []*Phone) {
+	f, on := b.s.phonesIn(On, Asleep)
+	return f, slices.DeleteFunc(on, func(p *Phone) bool { return p.Platform != string(b.Platform()) })
 }
 
 func (b fleetBackend) info(p *Phone) device.Info {
@@ -247,29 +243,38 @@ func (b fleetBackend) info(p *Phone) device.Info {
 
 func (b fleetBackend) List(context.Context) ([]device.Info, error) {
 	var list []device.Info
-	for _, p := range b.phones() {
+	_, phones := b.phones()
+	for _, p := range phones {
 		list = append(list, b.info(p))
 	}
 	return list, nil
 }
 
 func (b fleetBackend) Open(ctx context.Context, name string) (device.Session, error) {
-	for _, p := range b.phones() {
+	f, phones := b.phones()
+	for _, p := range phones {
 		if p.Name != name {
 			continue
 		}
 		if err := b.Backend.Available(ctx); err != nil {
 			return nil, fmt.Errorf("a tool for live screens is missing, install Phonecrew again (%w)", err)
 		}
-		id, err := b.s.config().device(p).ID(ctx, p)
+		done, err := f.device(p).Use(ctx, p) // until the session closes
 		if err != nil {
+			return nil, err
+		}
+		id, err := f.device(p).ID(ctx, p)
+		if err != nil {
+			done()
 			return nil, err
 		}
 		sess, err := b.Backend.Open(ctx, id)
 		if err != nil {
+			done()
 			return nil, err
 		}
-		return &phoneSession{sess, b.info(p), b.s.live}, nil
+		b.s.lookSoon() // it may just have woken up
+		return &phoneSession{sess, b.info(p), b.s.live, done}, nil
 	}
 	return nil, device.ErrNotFound
 }
@@ -288,6 +293,12 @@ type phoneSession struct {
 	device.Session
 	info device.Info
 	live *Live
+	done func() // lets the phone sleep again
+}
+
+func (p *phoneSession) Close() error {
+	defer p.done()
+	return p.Session.Close()
 }
 
 func (p *phoneSession) Info() device.Info { return p.info }
@@ -301,6 +312,7 @@ func original(s device.Session) device.Session {
 }
 
 func (p *phoneSession) Touch(ctx context.Context, t device.Touch) error {
+	p.live.s.screens.moved(p.info.ID)
 	p.live.pass(p.info.ID, func(ctx context.Context, s device.Session) error { return original(s).Touch(ctx, t) })
 	return p.Session.Touch(ctx, t)
 }

@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -13,7 +15,14 @@ import (
 )
 
 // iosDevice runs phones on Apple's simulator, slimmed down with SimSlim.
-type iosDevice struct{ c *Config }
+type iosDevice struct {
+	c    *Config
+	tell func(string)
+	sims *remembered[[]simulator] // Apple's list is slow, and every action needs it
+
+	mu      sync.Mutex
+	started map[string]string // simulators that this program started, and how
+}
 
 type simulator struct {
 	UDID  string `json:"udid"`
@@ -21,7 +30,12 @@ type simulator struct {
 	State string `json:"state"`
 }
 
-func (d *iosDevice) list(ctx context.Context) ([]simulator, error) {
+func newIOS(c *Config, tell func(string)) *iosDevice {
+	return &iosDevice{c: c, tell: tell, started: map[string]string{},
+		sims: &remembered[[]simulator]{ask: listSimulators, max: 5 * time.Second}}
+}
+
+func listSimulators(ctx context.Context) ([]simulator, error) {
 	out, err := output(ctx, nil, "xcrun", "simctl", "list", "devices", "available", "-j")
 	if err != nil {
 		return nil, err
@@ -39,8 +53,18 @@ func (d *iosDevice) list(ctx context.Context) ([]simulator, error) {
 	return all, nil
 }
 
-func (d *iosDevice) names(ctx context.Context) ([]string, error) {
-	sims, err := d.list(ctx)
+// change runs a command after which Apple's list is different.
+func (d *iosDevice) change(ctx context.Context, args ...string) (string, error) {
+	defer d.sims.forget()
+	out, err := output(ctx, nil, "xcrun", append([]string{"simctl"}, args...)...)
+	return strings.TrimSpace(out), err
+}
+
+func (d *iosDevice) Names(ctx context.Context) ([]string, error) {
+	if _, err := exec.LookPath("xcrun"); err != nil {
+		return nil, nil // Android only
+	}
+	sims, err := d.sims.get(ctx)
 	var names []string
 	for _, s := range sims {
 		names = append(names, s.Name)
@@ -50,7 +74,7 @@ func (d *iosDevice) names(ctx context.Context) ([]string, error) {
 
 // find returns nil when this phone has not been created yet.
 func (d *iosDevice) find(ctx context.Context, p *Phone) (*simulator, error) {
-	sims, err := d.list(ctx)
+	sims, err := d.sims.get(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -61,6 +85,17 @@ func (d *iosDevice) find(ctx context.Context, p *Phone) (*simulator, error) {
 	}
 	return nil, nil
 }
+
+func (d *iosDevice) State(ctx context.Context, p *Phone) (State, error) {
+	sim, err := d.find(ctx, p)
+	if err != nil || sim == nil || sim.State != "Booted" {
+		return Off, err
+	}
+	return On, nil
+}
+
+// Use has nothing to do: a waiting iPhone costs next to nothing.
+func (d *iosDevice) Use(context.Context, *Phone) (func(), error) { return func() {}, nil }
 
 // Up starts the phone. A new phone is a copy of a master: a simulator that was
 // slimmed and started once. macOS shares the files of a copy with the master,
@@ -75,22 +110,32 @@ func (d *iosDevice) Up(ctx context.Context, p *Phone) error {
 		if err != nil {
 			return err
 		}
-		out, err := output(ctx, nil, "xcrun", "simctl", "clone", master, d.c.deviceName(p))
+		udid, err := d.change(ctx, "clone", master, d.c.deviceName(p))
 		if err != nil {
 			return err
 		}
-		sim = &simulator{UDID: strings.TrimSpace(out), State: "Shutdown"}
+		sim = &simulator{UDID: udid, State: "Shutdown"}
 	}
-	return d.start(ctx, p, sim.UDID)
+	return d.start(ctx, p, sim)
 }
 
 // start slims a simulator, starts it if it is off, and waits until it is ready.
-func (d *iosDevice) start(ctx context.Context, p *Phone, udid string) error {
+func (d *iosDevice) start(ctx context.Context, p *Phone, sim *simulator) error {
+	how := "full"
+	if *d.c.IOS.Slim {
+		how = "slim " + strings.Join(d.keep(p), ",")
+	}
+	d.mu.Lock()
+	done := d.started[sim.UDID] == how && sim.State == "Booted"
+	d.mu.Unlock()
+	if done {
+		return nil
+	}
 	if *d.c.IOS.Slim {
 		if _, err := exec.LookPath("simslim"); err != nil {
 			return errors.New("simslim is not installed: install Phonecrew again, or set ios.slim: false for full-size simulators")
 		}
-		args := []string{"on", udid} // quick when the phone is already slim
+		args := []string{"on", sim.UDID} // quick when the phone is already slim
 		if keep := d.keep(p); len(keep) > 0 {
 			args = append(args, "--except", strings.Join(keep, ","))
 		}
@@ -98,7 +143,13 @@ func (d *iosDevice) start(ctx context.Context, p *Phone, udid string) error {
 			return err
 		}
 	}
-	return run(ctx, "xcrun", "simctl", "bootstatus", udid, "-b")
+	if _, err := d.change(ctx, "bootstatus", sim.UDID, "-b"); err != nil {
+		return err
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.started[sim.UDID] = how
+	return nil
 }
 
 // keep lists the services that stay on, in SimSlim's words.
@@ -123,17 +174,17 @@ var mastering sync.Mutex
 func (d *iosDevice) master(ctx context.Context, p *Phone) (string, error) {
 	mastering.Lock()
 	defer mastering.Unlock()
-	kind := []string{d.c.IOS.Device, d.c.IOS.Runtime, "full"}
+	kind := "full"
 	if *d.c.IOS.Slim {
-		kind[2] = "slim " + strings.Join(d.keep(p), ",")
+		kind = "slim " + strings.Join(d.keep(p), ",")
 	}
-	name := masterPrefix + strings.Join(kind, "/")
-	sims, err := d.list(ctx)
+	name := strings.TrimSpace(masterPrefix + strings.Join([]string{d.c.IOS.Device, d.c.IOS.Runtime, kind}, "/"))
+	sims, err := d.sims.get(ctx)
 	if err != nil {
 		return "", err
 	}
 	for _, s := range sims {
-		switch s.Name {
+		switch strings.TrimSpace(s.Name) {
 		case name:
 			return s.UDID, nil
 		case masterDraft: // left behind by an attempt that was interrupted
@@ -142,43 +193,47 @@ func (d *iosDevice) master(ctx context.Context, p *Phone) (string, error) {
 			}
 		}
 	}
-	d.c.say("Making the light iPhone master. This happens once and takes a minute or two.")
-	args := []string{"simctl", "create", masterDraft, d.c.IOS.Device}
+	d.tell("Making the light iPhone master. This happens once and takes a minute or two.")
+	args := []string{"create", masterDraft, d.c.IOS.Device}
 	if d.c.IOS.Runtime != "" {
 		args = append(args, d.c.IOS.Runtime)
 	}
-	out, err := output(ctx, nil, "xcrun", args...)
+	udid, err := d.change(ctx, args...)
 	if err != nil {
 		return "", err
 	}
-	udid := strings.TrimSpace(out)
-	if err := d.start(ctx, p, udid); err != nil {
+	if err := d.start(ctx, p, &simulator{UDID: udid}); err != nil {
 		return "", err
 	}
 	// The first start goes on working for a while, for example building caches.
 	if err := pause(ctx, masterRest); err != nil {
 		return "", err
 	}
-	if err := run(ctx, "xcrun", "simctl", "shutdown", udid); err != nil {
+	if _, err := d.change(ctx, "shutdown", udid); err != nil {
 		return "", err
 	}
-	return udid, run(ctx, "xcrun", "simctl", "rename", udid, name)
+	_, err = d.change(ctx, "rename", udid, name)
+	return udid, err
 }
 
 var masterRest = 20 * time.Second
 
 func (d *iosDevice) remove(ctx context.Context, s simulator) error {
 	if s.State != "Shutdown" {
-		if err := run(ctx, "xcrun", "simctl", "shutdown", s.UDID); err != nil {
+		if _, err := d.change(ctx, "shutdown", s.UDID); err != nil {
 			return err
 		}
 	}
-	return run(ctx, "xcrun", "simctl", "delete", s.UDID)
+	_, err := d.change(ctx, "delete", s.UDID)
+	return err
 }
 
-// eraseMasters gives back the space of the masters. The next start makes a new one.
-func (d *iosDevice) eraseMasters(ctx context.Context) error {
-	sims, err := d.list(ctx)
+// EraseMasters gives back the space of the masters. The next start makes a new one.
+func (d *iosDevice) EraseMasters(ctx context.Context) error {
+	if _, err := exec.LookPath("xcrun"); err != nil {
+		return nil
+	}
+	sims, err := d.sims.get(ctx)
 	for _, s := range sims {
 		if strings.HasPrefix(s.Name, masterPrefix) || s.Name == masterDraft {
 			err = errors.Join(err, d.remove(ctx, s))
@@ -239,6 +294,20 @@ func (d *iosDevice) Screenshot(ctx context.Context, p *Phone, file string) error
 	return d.simctl(ctx, p, "io", "screenshot", file)
 }
 
+// Capture asks for a JPEG, which Apple's tool makes faster than a PNG.
+func (d *iosDevice) Capture(ctx context.Context, p *Phone) ([]byte, error) {
+	dir, err := os.MkdirTemp("", "phonecrew-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(dir)
+	file := filepath.Join(dir, "screen.jpeg")
+	if err := d.simctl(ctx, p, "io", "screenshot", "--type=jpeg", file); err != nil {
+		return nil, err
+	}
+	return os.ReadFile(file)
+}
+
 func (d *iosDevice) Down(ctx context.Context, p *Phone, erase bool) error {
 	sim, err := d.find(ctx, p)
 	if err != nil || sim == nil {
@@ -250,5 +319,6 @@ func (d *iosDevice) Down(ctx context.Context, p *Phone, erase bool) error {
 	if sim.State == "Shutdown" {
 		return nil
 	}
-	return run(ctx, "xcrun", "simctl", "shutdown", sim.UDID)
+	_, err = d.change(ctx, "shutdown", sim.UDID)
+	return err
 }

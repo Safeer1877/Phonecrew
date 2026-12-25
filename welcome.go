@@ -15,10 +15,11 @@ import (
 // Ready tells a first-time user whether this Mac can run one kind of phone, and
 // if not, the one thing to do about it.
 type Ready struct {
-	OK     bool   `json:"ok"`
-	Device string `json:"device"` // the model that phones will be
-	Do     string `json:"do"`     // what is missing, as an instruction
-	Link   string `json:"link"`   // where to get it, if that is on the web
+	OK     bool     `json:"ok"`
+	Device string   `json:"device"` // the model that phones will be
+	Models []string `json:"models"` // the models they could be, for iPhones
+	Do     string   `json:"do"`     // what is missing, as an instruction
+	Link   string   `json:"link"`   // where to get it, if that is on the web
 }
 
 // Welcome is what the page needs for a first start.
@@ -47,15 +48,15 @@ func iPhoneReady(ctx context.Context) Ready {
 	case err != nil:
 		return Ready{Do: "Install Xcode from the App Store and open it once.", Link: store}
 	}
-	device, do := bestIPhone(out)
-	return Ready{OK: do == "", Device: device, Do: do}
+	device, models, do := bestIPhone(out)
+	return Ready{OK: do == "", Device: device, Models: models, Do: do}
 }
 
 var plainIPhoneRE = regexp.MustCompile(`^iPhone (\d+)$`)
 
 // bestIPhone picks the newest ordinary iPhone that the newest installed iOS can
-// be, or tells what to do about it. It reads the answer of "simctl list runtimes".
-func bestIPhone(list string) (device, do string) {
+// be, lists the others, or tells what to do about it. It reads the answer of "simctl list runtimes".
+func bestIPhone(list string) (device string, models []string, do string) {
 	var parsed struct {
 		Runtimes []struct {
 			Platform string `json:"platform"`
@@ -66,7 +67,7 @@ func bestIPhone(list string) (device, do string) {
 		} `json:"runtimes"`
 	}
 	if err := json.Unmarshal([]byte(list), &parsed); err != nil {
-		return "", "Update Xcode in the App Store, then check again."
+		return "", nil, "Update Xcode in the App Store, then check again."
 	}
 	number, newest := 0, 0.0
 	for _, r := range parsed.Runtimes {
@@ -75,8 +76,11 @@ func bestIPhone(list string) (device, do string) {
 		if r.Platform != "iOS" || version < newest {
 			continue
 		}
-		newest, device, number = version, "", 0
+		newest, device, models, number = version, "", nil, 0
 		for _, d := range r.Devices {
+			if strings.HasPrefix(d.Name, "iPhone") {
+				models = append(models, d.Name)
+			}
 			if m := plainIPhoneRE.FindStringSubmatch(d.Name); m != nil {
 				if n, _ := strconv.Atoi(m[1]); n > number {
 					device, number = d.Name, n
@@ -85,9 +89,9 @@ func bestIPhone(list string) (device, do string) {
 		}
 	}
 	if device == "" {
-		return "", "In Xcode, open Settings, Components, and get an iOS version."
+		return "", nil, "In Xcode, open Settings, Components, and get an iOS version."
 	}
-	return device, ""
+	return device, models, ""
 }
 
 func androidReady() Ready {

@@ -19,7 +19,7 @@ import (
 	"syscall"
 )
 
-const version = "0.3.0"
+const version = "1.0.0"
 
 const usage = `phonecrew runs many light test phones at once.
 
@@ -117,9 +117,9 @@ func cli(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	f := NewFleet(c, os.Stdout)
+	f := NewFleet(c, printTo(os.Stdout))
 	if *only == "" && (command == "status" || command == "down") {
-		extra, err := c.leftovers(ctx)
+		extra, err := f.leftovers(ctx)
 		if err != nil {
 			return err
 		}
@@ -138,9 +138,9 @@ func cli(ctx context.Context, args []string) error {
 		}
 		return nil
 	case "speed":
-		return speedOnly(ctx, *file, phones)
+		return speedOnly(ctx, *file, *only)
 	case "up":
-		return f.Up(ctx, phones)
+		return f.Up(ctx, phones, false)
 	case "run":
 		scenario := ""
 		if len(words) == 1 {
@@ -184,29 +184,29 @@ func do(ctx context.Context, f *Fleet, phones []*Phone, words []string) error {
 			return err
 		}
 	}
-	return f.each(ctx, phones, 4, func(p *Phone) error {
-		d := f.c.device(p)
+	return f.each(ctx, phones, slots(quick), func(p *Phone) error {
 		if p.App.ID == "" && (action == "launch" || action == "stop" || action == "install") {
 			return errors.New("this phone has none of your apps yet, add one in the setup")
 		}
-		var err error
-		switch action {
-		case "launch":
-			err = d.Launch(ctx, p)
-		case "stop":
-			err = d.Stop(ctx, p)
-		case "install":
-			if p.App.Path == "" {
-				return errors.New("the app has no path in the fleet file")
-			}
-			err = d.Install(ctx, p)
-		case "open":
-			err = d.OpenURL(ctx, p, arg)
-		case "shot":
-			err = d.Screenshot(ctx, p, filepath.Join(arg, p.Name+".png"))
-		default:
-			return fmt.Errorf("unknown action %q", action)
+		if action == "install" && p.App.Path == "" {
+			return errors.New("the app has no path in the fleet file")
 		}
+		err := f.with(ctx, p, func(d Device) error {
+			switch action {
+			case "launch":
+				return d.Launch(ctx, p)
+			case "stop":
+				return d.Stop(ctx, p)
+			case "install":
+				return f.install(ctx, p)
+			case "open":
+				return d.OpenURL(ctx, p, arg)
+			case "shot":
+				return d.Screenshot(ctx, p, filepath.Join(arg, p.Name+".png"))
+			default:
+				return fmt.Errorf("unknown action %q", action)
+			}
+		})
 		if err == nil {
 			f.say(p, "%s done", action)
 		}
@@ -332,7 +332,7 @@ func startPage(exe, file string, port int) (<-chan error, error) {
 }
 
 // speedOnly runs the speed test in the terminal.
-func speedOnly(ctx context.Context, file string, phones []*Phone) error {
+func speedOnly(ctx context.Context, file, only string) error {
 	s, err := NewServer(ctx, file, 0)
 	if err != nil {
 		return err
@@ -342,6 +342,10 @@ func speedOnly(ctx context.Context, file string, phones []*Phone) error {
 	if s.problem != "" {
 		return errors.New(s.problem)
 	}
+	phones, err := s.c.Select(only)
+	if err != nil {
+		return err
+	}
 	s.log.echo = os.Stdout
-	return s.SpeedTest(ctx, phones)
+	return s.SpeedTest(ctx, s.fleet, phones)
 }

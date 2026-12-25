@@ -1,0 +1,207 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"slices"
+	"strings"
+)
+
+// request asks for work on some phones. Only is empty for all of them.
+type request struct {
+	Action  string   `json:"action"` // start, stop, erase, run, steps, launch, install, open or speed
+	Only    []string `json:"only"`
+	Routine string   `json:"routine"`
+	Script  string   `json:"script"`
+	Link    string   `json:"link"`
+	Steps   []Step   `json:"steps"`
+}
+
+// job is one piece of work, such as starting phones or running scripts. Several
+// can go on at once, on different phones.
+type job struct {
+	ID     int
+	Name   string
+	phones []*Phone
+	alone  bool // needs all phones and the masters for itself
+	work   func(context.Context, *Fleet) error
+	cancel context.CancelFunc
+	began  int // where its part of the log begins
+	done   chan struct{}
+	err    error // set when done is closed
+}
+
+var errBusy = errors.New("wait until that is done, or stop it first")
+
+// clash explains why a new job has to wait for this one, if it has to.
+func (j *job) clash(with *job) error {
+	if j.alone || with.alone {
+		return fmt.Errorf("%q is still going on: %w", j.Name, errBusy)
+	}
+	for _, p := range with.phones {
+		if slices.Contains(j.phones, p) {
+			return fmt.Errorf("%s is busy with %q: %w", p.Name, j.Name, errBusy)
+		}
+	}
+	return nil
+}
+
+// start begins the work and returns at once.
+func (s *Server) start(in request) (*job, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.c == nil {
+		return nil, errNoSetup
+	}
+	if s.changing {
+		return nil, errChanging
+	}
+	phones, err := s.c.Select(strings.Join(in.Only, ","))
+	if err != nil {
+		return nil, err
+	}
+	j, err := s.plan(in, phones)
+	if err != nil {
+		return nil, err
+	}
+	for _, other := range s.jobs {
+		if err := other.clash(j); err != nil {
+			return nil, err
+		}
+	}
+	ctx, cancel := context.WithCancel(s.base)
+	s.lastID++
+	j.ID, j.cancel, j.done, j.began = s.lastID, cancel, make(chan struct{}), s.log.count()
+	s.jobs = append(s.jobs, j)
+	go s.do(ctx, j, s.fleet)
+	return j, nil
+}
+
+func (s *Server) do(ctx context.Context, j *job, f *Fleet) {
+	say := s.log.report(j.ID)
+	say(nil, "— "+j.Name)
+	keepAwake(ctx)
+	j.err = j.work(ctx, f.reportingTo(func(p *Phone, text string) {
+		say(p, text)
+		if p != nil {
+			s.screens.moved(p.Name)
+		}
+	}))
+	j.cancel()
+	switch {
+	case errors.Is(j.err, context.Canceled):
+		say(nil, "Stopped: "+j.Name)
+	case j.err != nil:
+		say(nil, "Problem: "+j.err.Error())
+	default:
+		say(nil, "Done: "+j.Name)
+	}
+	s.refresh()
+	s.mu.Lock()
+	s.jobs = slices.DeleteFunc(s.jobs, func(other *job) bool { return other == j })
+	s.last = j
+	s.mu.Unlock()
+	close(j.done)
+	s.news.happened()
+}
+
+// cancel stops one job, or all of them for 0.
+func (s *Server) cancel(id int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, j := range s.jobs {
+		if id == 0 || j.ID == id {
+			j.cancel()
+		}
+	}
+}
+
+// plan turns a request into a job. It only thinks: commands run in the job.
+func (s *Server) plan(in request, phones []*Phone) (*job, error) {
+	who := "all phones"
+	if len(in.Only) > 0 {
+		who = strings.Join(in.Only, ", ")
+	}
+	j := &job{phones: phones}
+	play := func(routine, flow string) func(context.Context, *Fleet) error {
+		return func(ctx context.Context, f *Fleet) error { return s.play(ctx, f, phones, routine, flow) }
+	}
+	switch in.Action {
+	case "start":
+		j.Name = "Starting " + who
+		j.work = func(ctx context.Context, f *Fleet) error { return f.Up(ctx, phones, true) }
+	case "stop", "erase":
+		erase, all := in.Action == "erase", len(in.Only) == 0
+		j.Name = map[bool]string{false: "Switching off ", true: "Deleting "}[erase] + who
+		j.alone = erase && all
+		j.work = func(ctx context.Context, f *Fleet) error { return s.stop(ctx, f, phones, erase, all) }
+	case "run":
+		switch {
+		case in.Routine != "":
+			j.Name, j.work = "Running "+in.Routine+" on "+who, play(in.Routine, "")
+		case in.Script != "":
+			flow, err := s.scripts.path(in.Script)
+			if err != nil {
+				return nil, err
+			}
+			j.Name, j.work = "Running "+in.Script+" on "+who, play("", flow)
+		default:
+			j.Name, j.work = "Running the scripts of "+who, play("", "")
+		}
+	case "steps":
+		text, err := StepsToScript(in.Steps)
+		if err != nil {
+			return nil, err
+		}
+		file := filepath.Join(s.c.dir, ".phonecrew", fmt.Sprintf("try-%s.yaml", phones[0].Name))
+		j.Name = "Trying steps on " + who
+		j.work = func(ctx context.Context, f *Fleet) error {
+			if err := writeFile(file, []byte(text), 0o600); err != nil {
+				return err
+			}
+			return s.play(ctx, f, phones, "", file)
+		}
+	case "speed":
+		j.Name, j.alone = "Speed test", true
+		j.work = func(ctx context.Context, f *Fleet) error { return s.SpeedTest(ctx, f, phones) }
+	case "launch", "install", "open":
+		words := []string{in.Action}
+		if in.Action == "open" {
+			words = append(words, in.Link)
+		}
+		j.Name = map[string]string{"launch": "Opening the app on ", "install": "Installing the app on ", "open": "Opening a link on "}[in.Action] + who
+		j.work = func(ctx context.Context, f *Fleet) error { return do(ctx, f, phones, words) }
+	default:
+		return nil, fmt.Errorf("unknown action %q", in.Action)
+	}
+	return j, nil
+}
+
+// stop switches phones off. When it is about all of them, that includes phones
+// that are no longer in the setup, and with erase also the masters.
+func (s *Server) stop(ctx context.Context, f *Fleet, phones []*Phone, erase, all bool) error {
+	if all {
+		extra, err := f.leftovers(ctx)
+		if err != nil {
+			return err
+		}
+		phones = slices.Concat(phones, extra)
+	}
+	s.live.forget(phones)
+	if err := f.Down(ctx, phones, erase); err != nil || !erase || !all {
+		return err
+	}
+	return f.EraseMasters(ctx)
+}
+
+// play runs scripts, after making sure nothing else is reading the screens.
+func (s *Server) play(ctx context.Context, f *Fleet, phones []*Phone, routine, flow string) error {
+	done, err := s.live.scripting(ctx, phones)
+	if err != nil {
+		return err
+	}
+	defer done()
+	return f.Run(ctx, phones, routine, flow)
+}

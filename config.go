@@ -34,7 +34,6 @@ type Config struct {
 	dir     string // folder of the fleet file; relative paths start here
 	backend *url.URL
 	phones  []*Phone
-	say     func(string) // tells the person what is going on
 }
 
 type RelayConfig struct {
@@ -57,14 +56,16 @@ type IOSConfig struct {
 }
 
 type AndroidConfig struct {
-	Engine    string `yaml:"engine,omitempty"` // emulator or redroid, for groups that don't choose
-	AVD       string `yaml:"avd,omitempty"`
-	Image     string `yaml:"image,omitempty"`
-	MemoryMB  int    `yaml:"memory_mb,omitempty"` // of each emulator
-	Cores     int    `yaml:"cores,omitempty"`
-	Show      bool   `yaml:"show,omitempty"`
-	OwnIDs    bool   `yaml:"own_ids,omitempty"`    // emulators: give each its own ANDROID_ID
-	FirstPort int    `yaml:"first_port,omitempty"` // emulators
+	Engine   string `yaml:"engine,omitempty"` // emulator or redroid, for groups that don't choose
+	AVD      string `yaml:"avd,omitempty"`
+	Image    string `yaml:"image,omitempty"`
+	MemoryMB int    `yaml:"memory_mb,omitempty"` // of each emulator
+	Cores    int    `yaml:"cores,omitempty"`
+	Show     bool   `yaml:"show,omitempty"`
+	OwnIDs   bool   `yaml:"own_ids,omitempty"` // emulators: give each its own ANDROID_ID
+	// SleepAfterMinutes is how long an emulator waits unused before it sleeps, 0 for never.
+	SleepAfterMinutes *int `yaml:"sleep_after_minutes,omitempty"`
+	FirstPort         int  `yaml:"first_port,omitempty"` // emulators
 	// For redroid containers: the first port, and the most memory each may use.
 	ContainerPort     int      `yaml:"container_port,omitempty"`
 	ContainerMemoryMB int      `yaml:"container_memory_mb,omitempty"`
@@ -158,6 +159,9 @@ var reservedEnv = map[string]bool{
 	"APP_ID": true, "USERNAME": true, "PASSWORD": true,
 }
 
+// defaultSleep is after how many minutes without use an Android phone sleeps.
+const defaultSleep = 3
+
 // maxPhones is far above what one computer can hold. It catches slips such as
 // an extra zero.
 const maxPhones = 200
@@ -188,7 +192,7 @@ func ParseConfig(data []byte, path string) (*Config, error) {
 	if err := expandVars(&root); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
-	c := &Config{say: func(string) {}}
+	c := &Config{}
 	if root.Kind != 0 { // 0 means the file is empty
 		if err := root.Decode(c); err != nil {
 			return nil, fmt.Errorf("%s: %w", path, err)
@@ -267,6 +271,9 @@ func (c *Config) setDefaults() {
 	setDefault(&c.Android.ContainerMemoryMB, 1536)
 	setDefault(&c.Android.Cores, 2)
 	setDefault(&c.Android.FirstPort, 5554)
+	if c.Android.SleepAfterMinutes == nil {
+		c.Android.SleepAfterMinutes = ptr(defaultSleep)
+	}
 	setDefault(&c.Android.ContainerPort, 5701)
 }
 
@@ -293,6 +300,9 @@ func (c *Config) build() error {
 	}
 	if l := c.Limits; l.BootTogether < 1 || l.RunTogether < 0 || l.ScriptMinutes < 1 || *l.MinFreePercent < 0 || *l.MinFreePercent > 90 {
 		return errors.New("limits: boot_together and script_minutes must be 1 or more, run_together 0 or more, min_free_percent 0 to 90")
+	}
+	if *c.Android.SleepAfterMinutes < 0 {
+		return errors.New("android.sleep_after_minutes: give a number of minutes, or 0 for never")
 	}
 	total := 0
 	for _, g := range c.Groups {

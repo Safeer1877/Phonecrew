@@ -67,8 +67,17 @@ func (r *Relay) Close() {
 	r.wg.Wait()
 }
 
+// copyBuffers lets requests share the memory that answers pass through.
+var copyBuffers = &buffers{sync.Pool{New: func() any { return new([32 << 10]byte) }}}
+
+type buffers struct{ pool sync.Pool }
+
+func (b *buffers) Get() []byte  { return b.pool.Get().(*[32 << 10]byte)[:] }
+func (b *buffers) Put(p []byte) { b.pool.Put((*[32 << 10]byte)(p)) }
+
 func relayHandler(c *Config, p *Phone, count *atomic.Int64) http.Handler {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.MaxIdleConnsPerHost = 32  // apps ask for many things at once, and new connections are slow
 	transport.DisableCompression = true // pass bodies on exactly as sent
 	transport.Proxy = nil               // a direct connection unless this phone has its own proxy
 	if p.Proxy != nil {
@@ -77,6 +86,7 @@ func relayHandler(c *Config, p *Phone, count *atomic.Int64) http.Handler {
 	proxy := &httputil.ReverseProxy{
 		Transport:     transport,
 		FlushInterval: -1, // pass live updates on at once
+		BufferPool:    copyBuffers,
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.SetURL(c.backend) // also sets the Host the backend expects
 			for _, h := range []string{"Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto", "X-Real-Ip"} {

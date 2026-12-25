@@ -83,7 +83,7 @@ func (s *Server) mcpServer() *mcp.Server {
 	srv := mcp.NewServer(&mcp.Implementation{Name: "phonecrew", Version: version}, &mcp.ServerOptions{
 		Instructions: mcpGuide, Capabilities: &mcp.ServerCapabilities{}})
 
-	tool(srv, "list_phones", "List the phones with group, role, IP and whether they are on, and the scripts and routines.", looks,
+	tool(srv, "list_phones", "List the phones with group, role, IP and whether they are on, off or asleep, and the scripts and routines. A phone that is asleep wakes by itself when you use it.", looks,
 		func(context.Context, noInput) (string, error) { s.refresh(); return s.describe(), nil })
 	tool(srv, "start_phones", "Switch phones on and open the app.", changes,
 		func(ctx context.Context, in phonesIn) (string, error) {
@@ -97,10 +97,10 @@ func (s *Server) mcpServer() *mcp.Server {
 		func(ctx context.Context, in runIn) (string, error) {
 			return s.work(ctx, request{Action: "run", Only: in.Phones, Script: in.Script, Routine: in.Routine})
 		})
-	tool(srv, "get_progress", "Wait for the current work and tell what happened.", looks,
+	tool(srv, "get_progress", "Wait for the work that was started last and tell what happened.", looks,
 		func(ctx context.Context, _ noInput) (string, error) { return s.progress(ctx) })
-	tool(srv, "cancel_work", "Stop the scripts or the starting of phones that is going on now.", changes,
-		func(context.Context, noInput) (string, error) { s.cancel(); return "Stopping.", nil })
+	tool(srv, "cancel_work", "Stop everything that is going on now: scripts, and the starting of phones.", changes,
+		func(context.Context, noInput) (string, error) { s.cancel(0); return "Stopping.", nil })
 
 	tool(srv, "read_screen", "List the texts, buttons and fields on a phone's screen.", looks,
 		func(ctx context.Context, in phoneIn) (string, error) {
@@ -169,15 +169,15 @@ func (s *Server) describe() string {
 	}
 	var b strings.Builder
 	for _, p := range st.Phones {
-		fmt.Fprintf(&b, "%s: %s, group %s, role %s, IP %s, %s", p.Name, p.State, p.Group, p.Role, p.IP, p.Platform)
+		fmt.Fprintf(&b, "%s: %s, group %s, role %s, IP %s, %s", p.Name, cmp.Or(p.State, "state unknown"), p.Group, p.Role, p.IP, p.Platform)
 		if p.Note != "" {
 			fmt.Fprintf(&b, " (last: %s)", p.Note)
 		}
 		b.WriteByte('\n')
 	}
 	fmt.Fprintf(&b, "Scripts: %s\nRoutines: %s\n", listOr(st.Scripts, "none"), listOr(st.Routines, "none"))
-	if st.Working != "" {
-		fmt.Fprintf(&b, "Now: %s\n", st.Working)
+	for _, j := range st.Jobs {
+		fmt.Fprintf(&b, "Now: %s\n", j.Name)
 	}
 	return b.String()
 }
@@ -200,9 +200,9 @@ func (s *Server) work(ctx context.Context, in request) (string, error) {
 
 func (s *Server) progress(ctx context.Context) (string, error) {
 	s.mu.Lock()
-	t := s.job
-	if t == nil {
-		t = s.last
+	t := s.last
+	if n := len(s.jobs); n > 0 {
+		t = s.jobs[n-1]
 	}
 	s.mu.Unlock()
 	if t == nil {
@@ -211,15 +211,15 @@ func (s *Server) progress(ctx context.Context) (string, error) {
 	return s.await(ctx, t)
 }
 
-func (s *Server) await(ctx context.Context, t *task) (string, error) {
+func (s *Server) await(ctx context.Context, t *job) (string, error) {
 	select {
 	case <-t.done:
 	case <-ctx.Done():
 		return "", ctx.Err()
 	case <-time.After(mcpWait):
-		return t.Name + ": still working. Call get_progress to wait for the result.\n" + s.log.since(t.began), nil
+		return t.Name + ": still working. Call get_progress to wait for the result.\n" + s.log.of(t.ID, t.began), nil
 	}
-	text := s.log.since(t.began)
+	text := s.log.of(t.ID, t.began)
 	if t.err != nil {
 		return "", fmt.Errorf("%s did not work: %w\n%s", t.Name, t.err, text)
 	}
@@ -227,15 +227,20 @@ func (s *Server) await(ctx context.Context, t *task) (string, error) {
 }
 
 func (s *Server) picture(ctx context.Context, phone string) ([]byte, error) {
-	c := s.config()
-	if c == nil {
+	f, _ := s.phonesIn()
+	if f == nil {
 		return nil, errNoSetup
 	}
-	p := c.phone(phone)
+	p := f.c.phone(phone)
 	if p == nil {
 		return nil, fmt.Errorf("no phone is called %q", phone)
 	}
-	return takeScreen(ctx, c, p)
+	var screen []byte
+	err := f.with(ctx, p, func(d Device) (err error) { screen, err = d.Capture(ctx, p); return err })
+	if err != nil {
+		return nil, err
+	}
+	return thumbnail(screen)
 }
 
 // describeScreen writes one line per thing on the screen.

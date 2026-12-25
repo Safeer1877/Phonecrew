@@ -211,7 +211,7 @@ func TestPhonesFromThePage(t *testing.T) {
 	d.must(d.finish(request{Action: "start"}))
 	st := d.s.state()
 	for _, p := range st.Phones {
-		if p.State != "on" || p.Note != "ready" {
+		if p.State != On || !strings.HasPrefix(p.Note, "ready in ") {
 			t.Errorf("%s: %s, %q", p.Name, p.State, p.Note)
 		}
 	}
@@ -264,13 +264,13 @@ func TestOneJobAtATime(t *testing.T) {
 	if err := d.s.save(Settings{}); !errors.Is(err, errBusy) {
 		t.Errorf("the setup changed during a job: %v", err)
 	}
-	d.s.cancel()
+	d.s.cancel(0)
 	select {
 	case <-job.done:
 	case <-time.After(15 * time.Second):
 		t.Fatal("the job did not stop")
 	}
-	if !strings.HasSuffix(d.s.log.tail(1)[0], "Stopped") {
+	if !strings.HasSuffix(d.s.log.tail(1)[0], "Stopped: "+job.Name) {
 		t.Errorf("last message: %v", d.s.log.tail(1))
 	}
 }
@@ -430,22 +430,22 @@ func TestSpeedTest(t *testing.T) {
 	d.must(d.finish(request{Action: "speed"}))
 	rows := d.s.state().Speed
 	if len(rows) != 4 || !rows[3].All || rows[2].Phones != 3 {
-		t.Fatalf("rows: %v\n%s", rows, d.s.log.since(0))
+		t.Fatalf("rows: %v\n%s", rows, d.s.log.of(d.s.lastID, 0))
 	}
 	for _, r := range rows {
 		if r.Verdict != "smooth" {
 			t.Errorf("%s", r)
 		}
 	}
-	if !strings.Contains(d.s.log.since(0), "Result: smooth with up to 3 phones on. With all 3 used at the same moment it was smooth.") {
-		t.Errorf("no result:\n%s", d.s.log.since(0))
+	if !strings.Contains(d.s.log.of(d.s.lastID, 0), "Result: smooth with up to 3 phones on. With all 3 used at the same moment it was smooth.") {
+		t.Errorf("no result:\n%s", d.s.log.of(d.s.lastID, 0))
 	}
 	// Too little memory for another phone ends the test instead of failing it.
 	d.must(d.finish(request{Action: "stop"}))
 	left = 40
 	d.must(d.finish(request{Action: "speed"}))
-	if !strings.Contains(d.s.log.since(0), "Stopped: another phone would not fit in memory.") {
-		t.Errorf("did not stop:\n%s", d.s.log.since(0))
+	if !strings.Contains(d.s.log.of(d.s.lastID, 0), "Stopped: another phone would not fit in memory.") {
+		t.Errorf("did not stop:\n%s", d.s.log.of(d.s.lastID, 0))
 	}
 }
 
@@ -483,5 +483,141 @@ func TestFollowed(t *testing.T) {
 	}
 	if _, fps := followed(frames[:4], still, began, time.Second); fps != 0 {
 		t.Error("a still picture counted as movement")
+	}
+}
+
+func TestSeveralJobsAtOnce(t *testing.T) {
+	d := newDesk(t, crewOfThree)
+	d.must(d.finish(request{Action: "start"}))
+	d.must(d.s.scripts.Save("hang.yaml", "appId: x\n---\n- back\n"))
+	run := func(who string) *job {
+		t.Helper()
+		j, err := d.s.start(request{Action: "run", Script: "hang.yaml", Only: []string{who}})
+		d.must(err)
+		return j
+	}
+	first, second := run("guards-1"), run("guards-2")
+	if _, err := d.s.start(request{Action: "launch", Only: []string{"guards"}}); !errors.Is(err, errBusy) || !strings.Contains(err.Error(), "guards-1 is busy") {
+		t.Errorf("used a busy phone: %v", err)
+	}
+	if _, err := d.s.start(request{Action: "erase"}); !errors.Is(err, errBusy) {
+		t.Errorf("deleted everything under a running script: %v", err)
+	}
+	d.must(d.finish(request{Action: "launch", Only: []string{"bosses"}}))
+	if jobs := d.s.state().Jobs; len(jobs) != 2 || jobs[0].ID != first.ID {
+		t.Errorf("going on: %v", jobs)
+	}
+	d.ask("/api/cancel", map[string]int{"id": first.ID})
+	<-first.done
+	if text := d.s.log.of(first.ID, first.began); !strings.Contains(text, "guards-1") || strings.Contains(text, "guards-2") {
+		t.Errorf("the first job's news:\n%s", text)
+	}
+	select {
+	case <-second.done:
+		t.Error("stopping one job stopped the other")
+	default:
+	}
+	d.s.cancel(0)
+	<-second.done
+}
+
+func TestPageWaitsForNews(t *testing.T) {
+	d := newDesk(t, crewOfThree)
+	version := d.s.state().Version
+	answer := make(chan stateReply)
+	go func() {
+		_, out := d.call("GET", fmt.Sprintf("/api/state?since=%d", version), nil, nil)
+		var st stateReply
+		json.Unmarshal([]byte(out), &st)
+		answer <- st
+	}()
+	select {
+	case <-answer:
+		t.Fatal("answered although nothing was new")
+	case <-time.After(300 * time.Millisecond):
+	}
+	d.s.log.add("something new")
+	select {
+	case st := <-answer:
+		if st.Version <= version || !strings.Contains(strings.Join(st.Log, "\n"), "something new") {
+			t.Errorf("got version %d after %d: %v", st.Version, version, st.Log)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the news did not arrive")
+	}
+}
+
+func TestPicturesOnlyWhenSomethingMoves(t *testing.T) {
+	d := newDesk(t, crewOfThree)
+	d.must(d.finish(request{Action: "start", Only: []string{"bosses"}}))
+	look := func() int {
+		d.s.screens.mu.Lock()
+		for _, sh := range d.s.screens.shots {
+			sh.next = time.Time{}
+		}
+		d.s.screens.mu.Unlock()
+		d.s.screens.round()
+		return d.s.screens.counts()["bosses-1"]
+	}
+	if first, second := look(), look(); first != 1 || second != 1 {
+		t.Errorf("%d and %d pictures of a still screen, want 1", first, second)
+	}
+	if gap := d.s.screens.shots["bosses-1"].gap; gap <= shortGap {
+		t.Errorf("looks at a still screen every %s", gap)
+	}
+	d.show(200)
+	if n := look(); n != 2 {
+		t.Errorf("%d pictures after the screen changed, want 2", n)
+	}
+	before := d.count("screencap")
+	d.s.screens.round() // not its turn yet
+	if d.count("screencap") != before {
+		t.Error("looked again at once")
+	}
+}
+
+// When Apple's tool fails for a moment, phones must not seem to be off.
+func TestStatesSurviveABrokenTool(t *testing.T) {
+	d := newDesk(t, crewOfThree)
+	d.must(d.finish(request{Action: "start"}))
+	broken := filepath.Join(d.state, "xcode-broken")
+	d.must(os.WriteFile(broken, nil, 0o600))
+	d.s.fleet.devices["ios"].(*iosDevice).sims.forget()
+	d.s.refresh()
+	st := d.s.state()
+	if st.Phones[0].State != On || !strings.Contains(st.Problem, "Xcode license") {
+		t.Errorf("guards-1 is %q, problem %q", st.Phones[0].State, st.Problem)
+	}
+	d.must(os.Remove(broken))
+	d.s.refresh()
+	if st := d.s.state(); st.Problem != "" {
+		t.Errorf("still a problem: %s", st.Problem)
+	}
+}
+
+// Opening a sleeping phone wakes it, and it can't fall asleep in your hand.
+func TestOpenPhoneStaysAwake(t *testing.T) {
+	d := newDesk(t, crewOfThree)
+	ctx := context.Background()
+	d.must(d.finish(request{Action: "start", Only: []string{"bosses"}}))
+	boss := d.s.c.phones[2:]
+	sleeps := func() bool {
+		t.Helper()
+		any, err := d.s.fleet.Sleep(ctx, boss, 0)
+		d.must(err)
+		d.s.refresh()
+		return any
+	}
+	if !sleeps() || d.s.state().Phones[2].State != Asleep {
+		t.Fatal("the phone does not sleep")
+	}
+	_, err := d.s.live.read(ctx, "bosses-1")
+	d.must(err)
+	if sleeps() {
+		t.Error("an open phone fell asleep")
+	}
+	d.s.live.forget(boss)
+	if !sleeps() {
+		t.Error("a closed phone stays awake")
 	}
 }

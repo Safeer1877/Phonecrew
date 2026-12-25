@@ -5,6 +5,11 @@ case $1 in connect|disconnect) exit 0 ;; esac
 [ "$1" = -s ] || exit 64
 serial=$2; shift 2
 [ -f "$FAKE/android/$serial" ] || { echo "device '$serial' not found" >&2; exit 1; }
+case "$*" in # a phone that sleeps answers nobody
+"emu avd pause") [ -f "$FAKE/no-pause" ] && { echo "KO: unknown command"; exit; }; touch "$FAKE/asleep-$serial"; echo OK; exit ;;
+"emu avd resume") rm -f "$FAKE/asleep-$serial"; echo OK; exit ;;
+*) [ -f "$FAKE/asleep-$serial" ] && exec sleep 60 ;;
+esac
 case "$*" in
 "shell getprop sys.boot_completed") echo 1 ;;
 "emu kill") rm "$FAKE/android/$serial" ;;
@@ -17,5 +22,7 @@ reverse*|install*|*force-stop*) ;;
 *"am start"*missing*) echo "Error: Activity not started, unable to resolve Intent" ;;
 *"am start"*) echo "Starting: Intent" ;;
 "exec-out screencap -p") cat "$FAKE/screen.png" ;;
+"exec-out screencap") cat "$FAKE/screen.raw" ;;
+"shell su 0 date "*) echo "su: inaccessible or not found" >&2; exit 127 ;;
 *) exit 64 ;;
 esac

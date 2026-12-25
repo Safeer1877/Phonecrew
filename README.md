@@ -52,6 +52,9 @@ program, and keeps everything, your setup too, inside that folder.
 | **Speed test** | Measures how many phones stay smooth on your Mac. |
 | **Connect AI** | Lets Claude, ChatGPT or another AI use the phones ([guide](docs/ai.md)). |
 
+Several things can go on at once on different phones: let the guards play a
+script while you use a manager by hand. Each has its own **Stop**.
+
 The page works only on this Mac, and only with a secret key in its address.
 
 ## How it stays light
@@ -61,6 +64,12 @@ The page works only on this Mac, and only with a secret key in its address.
   The other phones share its files.
 - **No windows.** Phones draw nothing on your desk. Small pictures are taken only
   while you look at the page, and full video runs only for the phone you open.
+- **Waiting costs little.** The page asks nothing while nothing changes, and looks
+  less often at screens where nothing moves. Android keeps the processor busy
+  even when nobody uses it, so an Android phone with Google services falls asleep
+  after 3 minutes without use, and wakes when you open it or run something on it.
+  While it sleeps it gets no push messages. Change the minutes, or turn it off,
+  under **Setup, More options**.
 - **It protects your Mac.** Phones start a few at a time. Before each one it
   checks the free memory, and it adds none when less than 20% is left or macOS
   says memory is running out.
@@ -79,8 +88,10 @@ Measured by GitHub's test computers, which are weaker than a 2021 MacBook Pro, t
 > copies, live screen, copied touches, scripts and AI control. For Android, shared
 > memory and fast starts were measured on a real emulator, but the finished
 > program has not passed its full emulator test yet, and Android copies have not
-> run on a Mac at all. An idle Android phone may also use more processor time than an
-> idle iPhone. The speed test shows this on your Mac.
+> run on a Mac at all. Sleep was measured on a real emulator, by hand: a sleeping
+> phone used 0.5% of a processor and answered within 2 seconds. Version 1.0 itself
+> has only run with stand-ins for the phones so far, and never with more than 3 real
+> ones. The speed test shows how it does on your Mac.
 >
 > The `.dmg` was made and checked on Linux: its contents, its seal, and the first
 > start with stand-ins for the phones. It has not been opened on a Mac yet.

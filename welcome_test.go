@@ -14,11 +14,11 @@ func TestBestIPhone(t *testing.T) {
 	{"platform":"iOS","version":"18.5","supportedDeviceTypes":[{"name":"iPhone 16"},{"name":"iPhone 12"}]},
 	{"platform":"iOS","version":"26.0.1","supportedDeviceTypes":[{"name":"iPhone 17 Pro"},{"name":"iPhone 17"},{"name":"iPhone 16"},{"name":"iPad Air"}]},
 	{"platform":"watchOS","version":"26.0","supportedDeviceTypes":[{"name":"Apple Watch"}]}]}`
-	if got, do := bestIPhone(list); got != "iPhone 17" || do != "" {
-		t.Errorf("got %q, %q", got, do)
+	if got, models, do := bestIPhone(list); got != "iPhone 17" || do != "" || strings.Join(models, ",") != "iPhone 17 Pro,iPhone 17,iPhone 16" {
+		t.Errorf("got %q, %q, %q", got, models, do)
 	}
 	for _, none := range []string{`{"runtimes":[]}`, `{"runtimes":[{"platform":"tvOS","version":"26.0"}]}`, "oops"} {
-		if got, do := bestIPhone(none); do == "" {
+		if got, _, do := bestIPhone(none); do == "" {
 			t.Errorf("found %q in %s", got, none)
 		}
 	}
@@ -33,7 +33,7 @@ func TestFirstStart(t *testing.T) {
 	var hello Welcome
 	_, out := d.call("GET", "/api/welcome", nil, nil)
 	d.must(json.Unmarshal([]byte(out), &hello))
-	if hello.IPhone != (Ready{OK: true, Device: "iPhone 17"}) || hello.Android != (Ready{OK: true, Device: "lite"}) {
+	if ios, android := hello.IPhone, hello.Android; !ios.OK || ios.Device != "iPhone 17" || !android.OK || android.Device != "lite" {
 		t.Errorf("this Mac has everything, but: %+v", hello)
 	}
 
@@ -47,7 +47,7 @@ func TestFirstStart(t *testing.T) {
 		t.Errorf("phones: %+v", st)
 	}
 	for _, p := range st.Phones {
-		if p.State != "on" || p.Note != "ready" || p.Address != "" {
+		if p.State != "on" || !strings.HasPrefix(p.Note, "ready in ") || p.Address != "" {
 			t.Errorf("not simply on: %+v", p)
 		}
 	}

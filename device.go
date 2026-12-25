@@ -3,7 +3,9 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"image"
 	"os"
 	"os/exec"
 	"strings"
@@ -11,11 +13,16 @@ import (
 	"time"
 )
 
-// Device drives one kind of simulated phone.
+// Device drives one kind of simulated phone. One Device serves all phones of
+// its kind, and remembers what it learned about them.
 type Device interface {
+	// State is on, off or asleep. It is cheap enough to ask every few seconds.
+	State(ctx context.Context, p *Phone) (State, error)
+	// Use wakes a phone if it sleeps, and keeps it awake until done is called.
+	Use(ctx context.Context, p *Phone) (done func(), err error)
 	// Up creates the phone if needed, starts it and waits until it is ready.
 	Up(ctx context.Context, p *Phone) error
-	// ID is what other tools call this phone. It fails if the phone is not running.
+	// ID is what other tools call this phone. It fails if the phone is off.
 	ID(ctx context.Context, p *Phone) (string, error)
 	// Connect lets the phone reach its relay port.
 	Connect(ctx context.Context, p *Phone) error
@@ -23,102 +30,41 @@ type Device interface {
 	Launch(ctx context.Context, p *Phone) error
 	Stop(ctx context.Context, p *Phone) error
 	OpenURL(ctx context.Context, p *Phone, url string) error
+	// Screenshot saves the screen as a PNG file, exactly as it is.
 	Screenshot(ctx context.Context, p *Phone, file string) error
+	// Capture is the quickest way to a picture of the screen, for decodeScreen.
+	Capture(ctx context.Context, p *Phone) ([]byte, error)
 	// Down switches the phone off. With erase, the phone and its data are removed.
 	Down(ctx context.Context, p *Phone, erase bool) error
+	// Names lists the devices that phonecrew made, in Apple's or Docker's words.
+	Names(ctx context.Context) ([]string, error)
 }
 
-func (c *Config) device(p *Phone) Device {
-	switch p.Engine {
-	case "ios":
-		return &iosDevice{c}
-	case "redroid":
-		return newRedroid(c)
-	default:
-		return newEmulator(c)
-	}
-}
+type State string
+
+const (
+	On     State = "on"
+	Off    State = "off"
+	Asleep State = "asleep"
+)
+
+var errNotRunning = errors.New("this phone is off, start it first")
 
 // devicePrefix starts the name of every phone of this fleet in Apple's and
 // Docker's own lists. It keeps phonecrew away from devices it did not create.
 // Fleet names can't contain dots, so two fleets never share a prefix.
 func (c *Config) devicePrefix() string { return "phonecrew." + c.Fleet + "." }
 
-// usesContainers avoids asking Docker anything when this fleet doesn't use it.
-func (c *Config) usesContainers() bool {
-	for _, p := range c.phones {
-		if p.Engine == "redroid" {
-			return true
-		}
-	}
-	return c.Android.Engine == "redroid"
-}
-
 func (c *Config) deviceName(p *Phone) string { return c.devicePrefix() + p.Name }
 
-// leftovers finds phones of this fleet that still exist although the fleet
-// file no longer lists them, for example after a count was lowered.
-func (c *Config) leftovers(ctx context.Context) ([]*Phone, error) {
-	listed := map[string]bool{}
-	for _, p := range c.phones {
-		listed[p.Engine+" "+p.Name] = true
+// decodeScreen reads what Capture returned: a picture file, or the plain pixels
+// that Android's screencap writes.
+func decodeScreen(data []byte) (image.Image, error) {
+	if img := plainPixels(data); img != nil {
+		return img, nil
 	}
-	var out []*Phone
-	add := func(platform, engine string, names []string, err error) error {
-		for _, n := range names {
-			if name, ours := strings.CutPrefix(n, c.devicePrefix()); ours && !listed[engine+" "+name] {
-				out = append(out, &Phone{Name: name, Group: "-", Platform: platform, Engine: engine})
-			}
-		}
-		return err
-	}
-	if _, err := exec.LookPath("xcrun"); err == nil {
-		names, err := (&iosDevice{c}).names(ctx)
-		if err := add("ios", "ios", names, err); err != nil {
-			return nil, err
-		}
-	}
-	names, err := newEmulator(c).names()
-	if err := add("android", "emulator", names, err); err != nil {
-		return nil, err
-	}
-	if c.usesContainers() {
-		names, err := newRedroid(c).names(ctx)
-		if err := add("android", "redroid", names, err); err != nil {
-			return nil, err
-		}
-	}
-	return out, nil
-}
-
-// states tells for every phone whether it is on. It asks Apple's tool only
-// once, because that is slow with many phones.
-func (c *Config) states(ctx context.Context) map[string]string {
-	out := map[string]string{}
-	booted := map[string]bool{}
-	for _, p := range c.phones {
-		if p.Engine == "ios" {
-			sims, _ := (&iosDevice{c}).list(ctx)
-			for _, s := range sims {
-				booted[s.Name] = s.State == "Booted"
-			}
-			break
-		}
-	}
-	for _, p := range c.phones {
-		var on bool
-		switch d := c.device(p).(type) {
-		case *iosDevice:
-			on = booted[c.deviceName(p)]
-		case *emulatorDevice:
-			on = d.on(ctx, p)
-		default:
-			_, err := d.ID(ctx, p)
-			on = err == nil
-		}
-		out[p.Name] = map[bool]string{true: "on", false: "off"}[on]
-	}
-	return out
+	img, _, err := image.Decode(bytes.NewReader(data))
+	return img, err
 }
 
 // output runs a tool and returns what it printed. Errors include its message.
