@@ -88,7 +88,7 @@ func (d *iosDevice) Up(ctx context.Context, p *Phone) error {
 func (d *iosDevice) start(ctx context.Context, p *Phone, udid string) error {
 	if *d.c.IOS.Slim {
 		if _, err := exec.LookPath("simslim"); err != nil {
-			return errors.New("simslim is not installed: open the Start file again, or set ios.slim: false for full-size simulators")
+			return errors.New("simslim is not installed: install Phonecrew again, or set ios.slim: false for full-size simulators")
 		}
 		args := []string{"on", udid} // quick when the phone is already slim
 		if keep := d.keep(p); len(keep) > 0 {
@@ -142,6 +142,7 @@ func (d *iosDevice) master(ctx context.Context, p *Phone) (string, error) {
 			}
 		}
 	}
+	d.c.say("Making the light iPhone master. This happens once and takes a minute or two.")
 	args := []string{"simctl", "create", masterDraft, d.c.IOS.Device}
 	if d.c.IOS.Runtime != "" {
 		args = append(args, d.c.IOS.Runtime)
@@ -219,7 +220,11 @@ func (d *iosDevice) Launch(ctx context.Context, p *Phone) error {
 	}
 	// iOS turns "-NAME value" into a UserDefaults setting. Scripts pass the
 	// address the same way, so the app needs only one way to read it.
-	return run(ctx, "xcrun", "simctl", "launch", "--terminate-running-process", id, p.App.ID, "-BACKEND_URL", p.BackendURL())
+	args := []string{"simctl", "launch", "--terminate-running-process", id, p.App.ID}
+	if address := p.BackendURL(); address != "" {
+		args = append(args, "-BACKEND_URL", address)
+	}
+	return run(ctx, "xcrun", args...)
 }
 
 func (d *iosDevice) Stop(ctx context.Context, p *Phone) error {

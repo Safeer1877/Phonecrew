@@ -178,7 +178,9 @@ func (s *Server) close() {
 func (s *Server) handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", s.servePage)
-	mux.HandleFunc("GET /api/hello", func(w http.ResponseWriter, _ *http.Request) { reply(w, map[string]string{"app": "phonecrew"}, nil) })
+	mux.HandleFunc("GET /api/hello", func(w http.ResponseWriter, _ *http.Request) {
+		reply(w, map[string]string{"app": "phonecrew", "version": version}, nil)
+	})
 	mux.HandleFunc("GET /api/state", func(w http.ResponseWriter, _ *http.Request) { reply(w, s.state(), nil) })
 	mux.HandleFunc("GET /api/settings", func(w http.ResponseWriter, _ *http.Request) {
 		v, err := s.settings()
@@ -192,6 +194,8 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("DELETE /api/scripts/{name}", func(w http.ResponseWriter, r *http.Request) {
 		reply(w, nil, s.deleteScript(r.PathValue("name")))
 	})
+	mux.HandleFunc("GET /api/welcome", func(w http.ResponseWriter, r *http.Request) { reply(w, readiness(r.Context()), nil) })
+	mux.HandleFunc("GET /api/built", func(w http.ResponseWriter, _ *http.Request) { reply(w, builtApps(), nil) })
 	post(mux, "/api/settings", func(_ context.Context, in Settings) (any, error) { return nil, s.save(in) })
 	post(mux, "/api/scripts", func(_ context.Context, in scriptInput) (any, error) { return nil, s.saveScript(in) })
 	post(mux, "/api/do", func(_ context.Context, in request) (any, error) {
@@ -259,7 +263,7 @@ func (s *Server) guard(next http.Handler) http.Handler {
 		cookie, _ := r.Cookie("phonecrew")
 		bearer, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 		if (cookie == nil || !s.isKey(cookie.Value)) && !s.isKey(bearer) {
-			http.Error(w, "Open phonecrew with its Start file. It opens this page with the right key.", http.StatusUnauthorized)
+			http.Error(w, "Open Phonecrew again. It opens this page with the right key.", http.StatusUnauthorized)
 			return
 		}
 		next.ServeHTTP(w, r)
@@ -315,7 +319,8 @@ type phoneState struct {
 }
 
 type stateReply struct {
-	Ready    bool         `json:"ready"` // the setup is complete
+	Ready    bool         `json:"ready"` // there is a setup
+	App      bool         `json:"app"`   // it has an app to test
 	Problem  string       `json:"problem"`
 	Phones   []phoneState `json:"phones"`
 	Scripts  []string     `json:"scripts"`
@@ -337,7 +342,7 @@ func (s *Server) state() stateReply {
 	scripts, err := s.scripts.List()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	program, _ := os.Executable()
+	program, _ := program()
 	out := stateReply{Ready: s.c != nil, Problem: s.problem, Phones: []phoneState{}, Scripts: scripts, Routines: []string{},
 		Log: s.log.tail(200), Speed: s.speed, Connect: connectInfo{program, s.file}}
 	if err != nil && out.Problem == "" {
@@ -354,6 +359,7 @@ func (s *Server) state() stateReply {
 	}
 	out.Routines = append(out.Routines, sortedKeys(s.c.Scenarios)...)
 	for _, p := range s.c.phones {
+		out.App = out.App || p.App.ID != ""
 		state := s.states[p.Name]
 		setDefault(&state, "checking")
 		out.Phones = append(out.Phones, phoneState{Name: p.Name, Group: p.Group, Role: p.Role, Platform: p.Platform,

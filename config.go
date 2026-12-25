@@ -81,6 +81,18 @@ type Build struct {
 	Path string `yaml:"path,omitempty"`
 }
 
+// build is the app for one kind of phone, empty if there is none.
+func (a App) build(platform string) Build {
+	b := a.IOS
+	if platform == "android" {
+		b = a.Android
+	}
+	if b == nil {
+		return Build{}
+	}
+	return *b
+}
+
 type Account struct {
 	Username string `yaml:"username,omitempty"`
 	Password string `yaml:"password,omitempty"`
@@ -117,13 +129,19 @@ type Phone struct {
 	Flow     string
 	Account  Account
 	IP       netip.Addr
-	Port     int // relay port on this computer
+	Port     int // relay port on this computer, 0 without a backend
 	Proxy    *url.URL
 	Env      map[string]string
 }
 
-// BackendURL is the address the app on this phone must talk to.
-func (p *Phone) BackendURL() string { return fmt.Sprintf("http://localhost:%d", p.Port) }
+// BackendURL is the address the app on this phone must talk to, or "" when the
+// setup names no backend.
+func (p *Phone) BackendURL() string {
+	if p.Port == 0 {
+		return ""
+	}
+	return fmt.Sprintf("http://localhost:%d", p.Port)
+}
 
 var (
 	nameRE = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$`)
@@ -263,11 +281,13 @@ func (c *Config) build() error {
 	if !nameRE.MatchString(c.Fleet) {
 		return errors.New("fleet: give a short name in lowercase letters, numbers and dashes")
 	}
-	u, err := url.Parse(c.Backend)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return errors.New("backend: must be a full address such as https://staging.example.com")
+	if c.Backend != "" {
+		u, err := url.Parse(c.Backend)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			return errors.New("backend: must be a full address such as https://staging.example.com")
+		}
+		c.backend = u
 	}
-	c.backend = u
 	if !androidEngine(c.Android.Engine) {
 		return fmt.Errorf("android.engine: %q is not known, use emulator or redroid", c.Android.Engine)
 	}
@@ -303,16 +323,19 @@ func (c *Config) build() error {
 				return fmt.Errorf("group %s: first_ip %q is not an IP address", g.Name, g.FirstIP)
 			}
 		}
-		app, engine := c.Apps[g.App].IOS, "ios"
+		app, engine := c.Apps[g.App].build(g.Platform), "ios"
 		if g.Platform == "android" {
-			app, engine = c.Apps[g.App].Android, g.Engine
+			engine = g.Engine
 			setDefault(&engine, c.Android.Engine)
 		}
 		for i := 1; i <= g.Count; i++ {
 			p := &Phone{
 				Name: fmt.Sprintf("%s-%d", g.Name, i), Group: g.Name, Role: g.Role, Platform: g.Platform, Engine: engine, Push: g.Push,
 				Index: i, Slot: slots[engine], App: Build{ID: app.ID, Path: c.path(app.Path)},
-				Flow: c.path(g.Flow), IP: ip, Port: c.Relay.FirstPort + len(c.phones), Env: g.Env,
+				Flow: c.path(g.Flow), IP: ip, Env: g.Env,
+			}
+			if c.backend != nil {
+				p.Port = c.Relay.FirstPort + len(c.phones)
 			}
 			setDefault(&p.Role, g.Name)
 			if !ip.IsValid() {
@@ -366,14 +389,14 @@ func (c *Config) checkGroup(g Group, seen map[string]bool) error {
 		}
 	}
 	app, ok := c.Apps[g.App]
-	if !ok {
+	if !ok && g.App != "" {
 		return fmt.Errorf("group %s: app %q is not listed under apps", g.Name, g.App)
 	}
-	b := app.IOS
-	if g.Platform == "android" {
-		b = app.Android
+	b := app.build(g.Platform)
+	if b == (Build{}) {
+		return nil // phones work without an app too
 	}
-	if b == nil || !appRE.MatchString(b.ID) {
+	if !appRE.MatchString(b.ID) {
 		return fmt.Errorf("group %s: app %s needs an %s id such as com.example.app", g.Name, g.App, g.Platform)
 	}
 	ext := strings.ToLower(filepath.Ext(b.Path))

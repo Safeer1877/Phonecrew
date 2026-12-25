@@ -104,6 +104,16 @@ func TestMistakesAreExplained(t *testing.T) {
 	}
 }
 
+func TestAppAndBackendCanComeLater(t *testing.T) {
+	c, err := load(t, "fleet: main\ngroups: [{name: a, platform: ios, count: 2}]")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := c.phones[0]; p.App != (Build{}) || p.BackendURL() != "" {
+		t.Errorf("got app %+v, address %q", p.App, p.BackendURL())
+	}
+}
+
 func TestSelect(t *testing.T) {
 	c, err := load(t, base+"\ngroups: [{name: a, platform: ios, count: 2, app: crew}, {name: b, platform: ios, count: 2, app: crew}]")
 	if err != nil {

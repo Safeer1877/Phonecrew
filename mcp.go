@@ -1,12 +1,12 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -395,20 +395,7 @@ func (k withKey) RoundTrip(r *http.Request) (*http.Response, error) {
 }
 
 // pageAt tells whether the page for this fleet file is open at an address.
-func pageAt(ctx context.Context, base, key string) bool {
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
-	r, err := http.NewRequestWithContext(ctx, "GET", base+"/api/hello", nil)
-	if err != nil {
-		return false
-	}
-	resp, err := withKey(key).RoundTrip(r)
-	if err != nil {
-		return false
-	}
-	resp.Body.Close()
-	return resp.StatusCode == http.StatusOK
-}
+func pageAt(ctx context.Context, base, key string) bool { return pageVersion(ctx, base, key) != "" }
 
 func findPage(ctx context.Context, file string, port int) (base, key string, err error) {
 	abs, err := filepath.Abs(file)
@@ -422,13 +409,24 @@ func findPage(ctx context.Context, file string, port int) (base, key string, err
 	if pageAt(ctx, base, key) {
 		return base, key, nil
 	}
-	exe, err := os.Executable()
+	exe, err := program()
 	if err != nil {
 		return "", "", err
 	}
-	if err := startPage(exe, abs, port); err != nil {
+	ended, err := startPage(exe, abs, port)
+	if err != nil {
 		return "", "", err
 	}
-	err = waitFor(ctx, "opening the phonecrew page", 20*time.Second, func() (bool, error) { return pageAt(ctx, base, key), nil })
+	err = waitFor(ctx, "opening the phonecrew page", 20*time.Second, func() (bool, error) {
+		select {
+		case err := <-ended:
+			if pageAt(ctx, base, key) { // another start was faster
+				return true, nil
+			}
+			return false, cmp.Or(err, errors.New("the phonecrew page closed again"))
+		default:
+			return pageAt(ctx, base, key), nil
+		}
+	})
 	return base, key, err
 }

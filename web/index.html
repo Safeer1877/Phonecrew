@@ -26,6 +26,7 @@ h2 { font-size: 21px; font-weight: 600; margin: 0 0 4px; }
 h3 { font-size: 17px; font-weight: 600; margin: 0; }
 p { margin: 0 0 12px; max-width: 68ch; }
 .soft { color: var(--soft); }
+a { color: inherit; }
 button, input, select, textarea { font: inherit; color: inherit; }
 button { background: var(--sheet); border: 1px solid var(--line); border-radius: 6px; padding: 6px 12px; cursor: pointer; white-space: nowrap; }
 button:hover { border-color: var(--soft); }
@@ -48,6 +49,7 @@ nav button[aria-current=page] { color: var(--ink); font-weight: 600; border-colo
 
 #problem { background: var(--bad-bg); color: var(--bad); padding: 10px 20px; white-space: pre-wrap; }
 #work { display: flex; gap: 12px; align-items: center; background: var(--vis); color: var(--vis-ink); padding: 8px 20px; font-weight: 600; }
+#work small { flex: 1; font-size: 14px; font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #work button { background: transparent; border-color: currentColor; }
 #middle { flex: 1; display: flex; min-height: 0; }
 main { flex: 1; overflow: auto; padding: 20px; min-width: 0; }
@@ -86,11 +88,14 @@ pre { font: 12.5px/1.5 ui-monospace, "SF Mono", Menlo, monospace; margin: 0; whi
 .row input[type=text], .row input[type=password], .row input:not([type]) { flex: 1 1 160px; }
 .row input[type=number] { width: 76px; }
 .help { grid-column: 2; margin: -6px 0 0; color: var(--soft); font-size: 13.5px; }
+details summary { cursor: pointer; }
+.card details { margin-top: 14px; }
 .steps { list-style: none; counter-reset: step; padding: 0; margin: 12px 0; }
 .steps li { counter-increment: step; display: flex; gap: 8px; align-items: center; margin-bottom: 7px; flex-wrap: wrap; }
 .steps li::before { content: counter(step); width: 1.6em; text-align: right; color: var(--soft); font-variant-numeric: tabular-nums; }
 .steps input { flex: 1 1 200px; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.fields .chips { margin: 0; align-items: center; }
 .chips button { padding: 3px 9px; font-size: 13.5px; white-space: normal; text-align: left; }
 .split { display: grid; grid-template-columns: 230px minmax(0, 1fr); gap: 20px; align-items: start; }
 .list button { display: block; width: 100%; text-align: left; margin-bottom: 4px; overflow: hidden; text-overflow: ellipsis; }
@@ -99,6 +104,18 @@ textarea.code { width: 100%; min-height: 300px; font: 13px/1.5 ui-monospace, "SF
 table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
 th, td { text-align: left; padding: 7px 12px 7px 0; border-bottom: 1px solid var(--line); font-weight: 400; vertical-align: top; }
 th { color: var(--soft); font-size: 13.5px; }
+/* First start, and the one next step after it. */
+.hello { max-width: 640px; }
+.hello h2 { font-size: 26px; line-height: 1.2; }
+.kind { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 20px; align-items: center; padding: 16px 0; border-top: 1px solid var(--line); }
+.hello .bar { border-top: 1px solid var(--line); padding-top: 18px; }
+.kind p { grid-column: 1; margin: 0; }
+.count { grid-row: 1 / span 2; grid-column: 2; display: flex; align-items: center; gap: 4px; }
+.count button { width: 40px; height: 40px; padding: 0; font-size: 20px; line-height: 1; }
+.count output { width: 44px; text-align: center; font-size: 24px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.next { display: flex; flex-wrap: wrap; gap: 6px 20px; align-items: center; padding: 14px 16px; margin-bottom: 14px; border-left: 6px solid var(--vis); background: var(--sheet); border-radius: 0 10px 10px 0; }
+.next div { flex: 1 1 320px; }
+.next p { margin: 0; }
 .code { background: var(--well); border-radius: 6px; padding: 10px 12px; margin: 8px 0 12px; }
 #toast { position: fixed; left: 50%; bottom: 60px; transform: translateX(-50%); background: var(--ink); color: var(--ground); padding: 10px 16px; border-radius: 8px; max-width: min(640px, 90vw); z-index: 5; white-space: pre-wrap; }
 @media (max-width: 820px) {
@@ -114,7 +131,7 @@ th { color: var(--soft); font-size: 13.5px; }
   <button class="plain" id="quit">Quit</button>
 </header>
 <div id="problem" role="alert" hidden></div>
-<div id="work" role="status" hidden><span></span><button>Stop this</button></div>
+<div id="work" role="status" hidden><span></span><small></small><button>Stop this</button></div>
 <div id="middle">
   <main></main>
   <aside hidden aria-label="Open phone"></aside>
@@ -177,27 +194,77 @@ const work = (action, only, more) => api('do', { action, only: only ?? [], ...mo
 const tiles = new Map();
 let rosterShape = '';
 
+/* The first start asks one thing: how many phones. The app, the backend and the
+   logins can wait until there is a phone to look at. */
+let welcome = null, showFirst = false;
+const wanted = { ios: 2, android: 2 };
+const KINDS = { ios: 'iPhones', android: 'Android phones' };
+
+async function checkMac() {
+  welcome = null;
+  drawWelcome();
+  welcome = await api('welcome');
+  drawWelcome();
+}
+
+function drawWelcome() {
+  if (tab !== 'phones' || state.ready) return;
+  const kinds = Object.keys(KINDS), can = kinds.filter(k => welcome?.[k].ok), total = () => can.reduce((n, k) => n + wanted[k], 0);
+  const start = button('', async () => {
+    const s = await api('settings');
+    s.device = welcome.ios.device;
+    s.groups = can.filter(k => wanted[k]).map(k => ({ name: k === 'ios' ? 'iphones' : 'androids', platform: k, count: wanted[k], google: k === 'android' }));
+    await api('settings', s);
+    showFirst = true;
+    await work('start');
+  }, { className: 'main' });
+  const label = () => { start.disabled = !total(); start.textContent = total() === 1 ? 'Start 1 phone' : total() ? `Start ${total()} phones` : 'Start phones'; };
+  label();
+  const row = k => {
+    const r = welcome?.[k], n = h('output', { 'aria-label': 'Number of ' + KINDS[k] }, String(wanted[k]));
+    const by = d => () => { wanted[k] = Math.min(k === 'android' ? 16 : 20, Math.max(0, wanted[k] + d)); n.textContent = wanted[k]; label(); };
+    return h('div', { className: 'kind' }, h('h3', {}, KINDS[k]),
+      h('p', { className: 'soft' }, !r ? 'Checking this Mac\u2026' : r.ok ? (k === 'ios' ? r.device : 'Light copies of \u201c' + r.device + '\u201d from Android Studio') : r.do),
+      r?.ok && h('div', { className: 'count' }, h('button', { 'aria-label': 'Fewer ' + KINDS[k], onclick: by(-1) }, '\u2212'), n, h('button', { 'aria-label': 'More ' + KINDS[k], onclick: by(1) }, '+')),
+      r?.link && h('div', { className: 'count' }, h('a', { href: r.link, target: '_blank', rel: 'noreferrer' }, k === 'ios' ? 'Get Xcode' : 'Get Android Studio')));
+  };
+  $('main').replaceChildren(h('section', { className: 'hello' }, h('h2', {}, 'How many phones do you want?'),
+    h('p', { className: 'soft' }, welcome && !can.length ? 'The phones come from Apple and Google. Get one of these first, both are free.' : 'Start with a few. You can add more at any time.'),
+    kinds.map(row),
+    h('div', { className: 'bar' }, start, welcome && can.length < 2 && h('button', { onclick: act(checkMac) }, 'Check again')),
+    can.length > 0 && h('p', { className: 'soft' }, 'The first start takes a few minutes, because Phonecrew first prepares one light phone of each kind to copy. Later starts are much quicker.')));
+}
+
+// nextStep is the one thing that is worth doing now, until the person has done
+// it or put it aside.
+function nextStep() {
+  const aside = k => localStorage.getItem('later-' + k);
+  if (state.working || !state.phones.some(p => p.state === 'on')) return null;
+  const step = !state.app ? ['app', 'Your phones work. Now add your app', 'Choose the app file, and Phonecrew installs it on every phone.', 'Add my app', () => show('setup')] :
+    !state.phones.some(p => p.login) ? ['logins', 'Give each phone its own login', 'Add test accounts to a group. Each phone then signs in as someone else.', 'Add logins', () => show('setup')] :
+    !state.scripts.length ? ['script', 'Let the phones do a job by themselves', 'Make a script, such as signing in. All phones can then play it together.', 'Make a script', async () => { show('scripts'); await openScript(); }] : null;
+  if (!step || aside(step[0])) return null;
+  const [key, title, text, go, fn] = step;
+  return h('div', { className: 'next' }, h('div', {}, h('h3', {}, title), h('p', { className: 'soft' }, text)),
+    button(go, fn, { className: 'main' }), h('button', { className: 'plain', onclick: () => { localStorage.setItem('later-' + key, 1); rosterShape = ''; update(); } }, 'Later'));
+}
+
 function phonesPage() {
-  if (!state.ready) {
-    return [h('div', { className: 'card' }, h('h2', {}, 'Set up your phones first'),
-      h('p', {}, 'Say which app to test, which groups of people use it, and how many phones each group gets.'),
-      h('button', { className: 'main', onclick: () => show('setup') }, 'Open setup'))];
-  }
   const some = () => [...chosen];
   const target = h('b', { id: 'target' });
   const run = h('select', { 'aria-label': 'What to run' }, h('option', { value: '' }, 'Each group\u2019s own script'),
     state.routines.map(r => h('option', { value: 'r:' + r }, 'Routine: ' + r)), state.scripts.map(s => h('option', { value: 's:' + s }, scriptLabel(s))));
   const bar = h('div', { className: 'bar' }, target,
     button('Start', () => work('start', some()), { className: 'main' }),
-    run, button('Run', () => work('run', some(), { [run.value[0] === 'r' ? 'routine' : 'script']: run.value.slice(2) })),
-    button('Open app', () => work('launch', some())),
+    ...(state.app ? [run, button('Run', () => work('run', some(), { [run.value[0] === 'r' ? 'routine' : 'script']: run.value.slice(2) })),
+    button('Open app', () => work('launch', some()))] : []),
     button('Open link', () => { const link = prompt('Link to open on these phones'); if (link) return work('open', some(), { link }); }),
     button('Switch off', () => work('stop', some())),
     h('span', { className: 'gap' }),
     h('label', {}, h('input', { type: 'checkbox', checked: pictures, onchange: e => { pictures = e.target.checked; live(); } }), 'Show screens'));
   tiles.clear();
   const groups = Map.groupBy(state.phones, p => p.group);
-  return [bar, ...[...groups].map(([name, phones]) => h('div', { className: 'group' },
+  return [nextStep(), bar, ...[...groups].map(([name, phones]) => h('div', { className: 'group' },
     h('div', { className: 'bar' },
       h('label', {}, h('input', { type: 'checkbox', checked: phones.every(p => chosen.has(p.name)), onchange: e => {
         for (const p of phones) { if (e.target.checked) chosen.add(p.name); else chosen.delete(p.name); tiles.get(p.name).check.checked = e.target.checked; }
@@ -228,11 +295,15 @@ function mark() {
 }
 
 function updatePhones() {
-  const shape = JSON.stringify([state.ready, state.scripts, state.routines, state.phones.map(p => [p.name, p.role, p.login, p.ip])]);
+  if (!state.ready) {
+    if (rosterShape !== 'welcome') { rosterShape = 'welcome'; checkMac().catch(e => toast(e.message)); }
+    return;
+  }
+  const shape = JSON.stringify([state.scripts, state.routines, state.app, Boolean(state.working), state.phones.some(p => p.state === 'on'), state.phones.map(p => [p.name, p.role, p.login, p.ip])]);
   if (shape !== rosterShape) {
     rosterShape = shape;
     for (const name of chosen) if (!state.phones.some(p => p.name === name)) chosen.delete(name);
-    $('main').replaceChildren(h('section', {}, phonesPage()));
+    $('main').replaceChildren(h('section', {}, phonesPage().filter(Boolean)));
     mark();
   }
   for (const p of state.phones) {
@@ -252,6 +323,8 @@ function updatePhones() {
       next.src = `/api/screen/${p.name}?${p.picture}`;
     }
   }
+  const first = showFirst && state.phones.find(p => p.state === 'on' && p.note === 'ready');
+  if (first) { showFirst = false; openPhone(first.name); }
 }
 
 /* ---------- One phone, live ---------- */
@@ -267,15 +340,15 @@ function openPhone(name) {
   const copy = pick('', [['', 'Only this phone'], ...groups.map(g => ['g:' + g, 'Also all ' + g]), ...(groups.length > 1 ? [['all', 'Also every phone']] : [])],
     v => { api('follow', { phone: name, phones: others.filter(q => v === 'all' || 'g:' + q.group === v).map(q => q.name) }).catch(e => toast(e.message)); },
     { 'aria-label': 'Who else gets your touches' });
-  $('aside').replaceChildren(
+  $('aside').replaceChildren(...[
     h('div', { className: 'bar' }, h('h3', {}, name), copy, h('span', { className: 'gap' }), h('button', { className: 'plain', onclick: closePhone }, 'Close')),
-    h('div', { className: 'bar' }, button('Type username', () => api('type-login', { phone: name, field: 'username' })),
+    p.login && h('div', { className: 'bar' }, button('Type username', () => api('type-login', { phone: name, field: 'username' })),
       button('Type password', () => api('type-login', { phone: name, field: 'password' })),
       h('span', { className: 'soft' }, 'Each phone types its own.')),
     h('iframe', { src: '/live/?device=' + encodeURIComponent(name), title: name + ' live', onload: e => {
       // The viewer has its own list of phones. Hide it, so this panel always shows the phone it names.
       e.target.contentDocument.head.append(h('style', {}, '.sbar { display: none !important; }'));
-    } }));
+    } })].filter(Boolean));
   $('aside').hidden = false;
   updatePhones();
 }
@@ -290,9 +363,9 @@ function closePhone() {
 
 /* ---------- Setup ---------- */
 
-let settings;
+let settings, built = [];
 async function setupPage() {
-  settings = await api('settings');
+  [settings, built] = await Promise.all([api('settings'), api('built')]);
   if (!settings.apps.length) settings.apps.push({ name: '', iosId: '', iosPath: '', androidId: '', androidPath: '' });
   drawSetup();
 }
@@ -308,7 +381,9 @@ function drawSetup() {
       bind(a, path, { placeholder: platform === 'ios' ? 'MyApp.app, built for a simulator' : 'my-app.apk', 'aria-label': title,
         onchange: act(async () => { if (a[path]) take(await api('inspect', { platform, path: a[path] })); else a[id] = ''; }) }),
       button('Choose', async () => take(await api('choose', { platform }))),
-      h('span', { className: 'soft' }, a[id]))];
+      h('span', { className: 'soft' }, a[id])),
+    platform === 'ios' && !a[path] && built.length > 0 && h('div', { className: 'help chips' }, h('span', {}, 'Built in Xcode on this Mac:'),
+      built.map(f => button(f.name, async () => take(await api('inspect', { platform, path: f.path })), { title: f.path })))];
   };
   const parts = [
     h('div', { className: 'card' }, h('h3', {}, 'Your app'),
@@ -317,13 +392,13 @@ function drawSetup() {
           s.apps.length > 1 && h('button', { className: 'risk', onclick: again(() => { s.apps = s.apps.filter(b => b !== a); }) }, 'Remove app')),
         ...appRow(a, 'ios', 'iPhone app'), ...appRow(a, 'android', 'Android app'))),
       h('p', {}), h('button', { onclick: again(() => s.apps.push({ name: '' })) }, 'Add another app'),
-      h('div', { className: 'fields' }, h('span', {}, 'Test backend'), bind(s, 'backend', { placeholder: 'https://staging.example.com' }),
-        h('p', { className: 'help' }, 'Online, or on this Mac such as http://localhost:3000. Every phone reaches it through its own IP address.'),
-        h('span', {}, 'iPhone model'), bind(s, 'device', { placeholder: 'iPhone 17' }),
+      h('div', { className: 'fields' }, h('span', {}, 'Test backend (optional)'), bind(s, 'backend', { placeholder: 'https://staging.example.com' }),
+        h('p', { className: 'help' }, 'Online, or on this Mac such as http://localhost:3000. Every phone then reaches it through its own IP address.')),
+      h('details', { open: s.more, ontoggle: e => { s.more = e.target.open; } }, h('summary', {}, 'More options'), h('div', { className: 'fields' }, h('span', {}, 'iPhone model'), bind(s, 'device', { placeholder: 'iPhone 17' }),
         h('span', {}, 'Android phone to copy'), bind(s, 'avd', { placeholder: 'found automatically' }),
         h('p', { className: 'help' }, 'The name of a virtual device in Android Studio. Phonecrew makes one light master from it and leaves the original alone.'),
         h('span', {}, 'Android phone ids'), h('label', {}, h('input', { type: 'checkbox', checked: s.ownIds, onchange: e => { s.ownIds = e.target.checked; } }), 'Give each phone its own ANDROID_ID'),
-        h('p', { className: 'help' }, 'Only for apps that lock an account to one device. Phones then start slower and use more memory.'))),
+        h('p', { className: 'help' }, 'Only for apps that lock an account to one device. Phones then start slower and use more memory.')))),
     ...s.groups.map((g, i) => h('div', { className: 'card' },
       h('div', { className: 'row' }, h('h3', {}, g.name || 'New group'), h('span', { style: 'flex:1' }),
         h('button', { className: 'risk', onclick: again(() => s.groups.splice(i, 1)) }, 'Remove group')),
@@ -358,7 +433,7 @@ function drawSetup() {
         for (const g of s.groups) if (!s.apps.some(a => a.name === g.app)) g.app = s.apps[0].name;
         await api('settings', s);
         rosterShape = '';
-        toast('Setup saved');
+        toast(state.phones.some(p => p.state === 'on') ? 'Setup saved. Press Start on the Phones page to use it.' : 'Setup saved');
         setupPage();
       }, { className: 'main' }),
       button('Delete all phones and masters', () => { if (confirm('Delete every phone and master that phonecrew made? This gives back their disk space. Your own simulators stay.')) return work('erase'); }, { className: 'plain risk' })),
@@ -491,7 +566,8 @@ function update() {
   $('#problem').hidden = !state.problem;
   $('#problem').textContent = state.problem;
   $('#work').hidden = !state.working;
-  $('#work span').textContent = state.working;
+  $('#work span').textContent = state.working + ' \u2026';
+  $('#work small').textContent = (state.log.at(-1) ?? '').replace(/^\u2014 .*|^[\d:]+ /, '');
   $('#memory').textContent = state.free ? `${state.phones.filter(p => p.state === 'on').length} phones on, ${state.free}% memory free` : '';
   const log = $('#log'), bottom = log.scrollTop + log.clientHeight > log.scrollHeight - 30;
   const text = state.log.join('\n');
@@ -509,7 +585,7 @@ async function refresh() {
   if (gone) return;
   try { state = await api('state'); update(); } catch {
     $('#problem').hidden = false;
-    $('#problem').textContent = 'Phonecrew is not running. Open the Start file, then reload this page.';
+    $('#problem').textContent = 'Phonecrew is not running. Open Phonecrew again, then reload this page.';
   }
   clearTimeout(timer);
   timer = setTimeout(refresh, document.hidden ? 10000 : state.working ? 1000 : 2500);
@@ -527,9 +603,9 @@ $('#quit').addEventListener('click', act(async () => {
   }
   await api('quit', {});
   gone = true;
-  document.body.replaceChildren(h('main', {}, h('h2', {}, 'Phonecrew is closed'), h('p', {}, 'You can close this tab. Open the Start file to begin again.')));
+  document.body.replaceChildren(h('main', {}, h('h2', {}, 'Phonecrew is closed'), h('p', {}, 'You can close this tab. Open Phonecrew again to go on.')));
 }));
-refresh().then(() => show(state.ready ? 'phones' : 'setup'));
+refresh().then(() => show('phones'));
 </script>
 </body>
 </html>

@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"flag"
@@ -18,7 +19,7 @@ import (
 	"syscall"
 )
 
-const version = "0.2.0"
+const version = "0.3.0"
 
 const usage = `phonecrew runs many light test phones at once.
 
@@ -56,7 +57,12 @@ func main() {
 }
 
 func cli(ctx context.Context, args []string) error {
-	findTools()
+	if exe, err := program(); err == nil && appBundle(exe) != "" && len(args) == 0 {
+		return openApp(ctx, exe, defaultFleetFile(), defaultPagePort)
+	}
+	if err := findTools(); err != nil {
+		return err
+	}
 	if len(args) == 0 || strings.HasPrefix(args[0], "-") && !slices.Contains(helpWords, args[0]) {
 		args = append([]string{"page"}, args...)
 	}
@@ -67,7 +73,7 @@ func cli(ctx context.Context, args []string) error {
 	command := args[0]
 	fs := flag.NewFlagSet(command, flag.ContinueOnError)
 	fs.Usage = func() { fmt.Fprint(os.Stderr, usage) }
-	file := fs.String("f", "fleet.yaml", "")
+	file := fs.String("f", defaultFleetFile(), "")
 	only := fs.String("only", "", "")
 	flow := fs.String("flow", "", "")
 	erase := fs.Bool("erase", false, "")
@@ -180,6 +186,9 @@ func do(ctx context.Context, f *Fleet, phones []*Phone, words []string) error {
 	}
 	return f.each(ctx, phones, 4, func(p *Phone) error {
 		d := f.c.device(p)
+		if p.App.ID == "" && (action == "launch" || action == "stop" || action == "install") {
+			return errors.New("this phone has none of your apps yet, add one in the setup")
+		}
 		var err error
 		switch action {
 		case "launch":
@@ -282,7 +291,7 @@ func openPage(ctx context.Context, file string, port int, browser bool) error {
 			show()
 			return nil
 		}
-		return fmt.Errorf("port %d is used by another program, try: phonecrew --port %d", port, port+1)
+		return fmt.Errorf("port %d is already used, maybe by a Phonecrew from another folder. Close that first. In Terminal you can also choose another port: --port %d", port, port+1)
 	}
 	s.reload()
 	fmt.Println("phonecrew is running. Close it with Quit on the page, or press Ctrl-C here.")
@@ -290,21 +299,36 @@ func openPage(ctx context.Context, file string, port int, browser bool) error {
 	return s.Serve(ln)
 }
 
-// startPage opens the page in the background, for an AI app that came first.
-func startPage(exe, file string, port int) error {
-	logs := filepath.Join(filepath.Dir(file), ".phonecrew", "logs")
-	if err := os.MkdirAll(logs, 0o700); err != nil {
-		return err
+func pageLog(file string) string {
+	return filepath.Join(filepath.Dir(file), ".phonecrew", "logs", "page.log")
+}
+
+// startPage opens the page in the background, for the Mac app, or for an AI app
+// that came first. The channel tells when it ends, with what it said.
+func startPage(exe, file string, port int) (<-chan error, error) {
+	if err := os.MkdirAll(filepath.Dir(pageLog(file)), 0o700); err != nil {
+		return nil, err
 	}
-	out, err := os.Create(filepath.Join(logs, "page.log"))
+	out, err := os.Create(pageLog(file))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer out.Close()
 	cmd := exec.Command(exe, "page", "--no-browser", "--port", strconv.Itoa(port), "-f", file)
 	cmd.Stdout, cmd.Stderr = out, out
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true} // keeps running after the AI app closes
-	return cmd.Start()
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true} // keeps running after the program that started it
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	ended := make(chan error, 1)
+	go func() {
+		err := cmd.Wait()
+		if said, _ := os.ReadFile(pageLog(file)); len(bytes.TrimSpace(said)) > 0 {
+			err = errors.New(strings.TrimPrefix(string(bytes.TrimSpace(said)), "phonecrew: "))
+		}
+		ended <- err
+	}()
+	return ended, nil
 }
 
 // speedOnly runs the speed test in the terminal.

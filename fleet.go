@@ -234,6 +234,14 @@ func checkFlows(step []job) error {
 	return nil
 }
 
+// open starts the app from the setup, if there is one.
+func (f *Fleet) open(ctx context.Context, p *Phone) error {
+	if p.App.ID == "" {
+		return nil
+	}
+	return f.c.device(p).Launch(ctx, p)
+}
+
 // Open starts the phones and opens the app on each one.
 func (f *Fleet) Open(ctx context.Context, phones []*Phone) error {
 	return f.each(ctx, phones, f.c.Limits.BootTogether, func(p *Phone) error {
@@ -241,7 +249,7 @@ func (f *Fleet) Open(ctx context.Context, phones []*Phone) error {
 		if err := f.bring(ctx, p); err != nil {
 			return err
 		}
-		if err := f.c.device(p).Launch(ctx, p); err != nil {
+		if err := f.open(ctx, p); err != nil {
 			return err
 		}
 		f.say(p, "ready")
@@ -265,6 +273,9 @@ func (f *Fleet) Run(ctx context.Context, phones []*Phone, scenario, flow string)
 	var active []*Phone
 	for _, p := range phones {
 		if used[p.Name] != nil {
+			if p.App.ID == "" {
+				return fmt.Errorf("%s: scripts work on your app, and this phone has none yet, add one in the setup", p.Name)
+			}
 			active = append(active, p)
 		}
 	}
@@ -307,7 +318,7 @@ func (f *Fleet) Run(ctx context.Context, phones []*Phone, scenario, flow string)
 		}
 	}
 	for _, p := range active {
-		if relay.Count(p.Name) == before[p.Name] {
+		if p.App.ID != "" && p.Port != 0 && relay.Count(p.Name) == before[p.Name] {
 			f.say(p, "WARNING: the app never used %s, so the backend did not see this phone's own IP", p.BackendURL())
 		}
 	}

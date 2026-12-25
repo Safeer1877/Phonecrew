@@ -25,6 +25,9 @@ type Relay struct {
 func StartRelay(c *Config, phones []*Phone) (*Relay, error) {
 	r := &Relay{counts: map[string]*atomic.Int64{}}
 	for _, p := range phones {
+		if p.Port == 0 { // no backend to pass anything to
+			continue
+		}
 		ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", p.Port))
 		if err != nil {
 			r.Close()

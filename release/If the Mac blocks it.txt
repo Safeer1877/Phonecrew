@@ -1,0 +1,10 @@
+Install Phonecrew
+1. Drag Phonecrew onto the Applications folder.
+2. Open Phonecrew from Applications. It appears in your browser.
+
+The first time, the Mac says it could not verify Phonecrew. That is because
+Phonecrew is not signed with a paid Apple developer account.
+1. Press Done (not Move to Trash).
+2. Open System Settings, Privacy & Security, and scroll down.
+3. Next to Phonecrew, press Open Anyway, and confirm.
+The Mac asks this only once for each version.

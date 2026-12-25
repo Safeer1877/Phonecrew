@@ -1,0 +1,108 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Ready tells a first-time user whether this Mac can run one kind of phone, and
+// if not, the one thing to do about it.
+type Ready struct {
+	OK     bool   `json:"ok"`
+	Device string `json:"device"` // the model that phones will be
+	Do     string `json:"do"`     // what is missing, as an instruction
+	Link   string `json:"link"`   // where to get it, if that is on the web
+}
+
+// Welcome is what the page needs for a first start.
+type Welcome struct {
+	IPhone  Ready `json:"ios"`
+	Android Ready `json:"android"`
+}
+
+func readiness(ctx context.Context) Welcome {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	return Welcome{IPhone: iPhoneReady(ctx), Android: androidReady()}
+}
+
+func iPhoneReady(ctx context.Context) Ready {
+	const store = "https://apps.apple.com/app/xcode/id497799835"
+	if _, err := exec.LookPath("xcrun"); err != nil {
+		return Ready{Do: "Install Xcode from the App Store and open it once.", Link: store}
+	}
+	out, err := output(ctx, nil, "xcrun", "simctl", "list", "runtimes", "available", "-j")
+	switch {
+	case err != nil && strings.Contains(strings.ToLower(err.Error()), "license"):
+		return Ready{Do: "Open Xcode once and accept its terms."}
+	case err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded):
+		return Ready{Do: "Xcode did not answer. Open it once, wait until it is ready, then check again."}
+	case err != nil:
+		return Ready{Do: "Install Xcode from the App Store and open it once.", Link: store}
+	}
+	device, do := bestIPhone(out)
+	return Ready{OK: do == "", Device: device, Do: do}
+}
+
+var plainIPhoneRE = regexp.MustCompile(`^iPhone (\d+)$`)
+
+// bestIPhone picks the newest ordinary iPhone that the newest installed iOS can
+// be, or tells what to do about it. It reads the answer of "simctl list runtimes".
+func bestIPhone(list string) (device, do string) {
+	var parsed struct {
+		Runtimes []struct {
+			Platform string `json:"platform"`
+			Version  string `json:"version"`
+			Devices  []struct {
+				Name string `json:"name"`
+			} `json:"supportedDeviceTypes"`
+		} `json:"runtimes"`
+	}
+	if err := json.Unmarshal([]byte(list), &parsed); err != nil {
+		return "", "Update Xcode in the App Store, then check again."
+	}
+	number, newest := 0, 0.0
+	for _, r := range parsed.Runtimes {
+		major, minor, _ := strings.Cut(r.Version, ".")
+		version, _ := strconv.ParseFloat(major+"."+strings.ReplaceAll(minor, ".", ""), 64)
+		if r.Platform != "iOS" || version < newest {
+			continue
+		}
+		newest, device, number = version, "", 0
+		for _, d := range r.Devices {
+			if m := plainIPhoneRE.FindStringSubmatch(d.Name); m != nil {
+				if n, _ := strconv.Atoi(m[1]); n > number {
+					device, number = d.Name, n
+				}
+			}
+		}
+	}
+	if device == "" {
+		return "", "In Xcode, open Settings, Components, and get an iOS version."
+	}
+	return device, ""
+}
+
+func androidReady() Ready {
+	const studio = "https://developer.android.com/studio"
+	if androidSDK() == "" {
+		return Ready{Do: "Install Android Studio and open it once.", Link: studio}
+	}
+	for _, tool := range []string{"emulator", "adb"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			return Ready{Do: "In Android Studio, open SDK Manager, SDK Tools, and install Android Emulator and Platform-Tools."}
+		}
+	}
+	source, err := sourceAVD("")
+	if err != nil {
+		return Ready{Do: "In Android Studio, open Device Manager and add any phone, with a \"Google APIs\" system image."}
+	}
+	return Ready{OK: true, Device: strings.TrimSuffix(filepath.Base(source), ".avd")}
+}

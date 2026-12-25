@@ -7,23 +7,40 @@ them, one group, or each group its own.
 
 ## Start
 
-You need a Mac with Apple silicon (M1 or newer), and the Xcode and Android
-Studio you already have.
+You need a Mac with Apple silicon (M1 or newer) and macOS 15 or newer.
 
-1. Download this repository (**Code, Download ZIP**) and unpack it.
-2. Open **`Start Phonecrew.command`**. The first time, the Mac asks whether you
-   trust it: allow it in **System Settings, Privacy & Security, Open Anyway**.
-3. The page opens in your browser. Fill in the **Setup** tab, save, and press
-   **Start** on the **Phones** tab.
+1. Open the **`.dmg`** file and drag Phonecrew onto the **Applications**
+   folder.
+2. Open Phonecrew. The first time, the Mac says it could not verify it, because
+   it is not signed with a paid Apple developer account. Press **Done**, then
+   go to **System Settings, Privacy & Security** and press **Open Anyway**.
+3. The page opens in your browser. Choose how many iPhones and Android phones
+   you want, and press **Start**.
 
-The first start downloads about 250 MB of tools into this folder and takes a few
-minutes. Later starts take seconds. Nothing is installed outside this folder, no
-password is needed, and nothing runs in the background after you press **Quit**
-with the phones switched off.
+The page then shows the next step: add your app, then logins, then a script.
+Each can wait. If something is missing on your Mac, it says what, and where to
+get it:
 
-**For Android phones with Google services:** open Android Studio once and make
-one phone in its **Device Manager**, with a **Google APIs** system image. All
-Android phones become light copies of it. The original is not changed.
+- **iPhones** come from Apple's Xcode, free in the App Store.
+- **Android phones** with Google services are light copies of one phone from
+  Android Studio, also free. Make it once in its **Device Manager**, with a
+  **Google APIs** system image. The original is not changed.
+
+Your setup, logins, scripts and reports are in the folder **Phonecrew** in your
+home folder. The helper tools (about 200 MB) unpack themselves into
+`~/Library/Application Support/Phonecrew`. No password is needed, and nothing
+runs in the background after you press **Quit** with the phones switched off.
+
+**To update,** drag the newer Phonecrew onto Applications and open it. **To
+remove it,** press **Delete all phones and masters** in the **Setup** tab, then
+**Quit**, and delete Phonecrew and those two folders.
+
+### From source instead
+
+Download this repository (**Code, Download ZIP**), unpack it, and open
+**`Start Phonecrew.command`**. It downloads about 250 MB of tools, builds the
+program, and keeps everything, your setup too, inside that folder.
+`release/build.sh` makes the `.dmg` on a Linux computer.
 
 ## The page
 
@@ -64,6 +81,9 @@ Measured by GitHub's test computers, which are weaker than a 2021 MacBook Pro, t
 > program has not passed its full emulator test yet, and Android copies have not
 > run on a Mac at all. An idle Android phone may also use more processor time than an
 > idle iPhone. The speed test shows this on your Mac.
+>
+> The `.dmg` was made and checked on Linux: its contents, its seal, and the first
+> start with stand-ins for the phones. It has not been opened on a Mac yet.
 
 **How many fit on your Mac?** Run the **Speed test**. It adds phones one by one,
 drags a finger over one of them, and measures how fast the picture follows. It
@@ -96,16 +116,18 @@ other two.
 
 ```swift
 // iPhone: iOS turns the launch argument into a setting for that launch only
-let base = UserDefaults.standard.string(forKey: "BACKEND_URL") ?? "https://api.example.com"
+let given = UserDefaults.standard.string(forKey: "BACKEND_URL") ?? ""
+let base = given.isEmpty ? "https://api.example.com" : given
 ```
 ```kotlin
 // Android, in the first activity
-val base = intent.getStringExtra("BACKEND_URL") ?: "https://api.example.com"
+val base = intent.getStringExtra("BACKEND_URL").orEmpty().ifEmpty { "https://api.example.com" }
 ```
 
 The address is plain `http://localhost`, so allow that in the test build only:
 `NSAllowsLocalNetworking` on iPhone, a debug network security config on Android.
-If an app never uses the relay, a script run prints a warning. The apps in
+Without a test backend in the setup, `BACKEND_URL` is missing or empty, and the
+app uses its usual address. If an app never uses the relay, a script run prints a warning. The apps in
 [`e2e`](e2e) are small working examples for both.
 
 An app that you can't change, such as a downloaded one, still runs and can be
@@ -137,7 +159,9 @@ can contain what was typed, passwords included. Git ignores both.
 ## For Terminal
 
 Everything also works without the page. `alias phonecrew="$PWD/.phonecrew/tools/phonecrew"`
-saves typing; `phonecrew help` lists all commands.
+saves typing; `phonecrew help` lists all commands. With the Mac app, the program
+is `/Applications/Phonecrew.app/Contents/MacOS/phonecrew`, and it uses the setup in
+your Phonecrew folder.
 
 ```sh
 phonecrew plan                        # who is who; starts nothing

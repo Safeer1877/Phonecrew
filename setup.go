@@ -118,6 +118,9 @@ func (s Settings) apply(raw *Config) error {
 
 	raw.Apps = map[string]App{}
 	for _, a := range s.Apps {
+		if a == (AppSetting{}) { // a row that was left empty
+			continue
+		}
 		if a.Name == "" {
 			return errors.New("give every app a name")
 		}

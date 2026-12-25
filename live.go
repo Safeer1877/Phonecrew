@@ -259,7 +259,7 @@ func (b fleetBackend) Open(ctx context.Context, name string) (device.Session, er
 			continue
 		}
 		if err := b.Backend.Available(ctx); err != nil {
-			return nil, fmt.Errorf("a tool for live screens is missing, open \"Start Phonecrew.command\" again to get it (%w)", err)
+			return nil, fmt.Errorf("a tool for live screens is missing, install Phonecrew again (%w)", err)
 		}
 		id, err := b.s.config().device(p).ID(ctx, p)
 		if err != nil {

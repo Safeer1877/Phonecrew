@@ -40,6 +40,9 @@ type androidDevice struct {
 func (d androidDevice) ID(ctx context.Context, p *Phone) (string, error) { return d.id(ctx, p) }
 
 func (d androidDevice) Connect(ctx context.Context, p *Phone) error {
+	if p.Port == 0 {
+		return nil
+	}
 	port := fmt.Sprintf("tcp:%d", p.Port)
 	_, err := d.adb(ctx, p, "reverse", port, port)
 	return err
@@ -63,8 +66,11 @@ func (d androidDevice) Launch(ctx context.Context, p *Phone) error {
 	if len(lines) == 0 || !strings.Contains(lines[len(lines)-1], "/") {
 		return fmt.Errorf("%s is not installed on this phone", p.App.ID)
 	}
-	return amResult(d.adb(ctx, p, "shell", "am", "start", "-S", "-n", quote(lines[len(lines)-1]),
-		"--es", "BACKEND_URL", quote(p.BackendURL())))
+	args := []string{"shell", "am", "start", "-S", "-n", quote(lines[len(lines)-1])}
+	if address := p.BackendURL(); address != "" {
+		args = append(args, "--es", "BACKEND_URL", quote(address))
+	}
+	return amResult(d.adb(ctx, p, args...))
 }
 
 func (d androidDevice) Stop(ctx context.Context, p *Phone) error {

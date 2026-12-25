@@ -98,7 +98,7 @@ func (s *Server) SpeedTest(ctx context.Context, phones []*Phone) error {
 		} else if err != nil {
 			return fmt.Errorf("%s: %w", p.Name, err)
 		}
-		if err := s.c.device(p).Launch(ctx, p); err != nil {
+		if err := s.fleet.open(ctx, p); err != nil {
 			return fmt.Errorf("%s: %w", p.Name, err)
 		}
 		on = append(on, p)
