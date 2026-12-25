@@ -4,8 +4,17 @@ permissions: {contents: read}
 jobs:
   measure:
     runs-on: macos-26
-    timeout-minutes: 15
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v5
-      - run: brew install mobai-app/tap/simslim
-      - run: bash spike.sh
+      - uses: actions/setup-go@v6
+        with: {go-version-file: go.mod}
+      - run: |
+          mkdir -p shots idb; curl -fsSL -o /tmp/i.tgz https://github.com/facebook/idb/releases/download/v1.7.8/idb-companion.macos-arm64.tar.gz
+          echo "44369a2df0b62e3a1764de61bd09280999c7e9b27ea8f20bff1ea3a9db0302a2  /tmp/i.tgz" | shasum -a 256 -c; tar -xzf /tmp/i.tgz -C idb; export PATH="$PWD/idb:$PATH"
+          go build -o p ./probe & id=$(xcrun simctl create probe "iPhone 17"); time xcrun simctl bootstatus $id -b | tail -1; wait; sleep 20
+          ./p $id
+          grep -rn Quickboot "$ANDROID_HOME/emulator/lib/"*.ini || { yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" emulator >/dev/null; "$ANDROID_HOME/emulator/emulator" -version | head -1; grep -rn Quickboot "$ANDROID_HOME/emulator/lib/"*.ini; }
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with: {name: probe, path: shots, retention-days: 1}
