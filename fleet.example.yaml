@@ -1,4 +1,5 @@
-# Copy this file to fleet.yaml and edit it. fleet.yaml stays on your computer.
+# The page writes fleet.yaml for you. This example shows everything it can hold.
+# To write it by hand, copy this file to fleet.yaml, which stays on your computer.
 fleet: workforce
 
 # Your TEST backend, online or on this Mac (for example http://localhost:3000).
@@ -13,7 +14,7 @@ limits:
   boot_together: 2            # phones starting at the same time
   run_together: 0             # scripts at the same time, 0 = all
   script_minutes: 15          # stop a script that runs longer
-  min_free_percent: 12        # stop adding phones below this much free memory
+  min_free_percent: 20        # stop adding phones below this much free memory
 
 ios:
   device: iPhone 17
@@ -21,7 +22,7 @@ ios:
 
 android:
   engine: emulator            # or redroid, see docs/android-containers.md
-  avd: light_phone            # a virtual device you made in Android Studio
+  # avd: Pixel_9              # the Android Studio phone to copy; without it, phonecrew picks one
   memory_mb: 1536
 
 apps:

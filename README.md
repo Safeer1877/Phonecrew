@@ -1,77 +1,80 @@
 # phonecrew
 
-Runs many light iPhone and Android simulators on one Mac. Each phone has its own
-role, login and IP address. You can drive all of them together, one group, or
-each one differently.
+Runs many light iPhone and Android simulators on one Mac, and lets you control
+them from a page in your browser. Each phone has its own role, login and IP
+address. Use one phone by hand, let others copy it, or play a script on all of
+them, one group, or each group its own.
 
-It is one small program with no background service. The phones themselves come
-from free tools: Apple's simulator slimmed by
-[SimSlim](https://github.com/MobAI-App/simslim), Google's emulator, or
-[redroid](https://github.com/remote-android/redroid-doc) containers. Scripts are
-[Maestro](https://docs.maestro.dev) files played by
-[maestro-runner](https://github.com/devicelab-dev/maestro-runner).
+## Start
 
-> **Status:** the program's logic is tested with stand-ins for the phone tools.
-> Tests on real simulators are set up but have not passed yet.
+You need a Mac with Apple silicon (M1 or newer), and the Xcode and Android
+Studio you already have.
 
-## Set up
+1. Download this repository (**Code, Download ZIP**) and unpack it.
+2. Open **`Start Phonecrew.command`**. The first time, the Mac asks whether you
+   trust it: allow it in **System Settings, Privacy & Security, Open Anyway**.
+3. The page opens in your browser. Fill in the **Setup** tab, save, and press
+   **Start** on the **Phones** tab.
 
-1. Install Xcode, and Android Studio if you need Android.
-2. Install the helpers:
-   ```sh
-   brew install go mobai-app/tap/simslim
-   npm install -g maestro-runner
-   ```
-3. Build: `go build -o phonecrew .`
-4. Copy `fleet.example.yaml` to `fleet.yaml` and edit it.
-5. Run `./phonecrew check`. It lists anything that is missing.
+The first start downloads about 250 MB of tools into this folder and takes a few
+minutes. Later starts take seconds. Nothing is installed outside this folder, no
+password is needed, and nothing runs in the background after you press **Quit**
+with the phones switched off.
 
-## Use
+**For Android phones with Google services:** open Android Studio once and make
+one phone in its **Device Manager**, with a **Google APIs** system image. All
+Android phones become light copies of it. The original is not changed.
 
-```sh
-./phonecrew plan                        # who is who; starts nothing
-./phonecrew capacity                    # add phones one by one: how many fit?
-./phonecrew up                          # start phones, install the app
-./phonecrew run                         # every group plays its own script
-./phonecrew run shift-day               # a scenario, step by step
-./phonecrew run --only guards           # one group
-./phonecrew run --only guards --flow flows/other.yaml
-./phonecrew relay                       # keep the relay open to use phones by hand
-./phonecrew status                      # who is running
-./phonecrew do open myapp://inbox       # the same action on every phone
-./phonecrew do shot screens             # a screenshot of every phone
-./phonecrew down                        # switch off
-./phonecrew down --erase                # switch off and delete the phones
-```
+## The page
 
-phonecrew only touches phones it created. Their names start with `phonecrew.`
-and your fleet's name. If you remove phones from the fleet file, `status` still
-shows them and `down --erase` cleans them up.
+| Tab | What you do there |
+| --- | --- |
+| **Phones** | Start, watch and switch off phones. Click a screen to use it by hand, and choose which phones copy every touch. Each phone types its own login. |
+| **Scripts** | Build scripts from steps such as *tap*, *type the password* and *check a text*, without code. |
+| **Setup** | Your apps, backend, groups, logins and routines. |
+| **Speed test** | Measures how many phones stay smooth on your Mac. |
+| **Connect AI** | Lets Claude, ChatGPT or another AI use the phones ([guide](docs/ai.md)). |
 
-`capacity` stops when free memory falls below `min_free_percent`, or when the Mac
-has moved more than 2 GB to disk, because from then on the phones only seem to
-fit. `up` checks free memory before each phone too.
+The page works only on this Mac, and only with a secret key in its address.
 
-A step starts only after the step before it passed on every phone. A script that
-runs longer than `script_minutes` is stopped.
+## How it stays light
 
-Scripts can use `${USERNAME}`, `${PASSWORD}`, `${ROLE}`, `${GROUP}`, `${PHONE}`,
-`${PHONE_INDEX}`, `${PHONE_IP}`, `${APP_ID}`, `${BACKEND_URL}`, and anything
-under a group's `env`.
+- **Phones are copies.** The first iPhone and the first Android phone are
+  prepared once: unneeded services and apps are switched off, animations too.
+  The other phones share its files.
+- **No windows.** Phones draw nothing on your desk. Small pictures are taken only
+  while you look at the page, and full video runs only for the phone you open.
+- **It protects your Mac.** Phones start a few at a time. Before each one it
+  checks the free memory, and it adds none when less than 20% is left or macOS
+  says memory is running out.
 
-## Installing your app
+@@NUMBERS@@
 
-- **iPhone:** use a simulator build (the `.app` folder from Xcode). Simulators
-  can't run App Store downloads or `.ipa` files.
-- **Android:** any APK that supports ARM phones. Emulators open read-only, so
-  they start clean each time; containers keep their data.
+**How many fit on your Mac?** Run the **Speed test**. It adds phones one by one,
+drags a finger over one of them, and measures how fast the picture follows. It
+stops before the Mac runs out of memory. Phones that wait cost little; phones
+that all work at the same moment share the same processor, so expect fewer
+smooth ones then.
 
-## Separate IPs
+**To free disk space:** `./.phonecrew/tools/phonecrew down --erase` deletes this
+fleet's phones and their masters. Your own simulators and Android Studio phones are never
+touched. Reports of old runs are in `.phonecrew/reports`; delete them when you
+like.
+
+## Your app
+
+- **iPhone:** a simulator build, the `.app` from Xcode. Simulators can't run App
+  Store downloads or `.ipa` files.
+- **Android:** any APK that supports ARM phones, also a downloaded one. Android
+  phones with Google services start fresh each time.
+
+### Separate IPs
 
 Each phone talks to its own port on your Mac. phonecrew passes the request to
-your backend with that phone's IP in the `X-Phone-IP` header, and also in the
-usual `X-Forwarded-For` and `X-Real-IP`. Prefer `X-Phone-IP` for an online
-backend, because hosting services often rewrite the other two.
+your backend, online or on the Mac, with that phone's IP in the `X-Phone-IP`
+header, and also in the usual `X-Forwarded-For` and `X-Real-IP`. Prefer
+`X-Phone-IP` for an online backend, because hosting services often rewrite the
+other two.
 
 **1. Your app's test build must use the address it is given.** phonecrew passes
 `BACKEND_URL` when the app starts:
@@ -87,38 +90,72 @@ val base = intent.getStringExtra("BACKEND_URL") ?: "https://api.example.com"
 
 The address is plain `http://localhost`, so allow that in the test build only:
 `NSAllowsLocalNetworking` on iPhone, a debug network security config on Android.
-If an app never uses the relay, `run` prints a warning. The apps in
+If an app never uses the relay, a script run prints a warning. The apps in
 [`e2e`](e2e) are small working examples for both.
+
+An app that you can't change, such as a downloaded one, still runs and can be
+scripted, but its phones all show your Mac's own IP.
 
 The relay also carries live connections (WebSockets), and adjusts redirects and
 cookies so logins keep working. It can't change full addresses written inside
 your backend's replies: an app that follows those leaves the relay.
 
 **2. Your test backend must trust the header.** Accept it only together with a
-secret, such as the `X-Relay-Key` header in the example file.
+secret, such as the `X-Relay-Key` header in the [example file](fleet.example.yaml).
 **Never turn this on in production:** it lets the caller choose their own IP.
 
 **Real public IPs** are needed only when something you don't control checks the
-IP. Give the group one proxy per phone:
+IP. Give the group one proxy per phone in the fleet file:
 
 ```yaml
 proxies: [http://user:pass@proxy1.example:8080, http://user:pass@proxy2.example:8080]
 ```
 
-## Signing in
+### Signing in
 
-Use test accounts, one per phone. For Google sign-in on Android, use
-`engine: emulator` with a Google APIs or Google Play virtual device, because the
-containers have no Google services. Google may block scripted sign-ins, so check
-those by hand.
+Use test accounts, one per phone. For Google sign-in, use phones with Google
+services. Google may block scripted sign-ins, so do the first sign-in by hand.
 
-Reports are saved in `.phonecrew/reports` and can contain what was typed,
-passwords included. Git ignores that folder.
+The logins are stored in `fleet.yaml` on your Mac, readable only by you. Reports
+can contain what was typed, passwords included. Git ignores both.
+
+## For Terminal
+
+Everything also works without the page. `alias phonecrew="$PWD/.phonecrew/tools/phonecrew"`
+saves typing; `phonecrew help` lists all commands.
+
+```sh
+phonecrew plan                        # who is who; starts nothing
+phonecrew up                          # start phones, install the app
+phonecrew run shift-day               # a routine, step by step
+phonecrew run --only guards --flow flows/other.yaml
+phonecrew do open myapp://inbox       # the same action on every phone
+phonecrew speed                       # how many phones stay smooth?
+phonecrew down                        # switch off
+```
+
+The page and Terminal share one file, `fleet.yaml`.
+[`fleet.example.yaml`](fleet.example.yaml) shows what more it can do. Scripts are
+[Maestro](https://docs.maestro.dev) files and can use `${USERNAME}`,
+`${PASSWORD}`, `${ROLE}`, `${GROUP}`, `${PHONE}`, `${PHONE_INDEX}`, `${PHONE_IP}`,
+`${APP_ID}`, `${BACKEND_URL}`, and anything under a group's `env`.
+
+Android phones without Google services can also run as
+[containers](docs/android-containers.md).
+
+## What it is built on
+
+phonecrew is one Go program that ties good free tools together: Apple's simulator
+slimmed by [SimSlim](https://github.com/MobAI-App/simslim), Google's emulator,
+[redroid](https://github.com/remote-android/redroid-doc) containers,
+[zoes-device](https://github.com/usezoes/zoes-device) and Meta's
+[idb](https://github.com/facebook/idb) for live screens, and
+[maestro-runner](https://github.com/devicelab-dev/maestro-runner) for scripts.
 
 ## Tests
 
-- `go test -race ./...` checks the program's logic in a few seconds. It uses
-  stand-ins for the phone tools and runs on every push.
+- `go test -race ./...` checks the program's logic in under a minute, with
+  stand-ins for the phone tools. It runs on every push.
 - `e2e/check.sh iphone`, `emulator` or `containers` runs the whole cycle on real
   simulated phones, with a small app and backend made for it. GitHub can do this
   too: open **Actions**, choose **Real phones**, then **Run workflow**. It uses

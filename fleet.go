@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"sort"
 	"strings"
 	"sync"
 	"syscall"
@@ -22,11 +21,17 @@ type Fleet struct {
 	out io.Writer
 
 	memory func(context.Context) (Memory, error)
-	settle time.Duration // how long capacity waits before measuring
+	relay  *Relay // set when somebody else keeps the relay open
 }
 
 func NewFleet(c *Config, out io.Writer) *Fleet {
-	return &Fleet{c: c, out: out, memory: readMemory, settle: 10 * time.Second}
+	f := &Fleet{c: c, out: out, memory: readMemory}
+	c.say = func(line string) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		fmt.Fprintln(out, line)
+	}
+	return f
 }
 
 func (f *Fleet) say(p *Phone, format string, args ...any) {
@@ -81,6 +86,9 @@ func (f *Fleet) checkMemory(ctx context.Context) error {
 	m, err := f.memory(ctx)
 	if err != nil {
 		return fmt.Errorf("%w (set limits.min_free_percent: 0 to skip this check)", err)
+	}
+	if m.Tight {
+		return fmt.Errorf("%w (the Mac reports memory pressure)", errLowMemory)
 	}
 	if m.FreePercent < limit {
 		return fmt.Errorf("%w (%d%% free, limit %d%%)", errLowMemory, m.FreePercent, limit)
@@ -138,6 +146,15 @@ func (f *Fleet) Down(ctx context.Context, phones []*Phone, erase bool) error {
 	})
 }
 
+// EraseMasters deletes what new phones are copied from.
+func (f *Fleet) EraseMasters(ctx context.Context) error {
+	err := newEmulator(f.c).eraseMaster(ctx)
+	if _, missing := exec.LookPath("xcrun"); missing == nil {
+		err = errors.Join(err, (&iosDevice{f.c}).eraseMasters(ctx))
+	}
+	return err
+}
+
 func (f *Fleet) Status(ctx context.Context, phones []*Phone) error {
 	for _, p := range phones {
 		if !p.IP.IsValid() {
@@ -153,59 +170,6 @@ func (f *Fleet) Status(ctx context.Context, phones []*Phone) error {
 		f.say(p, "%-8s %-15s %-22s %s", p.Platform, p.IP, p.BackendURL(), state)
 	}
 	return ctx.Err()
-}
-
-// maxSwapGrowthMB allows for other programs being moved to disk, which is
-// harmless, before the phones themselves are.
-const maxSwapGrowthMB = 2048
-
-// Capacity adds phones one at a time, with the app open on each, until memory
-// runs low. It answers "how many fit on this computer?".
-func (f *Fleet) Capacity(ctx context.Context, phones []*Phone) error {
-	start, err := f.memory(ctx)
-	if err != nil {
-		return err
-	}
-	fmt.Fprintf(f.out, "%d%% of memory is free before the first phone\n", start.FreePercent)
-	fit := 0
-	for _, p := range phones {
-		err := f.bring(ctx, p)
-		if errors.Is(err, errLowMemory) {
-			break
-		}
-		if err != nil {
-			return fmt.Errorf("%s: %w", p.Name, err)
-		}
-		if err := f.c.device(p).Launch(ctx, p); err != nil {
-			return fmt.Errorf("%s: %w", p.Name, err)
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(f.settle):
-		}
-		now, err := f.memory(ctx)
-		if err != nil {
-			return err
-		}
-		if now.FreePercent < *f.c.Limits.MinFreePercent {
-			f.say(p, "running, but only %d%% of memory is left", now.FreePercent)
-			break
-		}
-		if grown := now.SwapMB - start.SwapMB; grown > maxSwapGrowthMB {
-			f.say(p, "running, but the computer moved %d MB to disk to make room", grown)
-			break
-		}
-		fit++
-		f.say(p, "running, %d%% of memory free", now.FreePercent)
-	}
-	if fit == len(phones) {
-		fmt.Fprintf(f.out, "All %d phones fit. Raise the counts in the fleet file to find the limit.\n", fit)
-	} else {
-		fmt.Fprintf(f.out, "%d phones fit with the app open.\n", fit)
-	}
-	fmt.Fprintln(f.out, "They are still running. Close them with: phonecrew down")
-	return nil
 }
 
 // job is one phone running one script.
@@ -233,12 +197,7 @@ func (f *Fleet) plan(phones []*Phone, scenario, flow string) ([][]job, error) {
 	}
 	steps, ok := f.c.Scenarios[scenario]
 	if !ok {
-		var names []string
-		for n := range f.c.Scenarios {
-			names = append(names, n)
-		}
-		sort.Strings(names)
-		return nil, fmt.Errorf("no scenario is called %q (known: %s)", scenario, strings.Join(names, ", "))
+		return nil, fmt.Errorf("no scenario is called %q (known: %s)", scenario, strings.Join(sortedKeys(f.c.Scenarios), ", "))
 	}
 	if flow != "" {
 		return nil, errors.New("use a scenario or --flow, not both")
@@ -275,6 +234,21 @@ func checkFlows(step []job) error {
 	return nil
 }
 
+// Open starts the phones and opens the app on each one.
+func (f *Fleet) Open(ctx context.Context, phones []*Phone) error {
+	return f.each(ctx, phones, f.c.Limits.BootTogether, func(p *Phone) error {
+		f.say(p, "starting")
+		if err := f.bring(ctx, p); err != nil {
+			return err
+		}
+		if err := f.c.device(p).Launch(ctx, p); err != nil {
+			return err
+		}
+		f.say(p, "ready")
+		return nil
+	})
+}
+
 // Run plays the scripts. Phones in one step run together; a step starts only
 // after the step before it passed on every phone.
 func (f *Fleet) Run(ctx context.Context, phones []*Phone, scenario, flow string) error {
@@ -298,11 +272,17 @@ func (f *Fleet) Run(ctx context.Context, phones []*Phone, scenario, flow string)
 	if err != nil {
 		return err
 	}
-	relay, err := StartRelay(f.c, active)
-	if err != nil {
-		return err
+	relay := f.relay
+	if relay == nil {
+		if relay, err = StartRelay(f.c, active); err != nil {
+			return err
+		}
+		defer relay.Close()
 	}
-	defer relay.Close()
+	before := map[string]int64{}
+	for _, p := range active {
+		before[p.Name] = relay.Count(p.Name)
+	}
 
 	reports := filepath.Join(f.c.dir, ".phonecrew", "reports", time.Now().Format("2006-01-02_15-04-05"))
 	for i, step := range steps {
@@ -327,7 +307,7 @@ func (f *Fleet) Run(ctx context.Context, phones []*Phone, scenario, flow string)
 		}
 	}
 	for _, p := range active {
-		if relay.Count(p.Name) == 0 {
+		if relay.Count(p.Name) == before[p.Name] {
 			f.say(p, "WARNING: the app never used %s, so the backend did not see this phone's own IP", p.BackendURL())
 		}
 	}
@@ -372,6 +352,7 @@ func (f *Fleet) play(ctx context.Context, p *Phone, flow, dir string) error {
 	defer logf.Close()
 
 	args := []string{"--platform", p.Platform, "--device", id, "--no-ansi", "test", "--output", dir, "--flatten"}
+	f.say(p, "playing %s", filepath.Base(flow))
 	cmd := exec.CommandContext(ctx, "maestro-runner")
 	cmd.Env = append(os.Environ(), "MAESTRO_RUNNER_NO_UPDATE_CHECK=1")
 	// Pass names on the command line and values through the environment, so

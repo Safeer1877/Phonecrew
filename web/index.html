@@ -1,0 +1,533 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Phonecrew</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><rect width='16' height='16' rx='3' fill='%23ffcf00'/><rect x='5' y='2.5' width='6' height='11' rx='1.5' fill='%2316212b'/></svg>">
+<style>
+/* The colours come from work clothes: slate uniforms and a hi-vis vest. Yellow
+   means "on duty" and "the next thing to press", and nothing else. */
+:root {
+  --ground: #e6ebef; --sheet: #fff; --ink: #16212b; --soft: #536372; --line: #c9d2da; --vis: #ffcf00; --vis-ink: #16212b;
+  --well: #d9e0e6; --bad: #b3261e; --bad-bg: #fbe5e3; color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ground: #1a242d; --sheet: #23303b; --ink: #eef3f6; --soft: #a3b2bf; --line: #3b4a57; --well: #131b22;
+    --bad: #ffb4ab; --bad-bg: #4a2623; color-scheme: dark;
+  }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; height: 100vh; display: flex; flex-direction: column; background: var(--ground); color: var(--ink);
+  font: 15px/1.45 "Avenir Next", "Segoe UI", system-ui, sans-serif; }
+h2 { font-size: 21px; font-weight: 600; margin: 0 0 4px; }
+h3 { font-size: 17px; font-weight: 600; margin: 0; }
+p { margin: 0 0 12px; max-width: 68ch; }
+.soft { color: var(--soft); }
+button, input, select, textarea { font: inherit; color: inherit; }
+button { background: var(--sheet); border: 1px solid var(--line); border-radius: 6px; padding: 6px 12px; cursor: pointer; white-space: nowrap; }
+button:hover { border-color: var(--soft); }
+button.main { background: var(--vis); border-color: var(--vis); color: var(--vis-ink); font-weight: 600; }
+button.main:hover { filter: brightness(1.06); }
+button.plain { background: none; border-color: transparent; }
+button.risk { color: var(--bad); }
+button:disabled { opacity: .5; cursor: default; }
+:focus-visible { outline: 3px solid #2f7fd1; outline-offset: 1px; }
+input, select, textarea { background: var(--sheet); border: 1px solid var(--line); border-radius: 6px; padding: 6px 9px; min-width: 0; }
+input[type=checkbox] { width: 17px; height: 17px; margin: 0; accent-color: var(--ink); }
+label { display: inline-flex; gap: 8px; align-items: center; }
+
+header { display: flex; align-items: center; gap: 6px 18px; padding: 10px 20px; background: var(--sheet); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+header h1 { font-size: 18px; font-weight: 700; margin: 0; }
+nav { display: flex; gap: 2px; flex: 1; flex-wrap: wrap; }
+nav button { background: none; border: 0; border-radius: 0; padding: 8px 10px 5px; border-bottom: 3px solid transparent; color: var(--soft); }
+nav button[aria-current=page] { color: var(--ink); font-weight: 600; border-color: var(--vis); }
+#memory { color: var(--soft); font-variant-numeric: tabular-nums; }
+
+#problem { background: var(--bad-bg); color: var(--bad); padding: 10px 20px; white-space: pre-wrap; }
+#work { display: flex; gap: 12px; align-items: center; background: var(--vis); color: var(--vis-ink); padding: 8px 20px; font-weight: 600; }
+#work button { background: transparent; border-color: currentColor; }
+#middle { flex: 1; display: flex; min-height: 0; }
+main { flex: 1; overflow: auto; padding: 20px; min-width: 0; }
+main > section { max-width: 1160px; }
+
+/* Phones: a duty roster. One row for each group, one badge for each phone. */
+.bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 14px; }
+.bar .gap { flex: 1; }
+.group { background: var(--sheet); border-radius: 10px; margin-bottom: 14px; padding: 12px 14px 14px; }
+.group > .bar { margin-bottom: 10px; }
+.crew { display: flex; flex-wrap: wrap; gap: 14px; }
+.phone { width: 132px; }
+.phone .screen { position: relative; display: block; width: 100%; aspect-ratio: 9 / 18; padding: 0; border: 3px solid var(--line); border-radius: 14px;
+  background: var(--well); overflow: hidden; white-space: normal; color: var(--soft); font-size: 13px; }
+.phone.on .screen { border-color: var(--ink); }
+.phone.open .screen { border-color: var(--vis); box-shadow: 0 0 0 2px var(--vis); }
+.phone img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: top; }
+.phone .who { display: flex; align-items: center; gap: 7px; margin-top: 7px; font-weight: 600; }
+.phone .who span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.phone small { display: block; font-size: 12.5px; line-height: 1.35; color: var(--soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.phone small.bad { color: var(--bad); white-space: normal; max-height: 4.1em; }
+
+aside { width: min(460px, 45vw); display: flex; flex-direction: column; background: var(--sheet); border-left: 1px solid var(--line); min-height: 0; }
+aside .bar { padding: 10px 12px; margin: 0; border-bottom: 1px solid var(--line); }
+aside iframe { flex: 1; border: 0; width: 100%; min-height: 0; }
+
+footer { background: var(--sheet); border-top: 1px solid var(--line); padding: 0 20px; }
+footer summary { cursor: pointer; padding: 8px 0; color: var(--soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+pre { font: 12.5px/1.5 ui-monospace, "SF Mono", Menlo, monospace; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+#log { height: 180px; overflow: auto; padding-bottom: 12px; }
+
+.card { background: var(--sheet); border-radius: 10px; padding: 16px; margin-bottom: 14px; }
+.fields { display: grid; grid-template-columns: minmax(120px, 170px) minmax(0, 1fr); gap: 10px 14px; align-items: center; margin-top: 12px; }
+.fields > .row { min-width: 0; }
+.row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.row input[type=text], .row input[type=password], .row input:not([type]) { flex: 1 1 160px; }
+.row input[type=number] { width: 76px; }
+.help { grid-column: 2; margin: -6px 0 0; color: var(--soft); font-size: 13.5px; }
+.steps { list-style: none; counter-reset: step; padding: 0; margin: 12px 0; }
+.steps li { counter-increment: step; display: flex; gap: 8px; align-items: center; margin-bottom: 7px; flex-wrap: wrap; }
+.steps li::before { content: counter(step); width: 1.6em; text-align: right; color: var(--soft); font-variant-numeric: tabular-nums; }
+.steps input { flex: 1 1 200px; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chips button { padding: 3px 9px; font-size: 13.5px; white-space: normal; text-align: left; }
+.split { display: grid; grid-template-columns: 230px minmax(0, 1fr); gap: 20px; align-items: start; }
+.list button { display: block; width: 100%; text-align: left; margin-bottom: 4px; overflow: hidden; text-overflow: ellipsis; }
+.list button[aria-current=true] { border-color: var(--ink); font-weight: 600; }
+textarea.code { width: 100%; min-height: 300px; font: 13px/1.5 ui-monospace, "SF Mono", Menlo, monospace; }
+table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 7px 12px 7px 0; border-bottom: 1px solid var(--line); font-weight: 400; vertical-align: top; }
+th { color: var(--soft); font-size: 13.5px; }
+.code { background: var(--well); border-radius: 6px; padding: 10px 12px; margin: 8px 0 12px; }
+#toast { position: fixed; left: 50%; bottom: 60px; transform: translateX(-50%); background: var(--ink); color: var(--ground); padding: 10px 16px; border-radius: 8px; max-width: min(640px, 90vw); z-index: 5; white-space: pre-wrap; }
+@media (max-width: 820px) {
+  #middle { flex-direction: column; } aside { width: 100%; height: 70vh; border-left: 0; } .split, .fields { grid-template-columns: minmax(0, 1fr); } .help { grid-column: 1; }
+}
+</style>
+</head>
+<body>
+<header>
+  <h1>Phonecrew</h1>
+  <nav aria-label="Pages"></nav>
+  <span id="memory"></span>
+  <button class="plain" id="quit">Quit</button>
+</header>
+<div id="problem" role="alert" hidden></div>
+<div id="work" role="status" hidden><span></span><button>Stop this</button></div>
+<div id="middle">
+  <main></main>
+  <aside hidden aria-label="Open phone"></aside>
+</div>
+<footer><details><summary>Nothing has happened yet</summary><pre id="log"></pre></details></footer>
+<div id="toast" role="status" hidden></div>
+
+<script>
+'use strict';
+const $ = s => document.querySelector(s);
+
+// h builds an element. Text is always added as text, never as HTML.
+function h(tag, props, ...children) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props ?? {})) {
+    if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else if (k in el && k !== 'list') el[k] = v;
+    else if (v !== false && v != null) el.setAttribute(k, v);
+  }
+  el.append(...children.flat().filter(c => c != null && c !== false));
+  return el;
+}
+
+async function api(path, body, method) {
+  const r = await fetch('/api/' + path, body === undefined && !method ? {} :
+    { method: method ?? 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body ?? {}) });
+  const text = await r.text();
+  let data;
+  try { data = JSON.parse(text); } catch { throw new Error(text || r.statusText); }
+  if (!r.ok) throw new Error(data.error);
+  return data;
+}
+
+let toastTimer;
+function toast(text) {
+  $('#toast').textContent = text;
+  $('#toast').hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { $('#toast').hidden = true; }, 3000 + text.length * 45);
+}
+
+// act runs something a button asked for and shows what went wrong, if anything.
+const act = fn => async e => {
+  const b = e?.currentTarget;
+  if (b) b.disabled = true;
+  try { await fn(e); } catch (err) { toast(err.message); } finally { if (b) b.disabled = false; }
+  refresh();
+};
+const button = (text, fn, props) => h('button', { type: 'button', onclick: act(fn), ...props }, text);
+const pick = (value, options, onchange, props) => h('select', { onchange: e => onchange(e.target.value), ...props },
+  options.map(([v, text]) => h('option', { value: v, selected: v === value }, text)));
+
+let state = { phones: [], scripts: [], routines: [], log: [] };
+let tab = 'phones', opened = null, pictures = true;
+const chosen = new Set();
+const work = (action, only, more) => api('do', { action, only: only ?? [], ...more });
+
+/* ---------- Phones ---------- */
+
+const tiles = new Map();
+let rosterShape = '';
+
+function phonesPage() {
+  if (!state.ready) {
+    return [h('div', { className: 'card' }, h('h2', {}, 'Set up your phones first'),
+      h('p', {}, 'Say which app to test, which groups of people use it, and how many phones each group gets.'),
+      h('button', { className: 'main', onclick: () => show('setup') }, 'Open setup'))];
+  }
+  const some = () => [...chosen];
+  const target = h('b', { id: 'target' });
+  const run = h('select', { 'aria-label': 'What to run' }, h('option', { value: '' }, 'Each group\u2019s own script'),
+    state.routines.map(r => h('option', { value: 'r:' + r }, 'Routine: ' + r)), state.scripts.map(s => h('option', { value: 's:' + s }, scriptLabel(s))));
+  const bar = h('div', { className: 'bar' }, target,
+    button('Start', () => work('start', some()), { className: 'main' }),
+    run, button('Run', () => work('run', some(), { [run.value[0] === 'r' ? 'routine' : 'script']: run.value.slice(2) })),
+    button('Open app', () => work('launch', some())),
+    button('Open link', () => { const link = prompt('Link to open on these phones'); if (link) return work('open', some(), { link }); }),
+    button('Switch off', () => work('stop', some())),
+    h('span', { className: 'gap' }),
+    h('label', {}, h('input', { type: 'checkbox', checked: pictures, onchange: e => { pictures = e.target.checked; live(); } }), 'Show screens'));
+  tiles.clear();
+  const groups = Map.groupBy(state.phones, p => p.group);
+  return [bar, ...[...groups].map(([name, phones]) => h('div', { className: 'group' },
+    h('div', { className: 'bar' },
+      h('label', {}, h('input', { type: 'checkbox', checked: phones.every(p => chosen.has(p.name)), onchange: e => {
+        for (const p of phones) { if (e.target.checked) chosen.add(p.name); else chosen.delete(p.name); tiles.get(p.name).check.checked = e.target.checked; }
+        mark();
+      } }), h('h3', {}, name)),
+      h('span', { className: 'soft' }, phones[0].role === name ? '' : phones[0].role)),
+    h('div', { className: 'crew' }, phones.map(tile))))];
+}
+
+const scriptLabel = s => s.replace(/\.yaml$/, '');
+
+function tile(p) {
+  const t = {
+    img: h('img', { alt: '', hidden: true }), text: h('span', {}), note: h('small', {}),
+    check: h('input', { type: 'checkbox', checked: chosen.has(p.name), 'aria-label': 'Choose ' + p.name,
+      onchange: e => { if (e.target.checked) chosen.add(p.name); else chosen.delete(p.name); mark(); } }),
+  };
+  t.screen = h('button', { className: 'screen', title: 'Open ' + p.name, onclick: () => openPhone(p.name) }, t.text, t.img);
+  t.root = h('div', { className: 'phone' }, t.screen, h('div', { className: 'who' }, t.check, h('span', { title: p.name }, p.name)),
+    h('small', { title: p.login }, p.login || 'no login'), h('small', {}, p.ip), t.note);
+  tiles.set(p.name, t);
+  return t.root;
+}
+
+function mark() {
+  const n = chosen.size;
+  if ($('#target')) $('#target').textContent = n === 0 ? 'All phones' : n === 1 ? [...chosen][0] : n + ' phones';
+}
+
+function updatePhones() {
+  const shape = JSON.stringify([state.ready, state.scripts, state.routines, state.phones.map(p => [p.name, p.role, p.login, p.ip])]);
+  if (shape !== rosterShape) {
+    rosterShape = shape;
+    for (const name of chosen) if (!state.phones.some(p => p.name === name)) chosen.delete(name);
+    $('main').replaceChildren(h('section', {}, phonesPage()));
+    mark();
+  }
+  for (const p of state.phones) {
+    const t = tiles.get(p.name);
+    if (!t) continue;
+    const on = p.state === 'on';
+    t.root.className = 'phone' + (on ? ' on' : '') + (opened === p.name ? ' open' : '');
+    t.text.textContent = on ? 'On' : p.state === 'off' ? 'Off' : '';
+    const bad = p.note.startsWith('FAILED');
+    t.note.textContent = bad ? p.note.replace('FAILED: ', '') : p.note;
+    t.note.title = p.note;
+    t.note.className = bad ? 'bad' : '';
+    if (!on || !pictures || !p.picture) { t.img.hidden = true; t.at = 0; } else if (t.at !== p.picture) {
+      t.at = p.picture;
+      const next = new Image();
+      next.onload = () => { t.img.src = next.src; t.img.hidden = !pictures; };
+      next.src = `/api/screen/${p.name}?${p.picture}`;
+    }
+  }
+}
+
+/* ---------- One phone, live ---------- */
+
+function openPhone(name) {
+  const p = state.phones.find(p => p.name === name);
+  if (p.state !== 'on') { toast(name + ' is off. Choose it and press Start.'); return; }
+  if (opened) api('follow', { phone: opened, phones: [] });
+  opened = name;
+  localStorage.setItem('zoes-device-inspector', 'off');
+  const others = state.phones.filter(q => q.name !== name && q.state === 'on');
+  const groups = [...new Set(others.map(q => q.group))];
+  const copy = pick('', [['', 'Only this phone'], ...groups.map(g => ['g:' + g, 'Also all ' + g]), ...(groups.length > 1 ? [['all', 'Also every phone']] : [])],
+    v => { api('follow', { phone: name, phones: others.filter(q => v === 'all' || 'g:' + q.group === v).map(q => q.name) }).catch(e => toast(e.message)); },
+    { 'aria-label': 'Who else gets your touches' });
+  $('aside').replaceChildren(
+    h('div', { className: 'bar' }, h('h3', {}, name), copy, h('span', { className: 'gap' }), h('button', { className: 'plain', onclick: closePhone }, 'Close')),
+    h('div', { className: 'bar' }, button('Type username', () => api('type-login', { phone: name, field: 'username' })),
+      button('Type password', () => api('type-login', { phone: name, field: 'password' })),
+      h('span', { className: 'soft' }, 'Each phone types its own.')),
+    h('iframe', { src: '/live/?device=' + encodeURIComponent(name), title: name + ' live', onload: e => {
+      // The viewer has its own list of phones. Hide it, so this panel always shows the phone it names.
+      e.target.contentDocument.head.append(h('style', {}, '.sbar { display: none !important; }'));
+    } }));
+  $('aside').hidden = false;
+  updatePhones();
+}
+
+function closePhone() {
+  if (opened) api('follow', { phone: opened, phones: [] });
+  opened = null;
+  $('aside').replaceChildren();
+  $('aside').hidden = true;
+  if (tab === 'phones') updatePhones();
+}
+
+/* ---------- Setup ---------- */
+
+let settings;
+async function setupPage() {
+  settings = await api('settings');
+  if (!settings.apps.length) settings.apps.push({ name: '', iosId: '', iosPath: '', androidId: '', androidPath: '' });
+  drawSetup();
+}
+
+function drawSetup() {
+  const s = settings;
+  const bind = (o, k, props) => h('input', { value: o[k] ?? '', oninput: e => { o[k] = e.target.value; }, ...props });
+  const again = fn => () => { fn(); drawSetup(); };
+  const appRow = (a, platform, title) => {
+    const path = platform === 'ios' ? 'iosPath' : 'androidPath', id = platform === 'ios' ? 'iosId' : 'androidId';
+    const take = f => { if (f.id) { a[path] = f.path; a[id] = f.id; a.name ||= f.name; drawSetup(); } };
+    return [h('span', {}, title), h('div', { className: 'row' },
+      bind(a, path, { placeholder: platform === 'ios' ? 'MyApp.app, built for a simulator' : 'my-app.apk', 'aria-label': title,
+        onchange: act(async () => { if (a[path]) take(await api('inspect', { platform, path: a[path] })); else a[id] = ''; }) }),
+      button('Choose', async () => take(await api('choose', { platform }))),
+      h('span', { className: 'soft' }, a[id]))];
+  };
+  const parts = [
+    h('div', { className: 'card' }, h('h3', {}, 'Your app'),
+      s.apps.map(a => h('div', { className: 'fields' },
+        h('span', {}, 'Name'), h('div', { className: 'row' }, bind(a, 'name', { placeholder: 'workforce' }),
+          s.apps.length > 1 && h('button', { className: 'risk', onclick: again(() => { s.apps = s.apps.filter(b => b !== a); }) }, 'Remove app')),
+        ...appRow(a, 'ios', 'iPhone app'), ...appRow(a, 'android', 'Android app'))),
+      h('p', {}), h('button', { onclick: again(() => s.apps.push({ name: '' })) }, 'Add another app'),
+      h('div', { className: 'fields' }, h('span', {}, 'Test backend'), bind(s, 'backend', { placeholder: 'https://staging.example.com' }),
+        h('p', { className: 'help' }, 'Online, or on this Mac such as http://localhost:3000. Every phone reaches it through its own IP address.'),
+        h('span', {}, 'iPhone model'), bind(s, 'device', { placeholder: 'iPhone 17' }),
+        h('span', {}, 'Android phone to copy'), bind(s, 'avd', { placeholder: 'found automatically' }),
+        h('p', { className: 'help' }, 'The name of a virtual device in Android Studio. Phonecrew makes one light master from it and leaves the original alone.'))),
+    ...s.groups.map((g, i) => h('div', { className: 'card' },
+      h('div', { className: 'row' }, h('h3', {}, g.name || 'New group'), h('span', { style: 'flex:1' }),
+        h('button', { className: 'risk', onclick: again(() => s.groups.splice(i, 1)) }, 'Remove group')),
+      h('div', { className: 'fields' },
+        h('span', {}, 'Group'), h('div', { className: 'row' }, bind(g, 'name', { placeholder: 'guards' }),
+          h('input', { type: 'number', min: 1, max: 50, value: g.count, 'aria-label': 'Number of phones', oninput: e => { g.count = +e.target.value; } }), 'phones',
+          pick(g.platform, [['ios', 'iPhone'], ['android', 'Android']], v => { g.platform = v; drawSetup(); }, { 'aria-label': 'Kind of phone' }),
+          s.apps.length > 1 && pick(g.app, s.apps.map(a => [a.name, a.name]), v => { g.app = v; }, { 'aria-label': 'App' })),
+        h('span', {}, 'Services'), g.platform === 'ios' ?
+          h('label', {}, h('input', { type: 'checkbox', checked: g.push, onchange: e => { g.push = e.target.checked; } }), 'Keep push notifications on (a little heavier)') :
+          h('label', {}, h('input', { type: 'checkbox', checked: g.google, onchange: e => { g.google = e.target.checked; } }), 'Google services: sign-in with Google, push, maps'),
+        g.platform === 'android' && !g.google ? h('p', { className: 'help' }, 'Phones without Google services run in containers, which need the extra setup in docs/android-containers.md.') : null,
+        h('span', {}, 'Own script'), pick(g.script, [['', 'None'], ...state.scripts.map(n => [n, scriptLabel(n)])], v => { g.script = v; }, { 'aria-label': 'Own script' }),
+        h('span', {}, 'Logins'), g.accountsFile ? h('span', {}, 'From ' + g.accountsFile) : h('div', {},
+          g.accounts.map((a, n) => h('div', { className: 'row', style: 'margin-bottom:6px' }, bind(a, 'username', { placeholder: 'username' }),
+            bind(a, 'password', { placeholder: 'password', type: 'password', autocomplete: 'off' }),
+            h('button', { className: 'plain', 'aria-label': 'Remove login', onclick: again(() => g.accounts.splice(n, 1)) }, 'Remove'))),
+          h('div', { className: 'row' }, h('button', { onclick: again(() => g.accounts.push({ username: '', password: '' })) }, 'Add login'),
+            button('Paste a list', () => { const t = prompt('One login on each line: username,password'); if (t) { for (const line of t.split(/\s*\n\s*|\s+(?=\S+,)/)) { const c = line.indexOf(','); if (c > 0) g.accounts.push({ username: line.slice(0, c).trim(), password: line.slice(c + 1).trim() }); } drawSetup(); } }),
+            h('label', {}, h('input', { type: 'checkbox', checked: g.shareAccount, onchange: e => { g.shareAccount = e.target.checked; } }), 'Phones may share a login')))))),
+    h('div', { className: 'bar' }, h('button', { onclick: again(() => s.groups.push({ name: '', was: '', platform: s.groups.at(-1)?.platform ?? 'ios', count: 2, google: true, push: false, app: s.apps[0]?.name ?? '', script: '', accounts: [], shareAccount: false })) }, 'Add group')),
+    h('div', { className: 'card' }, h('h3', {}, 'Routines'),
+      h('p', { className: 'soft' }, 'Several scripts in order. For example: guards clock in, then supervisors approve. Everyone in one step works at the same time.'),
+      s.routines.map((r, i) => h('div', {},
+        h('div', { className: 'row' }, bind(r, 'name', { placeholder: 'shift-day', 'aria-label': 'Routine name' }), h('button', { className: 'risk', onclick: again(() => s.routines.splice(i, 1)) }, 'Remove routine')),
+        h('ol', { className: 'steps' }, r.steps.map((step, n) => h('li', {}, s.groups.map(g => h('label', {}, g.name, pick(step[g.name] ?? '', [['', 'waits'], ...state.scripts.map(x => [x, scriptLabel(x)])], v => { step[g.name] = v; }))),
+          h('button', { className: 'plain', onclick: again(() => r.steps.splice(n, 1)) }, 'Remove step')))),
+        h('button', { onclick: again(() => r.steps.push({})) }, 'Add step'), h('p', {}))),
+      h('button', { onclick: again(() => s.routines.push({ name: '', steps: [{}] })) }, 'Add routine')),
+    h('div', { className: 'bar', style: 'position:sticky;bottom:-20px;margin:0;padding:10px 0;background:var(--ground)' },
+      button('Save setup', async () => {
+        for (const g of s.groups) if (!s.apps.some(a => a.name === g.app)) g.app = s.apps[0].name;
+        await api('settings', s);
+        rosterShape = '';
+        toast('Setup saved');
+        setupPage();
+      }, { className: 'main' }),
+      button('Delete all phones and masters', () => { if (confirm('Delete every phone and master that phonecrew made? This gives back their disk space. Your own simulators stay.')) return work('erase'); }, { className: 'plain risk' })),
+  ];
+  const top = $('main').scrollTop;
+  $('main').replaceChildren(h('section', {}, h('h2', {}, 'Setup'), h('p', { className: 'soft' }, 'Saved in fleet.yaml on this Mac.'), parts));
+  $('main').scrollTop = top;
+}
+
+/* ---------- Scripts ---------- */
+
+const ACTIONS = [
+  ['open', 'Open the app'], ['open-fresh', 'Open the app, signed out'], ['tap', 'Tap', 'text on the button'], ['username', 'Type this phone\u2019s username'],
+  ['password', 'Type this phone\u2019s password'], ['type', 'Type', 'text'], ['see', 'Check it shows', 'text'], ['not-see', 'Check it doesn\u2019t show', 'text'],
+  ['find', 'Scroll until it shows', 'text'], ['clear', 'Clear the field'], ['hide-keys', 'Hide the keyboard'], ['back', 'Go back (Android)'],
+  ['photo', 'Take a picture', 'name of the picture'], ['link', 'Open a link', 'https://\u2026'],
+];
+let script = null; // {name, was, steps, text, simple}
+let helper = '';   // the phone used to look at the screen and try steps
+
+async function openScript(name) {
+  if (name) {
+    const s = await api('scripts/' + encodeURIComponent(name));
+    script = { name: scriptLabel(name), was: name, text: s.text, steps: s.steps ?? [], simple: s.simple };
+  } else {
+    script = { name: '', was: '', text: '', simple: true, steps: [{ do: 'open-fresh' }, { do: 'tap', text: '' }, { do: 'username' }, { do: 'tap', text: '' }, { do: 'password' }] };
+  }
+  drawScripts();
+}
+
+function drawScripts(texts) {
+  const on = state.phones.filter(p => p.state === 'on');
+  if (!on.some(p => p.name === helper)) helper = on[0]?.name ?? '';
+  const s = script;
+  const again = fn => () => { fn(); drawScripts(); };
+  const editor = s && h('div', { className: 'card' },
+    h('div', { className: 'row' }, h('input', { value: s.name, placeholder: 'clock-in', 'aria-label': 'Script name', oninput: e => { s.name = e.target.value; } }),
+      button('Save script', async () => {
+        const name = s.name.trim() + '.yaml';
+        await api('scripts', { name, was: s.was, text: s.text, steps: s.simple ? s.steps : [] });
+        if (s.was && s.was !== name) await api('scripts/' + encodeURIComponent(s.was), {}, 'DELETE');
+        toast('Script saved');
+        await refresh();
+        await openScript(name);
+      }, { className: 'main' }),
+      s.was && button('Delete', async () => { if (confirm('Delete ' + s.name + '?')) { await api('scripts/' + encodeURIComponent(s.was), {}, 'DELETE'); script = null; await refresh(); drawScripts(); } }, { className: 'plain risk' })),
+    s.simple ? [
+      h('ol', { className: 'steps' }, s.steps.map((st, i) => {
+        const a = ACTIONS.find(a => a[0] === st.do);
+        return h('li', {}, pick(st.do, ACTIONS.map(a => [a[0], a[1]]), v => { st.do = v; drawScripts(texts); }, { 'aria-label': 'Step ' + (i + 1) }),
+          a[2] && h('input', { value: st.text ?? '', placeholder: a[2], 'aria-label': a[2], oninput: e => { st.text = e.target.value; }, onfocus: () => { s.at = i; } }),
+          h('button', { className: 'plain', 'aria-label': 'Move up', disabled: i === 0, onclick: again(() => s.steps.splice(i - 1, 0, ...s.steps.splice(i, 1))) }, '\u2191'),
+          h('button', { className: 'plain', 'aria-label': 'Remove step', onclick: again(() => s.steps.splice(i, 1)) }, 'Remove'));
+      })),
+      h('div', { className: 'row' }, h('button', { onclick: again(() => s.steps.push({ do: 'tap', text: '' })) }, 'Add step'),
+        on.length ? [pick(helper, on.map(p => [p.name, p.name]), v => { helper = v; }, { 'aria-label': 'Phone to try on' }),
+          button('Try the steps', () => work('steps', [helper], { steps: s.steps })),
+          button('Show texts on its screen', async () => drawScripts((await api('look', { phone: helper })).texts))] :
+          h('span', { className: 'soft' }, 'Start a phone to try the steps and to pick texts from its screen.')),
+      texts && h('div', {}, h('p', { className: 'soft', style: 'margin:12px 0 6px' }, texts.length ? 'Press a text to use it in the step you were editing, or in a new Tap step.' : 'There is no readable text on the screen.'),
+        h('div', { className: 'chips' }, texts.map(t => h('button', { onclick: () => {
+          const st = s.steps[s.at];
+          if (st && ACTIONS.find(a => a[0] === st.do)[2]) st.text = t; else s.steps.push({ do: 'tap', text: t });
+          s.at = null;
+          drawScripts(texts);
+        } }, t)))),
+    ] : [h('p', { className: 'soft', style: 'margin-top:12px' }, 'This script uses more than the builder can show, so edit it as text (Maestro format).'),
+      h('textarea', { className: 'code', value: s.text, spellcheck: false, 'aria-label': 'Script text', oninput: e => { s.text = e.target.value; } })]);
+  $('main').replaceChildren(h('section', {}, h('h2', {}, 'Scripts'),
+    h('p', { className: 'soft' }, 'A script does the same steps on every phone you choose. Each phone signs in with its own login.'),
+    h('div', { className: 'split' }, h('div', { className: 'list' },
+      state.scripts.map(n => h('button', { 'aria-current': s?.was === n, onclick: () => openScript(n).catch(e => toast(e.message)) }, scriptLabel(n))),
+      h('button', { className: 'main', onclick: () => openScript() }, 'New script')),
+    editor ?? h('p', { className: 'soft' }, state.scripts.length ? 'Choose a script to change it.' : 'Make your first script, for example signing in and clocking in.'))));
+}
+
+/* ---------- Speed test ---------- */
+
+let speedShape = '';
+function updateSpeed() {
+  const rows = state.speed ?? [];
+  const shape = JSON.stringify([rows, state.ready]);
+  if (shape === speedShape) return;
+  speedShape = shape;
+  const smooth = Math.max(0, ...rows.filter(r => !r.all && r.verdict === 'smooth').map(r => r.phones));
+  $('main').replaceChildren(h('section', {}, h('h2', {}, 'How many phones stay smooth on this Mac?'),
+    h('p', {}, 'This adds your phones one at a time. After each one it drags a finger over the first phone and measures how fast the picture follows, how busy the Mac is, and how much memory and disk are used. It stops before the Mac runs out of memory. At the end it uses all phones at the same moment.'),
+    h('p', { className: 'soft' }, 'Close other heavy programs first, and keep the Mac on its charger. It takes about a minute for each phone.'),
+    h('div', { className: 'bar' }, button('Start the speed test', () => work('speed'), { className: 'main', disabled: !state.ready })),
+    rows.length > 0 && h('div', { className: 'card' }, h('h3', {}, smooth ? `Smooth with up to ${smooth} ${smooth === 1 ? 'phone' : 'phones'} on` : 'Not smooth yet'),
+      h('table', {}, h('thead', {}, h('tr', {}, ['Phones on', 'Used by hand', 'Feels', 'Picture follows in', 'Pictures a second', 'Processor', 'Memory free', 'Disk used'].map(t => h('th', { scope: 'col' }, t)))),
+        h('tbody', {}, rows.map(r => h('tr', {}, [r.phones, r.all ? 'all at once' : 'one', r.verdict, r.response_ms + ' ms', r.fps, r.cpu + '%', r.free_memory + '%', r.disk_mb + ' MB'].map(t => h('td', {}, String(t))))))))));
+}
+
+/* ---------- Connect AI ---------- */
+
+function connectPage() {
+  const { program, file } = state.connect;
+  const q = s => /^[\w@%+=:,./-]+$/.test(s) ? s : "'" + s.replaceAll("'", "'\\''") + "'";
+  const command = `${q(program)} mcp -f ${q(file)}`;
+  const code = text => h('div', { className: 'code' }, h('pre', {}, text), h('p', { style: 'margin:8px 0 0' }, button('Copy', async () => { await navigator.clipboard.writeText(text); toast('Copied'); })));
+  $('main').replaceChildren(h('section', {}, h('h2', {}, 'Let an AI use the phones'),
+    h('p', {}, 'Claude, ChatGPT and other AI apps can start your phones, look at the screens, tap, and make and run scripts. They never see the passwords. They can switch phones off, but not delete them.'),
+    h('div', { className: 'card' }, h('h3', {}, 'Claude Code'), h('p', { className: 'soft' }, 'Run this once in Terminal.'), code('claude mcp add --scope user phonecrew -- ' + command)),
+    h('div', { className: 'card' }, h('h3', {}, 'Claude desktop app'), h('p', { className: 'soft' }, 'Open Settings, Developer, Edit Config. Add this to the file, then restart Claude.'),
+      code(JSON.stringify({ mcpServers: { phonecrew: { command: program, args: ['mcp', '-f', file] } } }, null, 2))),
+    h('div', { className: 'card' }, h('h3', {}, 'Codex'), h('p', { className: 'soft' }, 'Run this once in Terminal.'), code('codex mcp add phonecrew -- ' + command)),
+    h('div', { className: 'card' }, h('h3', {}, 'ChatGPT'), h('p', { className: 'soft' }, 'ChatGPT runs on OpenAI\u2019s computers, so it needs OpenAI\u2019s free tunnel to reach this Mac, and an account that allows your own connectors. The steps are in docs/ai.md. Give the tunnel this command:'), code(command)),
+    h('div', { className: 'card' }, h('h3', {}, 'Any other AI app'), h('p', { className: 'soft' }, 'If it supports MCP, give it this command:'), code(command))));
+}
+
+/* ---------- Frame ---------- */
+
+const TABS = { phones: 'Phones', scripts: 'Scripts', setup: 'Setup', speed: 'Speed test', ai: 'Connect AI' };
+function show(name) {
+  tab = name;
+  rosterShape = speedShape = '';
+  $('nav').replaceChildren(...Object.entries(TABS).map(([k, text]) => h('button', { 'aria-current': k === tab ? 'page' : 'false', onclick: () => show(k) }, text)));
+  $('main').scrollTop = 0;
+  if (name === 'setup') setupPage().catch(e => { $('main').replaceChildren(h('p', {}, e.message)); });
+  else if (name === 'scripts') drawScripts();
+  else if (name === 'ai') connectPage();
+  else update();
+  live();
+}
+
+function update() {
+  if (tab === 'phones') updatePhones();
+  if (tab === 'speed') updateSpeed();
+  $('#problem').hidden = !state.problem;
+  $('#problem').textContent = state.problem;
+  $('#work').hidden = !state.working;
+  $('#work span').textContent = state.working;
+  $('#memory').textContent = state.free ? `${state.phones.filter(p => p.state === 'on').length} phones on, ${state.free}% memory free` : '';
+  const log = $('#log'), bottom = log.scrollTop + log.clientHeight > log.scrollHeight - 30;
+  const text = state.log.join('\n');
+  if (log.textContent !== text) {
+    log.textContent = text;
+    if (bottom) log.scrollTop = log.scrollHeight;
+    if (state.log.length) $('footer summary').textContent = state.log.at(-1);
+  }
+  if (opened && state.phones.find(p => p.name === opened)?.state === 'off') closePhone();
+}
+
+let timer, gone = false;
+async function refresh() {
+  clearTimeout(timer);
+  if (gone) return;
+  try { state = await api('state'); update(); } catch {
+    $('#problem').hidden = false;
+    $('#problem').textContent = 'Phonecrew is not running. Open the Start file, then reload this page.';
+  }
+  clearTimeout(timer);
+  timer = setTimeout(refresh, document.hidden ? 10000 : state.working ? 1000 : 2500);
+}
+
+// Pictures of the screens cost processor time, so ask for them only while they are looked at.
+function live() { if (!document.hidden && !gone && tab === 'phones') api('live', { on: pictures }).catch(() => {}); }
+setInterval(live, 8000);
+document.addEventListener('visibilitychange', () => { live(); if (!document.hidden) refresh(); });
+
+$('#work button').addEventListener('click', act(() => api('cancel', {})));
+$('#quit').addEventListener('click', act(async () => {
+  if (state.phones.some(p => p.state === 'on')) {
+    if (!confirm('Some phones are on. They stay on after you quit, and use memory. Quit anyway? Press Cancel to switch them off first.')) return;
+  }
+  await api('quit', {});
+  gone = true;
+  document.body.replaceChildren(h('main', {}, h('h2', {}, 'Phonecrew is closed'), h('p', {}, 'You can close this tab. Open the Start file to begin again.')));
+}));
+refresh().then(() => show(state.ready ? 'phones' : 'setup'));
+</script>
+</body>
+</html>

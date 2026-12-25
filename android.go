@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -98,8 +99,8 @@ func amResult(out string, err error) error {
 	return err
 }
 
-// emulatorDevice runs phones on Google's emulator. All of them start from one
-// Android Studio virtual device, opened read-only.
+// emulatorDevice runs phones on Google's emulator, as copies of one light
+// master (see master.go).
 type emulatorDevice struct {
 	androidDevice
 	c *Config
@@ -111,9 +112,10 @@ func newEmulator(c *Config) *emulatorDevice {
 	return d
 }
 
+// A note remembers the process and port of each running emulator.
 func (d *emulatorDevice) runDir() string { return filepath.Join(d.c.dir, ".phonecrew", "run") }
-func (d *emulatorDevice) noteFile(p *Phone) string {
-	return filepath.Join(d.runDir(), d.c.deviceName(p)+noteExt)
+func (d *emulatorDevice) noteFile(name string) string {
+	return filepath.Join(d.runDir(), name+noteExt)
 }
 
 const noteExt = ".emulator"
@@ -129,11 +131,10 @@ func (d *emulatorDevice) names() ([]string, error) {
 
 func emulatorSerial(port int) string { return fmt.Sprintf("emulator-%d", port) }
 
-// process is the running emulator of this phone, as noted when it was started.
-// The port comes from the note because the fleet file may have changed since.
-// pid is 0 when the emulator is not running.
-func (d *emulatorDevice) process(ctx context.Context, p *Phone) (pid, port int) {
-	data, err := os.ReadFile(d.noteFile(p))
+// process finds a running emulator through its note. The port comes from there
+// because the fleet file may have changed since. pid is 0 when it is not running.
+func (d *emulatorDevice) process(ctx context.Context, name string) (pid, port int) {
+	data, err := os.ReadFile(d.noteFile(name))
 	if err != nil {
 		return 0, 0
 	}
@@ -149,26 +150,53 @@ func (d *emulatorDevice) process(ctx context.Context, p *Phone) (pid, port int) 
 }
 
 func (d *emulatorDevice) Up(ctx context.Context, p *Phone) error {
-	exited := make(chan struct{})
-	_, port := d.process(ctx, p)
+	name := d.c.deviceName(p)
+	var exited <-chan struct{}
+	_, port := d.process(ctx, name)
 	if port == 0 {
 		port = d.c.Android.FirstPort + 2*p.Slot
-		if err := d.start(p, port, exited); err != nil {
+		if err := d.master(ctx, port); err != nil {
+			return err
+		}
+		var err error
+		if exited, err = d.start(name, port, "-read-only"); err != nil {
 			return err
 		}
 	}
-	err := waitFor(ctx, "starting Android", bootLimit, func() (bool, error) {
+	if err := d.booted(ctx, name, port, exited); err != nil {
+		return err
+	}
+	pid, _ := d.process(ctx, name)
+	if err := os.WriteFile(d.noteFile(name), fmt.Appendf(nil, "%d %d %s\n", pid, port, noteReady), 0o600); err != nil {
+		return err
+	}
+	return d.Connect(ctx, p)
+}
+
+const noteReady = "ready"
+
+// on tells at once whether a phone has started, without asking the phone,
+// which may be too busy to answer.
+func (d *emulatorDevice) on(ctx context.Context, p *Phone) bool {
+	name := d.c.deviceName(p)
+	note, err := os.ReadFile(d.noteFile(name))
+	if err != nil || !strings.Contains(string(note), noteReady) {
+		return false
+	}
+	pid, _ := d.process(ctx, name)
+	return pid != 0
+}
+
+// booted waits until Android has started.
+func (d *emulatorDevice) booted(ctx context.Context, name string, port int, exited <-chan struct{}) error {
+	return waitFor(ctx, "starting Android", bootLimit, func() (bool, error) {
 		select {
 		case <-exited:
-			return false, fmt.Errorf("the emulator closed while starting: %s (more in %s)", emulatorProblem(d.logFile(p)), d.logFile(p))
+			return false, fmt.Errorf("the emulator closed while starting: %s (more in %s)", emulatorProblem(d.logFile(name)), d.logFile(name))
 		default:
 			return adbReady(ctx, emulatorSerial(port)), nil
 		}
 	})
-	if err != nil {
-		return err
-	}
-	return d.Connect(ctx, p)
 }
 
 // emulatorProblem finds the first complaint in an emulator's log, or its last line.
@@ -185,20 +213,20 @@ func emulatorProblem(file string) string {
 	return lines[len(lines)-1]
 }
 
-func (d *emulatorDevice) logFile(p *Phone) string {
-	return filepath.Join(d.c.dir, ".phonecrew", "logs", p.Name+"-emulator.log")
+func (d *emulatorDevice) logFile(name string) string {
+	return filepath.Join(d.c.dir, ".phonecrew", "logs", name+".log")
 }
 
-func (d *emulatorDevice) start(p *Phone, port int, exited chan struct{}) error {
+// start opens an emulator on the master, and returns a channel that closes
+// when the emulator does.
+func (d *emulatorDevice) start(name string, port int, more ...string) (<-chan struct{}, error) {
 	if conn, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", port), time.Second); err == nil {
 		conn.Close()
-		return fmt.Errorf("port %d is already used by another emulator: close it, run `phonecrew down`, or change android.first_port", port)
+		return nil, fmt.Errorf("port %d is already used by another emulator: close it, or change android.first_port in the fleet file", port)
 	}
 	a := d.c.Android
 	// -port must not come last: process looks for the space after it.
-	args := []string{"-avd", a.AVD, "-read-only", "-port", strconv.Itoa(port),
-		"-memory", strconv.Itoa(a.MemoryMB), "-cores", strconv.Itoa(a.Cores),
-		"-no-audio", "-no-boot-anim", "-no-snapshot-save", "-no-metrics"}
+	args := append([]string{"-avd", masterAVD, "-port", strconv.Itoa(port), "-no-audio", "-no-boot-anim", "-no-snapshot", "-no-metrics"}, more...)
 	if a.MemoryMB < 2560 {
 		// Without this, the emulator quietly raises small sizes to 2560 MB.
 		args = append(args, "-lowram")
@@ -206,71 +234,97 @@ func (d *emulatorDevice) start(p *Phone, port int, exited chan struct{}) error {
 	if !a.Show {
 		args = append(args, "-no-window")
 	}
-	for _, f := range []string{d.logFile(p), d.noteFile(p)} {
+	if runtime.GOOS == "darwin" {
+		// Without a window the emulator would draw with the processor, which is
+		// several times slower than the Mac's graphics chip.
+		args = append(args, "-gpu", "host")
+	}
+	for _, f := range []string{d.logFile(name), d.noteFile(name)} {
 		if err := os.MkdirAll(filepath.Dir(f), 0o700); err != nil {
-			return err
+			return nil, err
 		}
 	}
-	logf, err := os.Create(d.logFile(p))
+	logf, err := os.Create(d.logFile(name))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer logf.Close()
 	cmd := exec.Command("emulator", append(args, a.ExtraArgs...)...)
+	cmd.Env = append(os.Environ(), "ANDROID_AVD_HOME="+d.avdHome())
 	cmd.Stdout, cmd.Stderr = logf, logf
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true} // keeps running after phonecrew ends
 	if err := cmd.Start(); err != nil {
-		return err
+		return nil, err
 	}
+	exited := make(chan struct{})
 	go func() {
 		cmd.Wait()
 		close(exited)
 	}()
 	note := fmt.Sprintf("%d %d\n", cmd.Process.Pid, port)
-	if err := os.WriteFile(d.noteFile(p), []byte(note), 0o600); err != nil {
+	if err := os.WriteFile(d.noteFile(name), []byte(note), 0o600); err != nil {
 		cmd.Process.Kill() // without a note, nothing could close it later
-		return err
+		return nil, err
 	}
-	return nil
+	return exited, nil
 }
 
+// running gives a busy phone time to answer. Only a phone whose emulator is
+// gone counts as switched off.
 func (d *emulatorDevice) running(ctx context.Context, p *Phone) (string, error) {
-	_, port := d.process(ctx, p)
-	if port == 0 || !adbReady(ctx, emulatorSerial(port)) {
+	name := d.c.deviceName(p)
+	_, port := d.process(ctx, name)
+	if port == 0 {
 		return "", errNotRunning
 	}
-	return emulatorSerial(port), nil
+	err := waitFor(ctx, "the phone's answer", adbPatience, func() (bool, error) {
+		if adbReady(ctx, emulatorSerial(port)) {
+			return true, nil
+		}
+		if pid, _ := d.process(ctx, name); pid == 0 {
+			return false, errNotRunning
+		}
+		return false, nil
+	})
+	return emulatorSerial(port), err
 }
 
-// Down closes the emulator. There is nothing more to erase: emulators opened
-// read-only forget everything when they close.
+// Down closes the emulator. There is nothing more to erase: copies forget
+// everything when they close.
 func (d *emulatorDevice) Down(ctx context.Context, p *Phone, _ bool) error {
-	if pid, port := d.process(ctx, p); pid != 0 {
+	return d.stop(ctx, d.c.deviceName(p))
+}
+
+func (d *emulatorDevice) stop(ctx context.Context, name string) error {
+	if pid, port := d.process(ctx, name); pid != 0 {
 		// Ask politely first; the emulator may be too stuck to listen.
 		adb(ctx, emulatorSerial(port), "emu", "kill")
-		gone := func() (bool, error) {
-			pid, _ := d.process(ctx, p)
-			return pid == 0, nil
-		}
-		if err := waitFor(ctx, "closing the emulator", closeLimit, gone); err != nil {
+		if err := d.gone(ctx, name); err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
 			if err := syscall.Kill(pid, syscall.SIGKILL); err != nil && err != syscall.ESRCH {
 				return err
 			}
-			if err := waitFor(ctx, "closing the emulator", closeLimit, gone); err != nil {
+			if err := d.gone(ctx, name); err != nil {
 				return err
 			}
 		}
 	}
-	if err := os.Remove(d.noteFile(p)); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := os.Remove(d.noteFile(name)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	return nil
 }
 
-var closeLimit = 20 * time.Second
+func (d *emulatorDevice) gone(ctx context.Context, name string) error {
+	return waitFor(ctx, "closing the emulator", closeLimit, func() (bool, error) {
+		pid, _ := d.process(ctx, name)
+		return pid == 0, nil
+	})
+}
+
+var closeLimit = 30 * time.Second
 
 // redroidDevice runs phones as containers, the lightest kind of Android. It
 // needs Docker on a Linux kernel with binder (see docs/android-containers.md).
@@ -312,7 +366,7 @@ func (d *redroidDevice) Up(ctx context.Context, p *Phone) error {
 	switch state {
 	case "running":
 	case "":
-		serial = fmt.Sprintf("127.0.0.1:%d", d.c.Android.FirstPort+p.Slot)
+		serial = fmt.Sprintf("127.0.0.1:%d", d.c.Android.ContainerPort+p.Slot)
 		mem := fmt.Sprintf("%dm", d.c.Android.MemoryMB)
 		args := []string{"run", "-d", "--privileged", "--name", name, "--label", serialLabel + "=" + serial, "--memory", mem,
 			"-v", name + ":/data", "-p", serial + ":5555", d.c.Android.Image,
@@ -325,10 +379,16 @@ func (d *redroidDevice) Up(ctx context.Context, p *Phone) error {
 	if err != nil {
 		return err
 	}
+	restarted := false
 	err = waitFor(ctx, "starting Android", bootLimit, func() (bool, error) {
 		s, _, err := d.container(ctx, p)
 		if err != nil {
 			return false, err
+		}
+		if s != "running" && !restarted {
+			// Now and then a container stops during its very first start.
+			restarted = true
+			return false, run(ctx, "docker", "start", name)
 		}
 		if s != "running" {
 			why, _ := output(ctx, nil, "docker", "inspect", "--format", "exit code {{.State.ExitCode}}, out of memory: {{.State.OOMKilled}}", name)

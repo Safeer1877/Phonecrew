@@ -7,11 +7,13 @@ serial=$2; shift 2
 [ -f "$FAKE/android/$serial" ] || { echo "device '$serial' not found" >&2; exit 1; }
 case "$*" in
 "shell getprop sys.boot_completed") echo 1 ;;
-"emu kill") rm "$FAKE/android/$serial" ;;
+"emu kill"|"shell reboot -p") rm "$FAKE/android/$serial" ;;
+"shell pm list packages -e") echo package:com.google.android.youtube; echo package:com.google.android.gms ;;
+root|"shell sync"|"shell pm "*|"shell settings put"*|"shell rm "*) ;;
 reverse*|install*|*force-stop*) ;;
 *resolve-activity*) echo "priority=0"; echo "com.example.crew/.MainActivity" ;;
 *"am start"*missing*) echo "Error: Activity not started, unable to resolve Intent" ;;
 *"am start"*) echo "Starting: Intent" ;;
-"exec-out screencap -p") echo png ;;
+"exec-out screencap -p") cat "$FAKE/screen.png" ;;
 *) exit 64 ;;
 esac

@@ -1,0 +1,211 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+
+	"gopkg.in/yaml.v3"
+)
+
+// Settings is the part of the fleet file that the page can edit. Everything
+// else in the file is kept as it is.
+type Settings struct {
+	Backend  string           `json:"backend"`
+	Device   string           `json:"device"`
+	AVD      string           `json:"avd"`
+	Apps     []AppSetting     `json:"apps"`
+	Groups   []GroupSetting   `json:"groups"`
+	Routines []RoutineSetting `json:"routines"`
+}
+
+type AppSetting struct {
+	Name        string `json:"name"`
+	IOSID       string `json:"iosId"`
+	IOSPath     string `json:"iosPath"`
+	AndroidID   string `json:"androidId"`
+	AndroidPath string `json:"androidPath"`
+}
+
+type GroupSetting struct {
+	Name         string         `json:"name"`
+	Was          string         `json:"was"` // the name before this edit
+	Platform     string         `json:"platform"`
+	Google       bool           `json:"google"` // Android: Google services needed
+	Push         bool           `json:"push"`   // iPhone: keep push on
+	Count        int            `json:"count"`
+	App          string         `json:"app"`
+	Script       string         `json:"script"`
+	Accounts     []LoginSetting `json:"accounts"`
+	ShareAccount bool           `json:"shareAccount"`
+	AccountsFile string         `json:"accountsFile"` // set in the file by hand, shown only
+}
+
+type LoginSetting struct {
+	Username string `json:"username"`
+	Password string `json:"password"`
+}
+
+// RoutineSetting is a scenario: steps in order, each a script per group.
+type RoutineSetting struct {
+	Name  string              `json:"name"`
+	Steps []map[string]string `json:"steps"`
+}
+
+const (
+	defaultFleet = "main"
+	scriptsDir   = "flows"
+	fileNote     = "# Written by the phonecrew page. Notes you add here are lost when you save there.\n"
+)
+
+// settingsOf shows a fleet file to the page.
+func settingsOf(raw *Config) Settings {
+	s := Settings{Backend: raw.Backend, Device: raw.IOS.Device, AVD: raw.Android.AVD,
+		Apps: []AppSetting{}, Groups: []GroupSetting{}, Routines: []RoutineSetting{}}
+	for _, name := range sortedKeys(raw.Apps) {
+		a, app := raw.Apps[name], AppSetting{Name: name}
+		if a.IOS != nil {
+			app.IOSID, app.IOSPath = a.IOS.ID, a.IOS.Path
+		}
+		if a.Android != nil {
+			app.AndroidID, app.AndroidPath = a.Android.ID, a.Android.Path
+		}
+		s.Apps = append(s.Apps, app)
+	}
+	for _, g := range raw.Groups {
+		engine := g.Engine
+		setDefault(&engine, raw.Android.Engine)
+		out := GroupSetting{Name: g.Name, Was: g.Name, Platform: g.Platform, Push: g.Push,
+			Google: g.Platform == "android" && engine != "redroid", Count: g.Count, App: g.App,
+			Script: scriptName(g.Flow), ShareAccount: g.ShareAccount, AccountsFile: g.AccountsFile, Accounts: []LoginSetting{}}
+		for _, a := range g.Accounts {
+			out.Accounts = append(out.Accounts, LoginSetting(a))
+		}
+		s.Groups = append(s.Groups, out)
+	}
+	for _, name := range sortedKeys(raw.Scenarios) {
+		r := RoutineSetting{Name: name}
+		for _, step := range raw.Scenarios[name] {
+			shown := map[string]string{}
+			for g, flow := range step {
+				shown[g] = scriptName(flow)
+			}
+			r.Steps = append(r.Steps, shown)
+		}
+		s.Routines = append(s.Routines, r)
+	}
+	return s
+}
+
+// scriptName shortens flows/x.yaml to x.yaml. Scripts kept elsewhere keep their path.
+func scriptName(flow string) string { return strings.TrimPrefix(flow, scriptsDir+"/") }
+
+func scriptPath(name string) string {
+	if name == "" || strings.Contains(name, "/") {
+		return name
+	}
+	return scriptsDir + "/" + name
+}
+
+// apply puts the page's settings into a fleet file.
+func (s Settings) apply(raw *Config) error {
+	setDefault(&raw.Fleet, defaultFleet)
+	raw.Backend = strings.TrimSpace(s.Backend)
+	raw.IOS.Device = strings.TrimSpace(s.Device)
+	raw.Android.AVD = strings.TrimSpace(s.AVD)
+
+	raw.Apps = map[string]App{}
+	for _, a := range s.Apps {
+		if a.Name == "" {
+			return errors.New("give every app a name")
+		}
+		if _, twice := raw.Apps[a.Name]; twice {
+			return fmt.Errorf("two apps are called %s", a.Name)
+		}
+		var app App
+		if a.IOSID != "" || a.IOSPath != "" {
+			app.IOS = &Build{ID: a.IOSID, Path: a.IOSPath}
+		}
+		if a.AndroidID != "" || a.AndroidPath != "" {
+			app.Android = &Build{ID: a.AndroidID, Path: a.AndroidPath}
+		}
+		raw.Apps[a.Name] = app
+	}
+
+	old := map[string]Group{}
+	for _, g := range raw.Groups {
+		old[g.Name] = g
+	}
+	raw.Groups = nil
+	for _, in := range s.Groups {
+		g := old[in.Was] // keeps settings the page doesn't show
+		g.Name, g.Platform, g.Count, g.App = in.Name, in.Platform, in.Count, in.App
+		g.Flow, g.ShareAccount = scriptPath(in.Script), in.ShareAccount
+		g.Engine, g.Push = "", in.Platform == "ios" && in.Push
+		if in.Platform == "android" {
+			g.Engine = "redroid"
+			if in.Google {
+				g.Engine = "emulator"
+			}
+		}
+		g.Accounts = nil
+		if g.AccountsFile == "" {
+			for _, a := range in.Accounts {
+				g.Accounts = append(g.Accounts, Account(a))
+			}
+		}
+		raw.Groups = append(raw.Groups, g)
+	}
+
+	raw.Scenarios = nil
+	for _, r := range s.Routines {
+		if r.Name == "" {
+			return errors.New("give every routine a name")
+		}
+		if _, twice := raw.Scenarios[r.Name]; twice {
+			return fmt.Errorf("two routines are called %s", r.Name)
+		}
+		steps := []map[string]string{}
+		for _, step := range r.Steps {
+			out := map[string]string{}
+			for g, script := range step {
+				if script != "" {
+					out[g] = scriptPath(script)
+				}
+			}
+			steps = append(steps, out)
+		}
+		if raw.Scenarios == nil {
+			raw.Scenarios = map[string][]map[string]string{}
+		}
+		raw.Scenarios[r.Name] = steps
+	}
+	return nil
+}
+
+// saveSettings checks the new settings and writes them to the fleet file. The
+// file stays as it was when anything is wrong.
+func saveSettings(path string, s Settings) (*Config, error) {
+	data, err := os.ReadFile(path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	raw, err := parseRaw(data)
+	if err != nil {
+		return nil, fmt.Errorf("the fleet file has a mistake, fix or remove it first: %w", err)
+	}
+	if err := s.apply(raw); err != nil {
+		return nil, err
+	}
+	out, err := yaml.Marshal(raw)
+	if err != nil {
+		return nil, err
+	}
+	c, err := ParseConfig(out, path)
+	if err != nil {
+		return nil, errors.New(strings.TrimPrefix(err.Error(), path+": "))
+	}
+	// Only the owner may read it: it holds the test logins.
+	return c, writeFile(path, append([]byte(fileNote), out...), 0o600)
+}
