@@ -1,0 +1,7 @@
+#!/bin/sh
+# Stand-in for Google's emulator: stays alive until its marker file goes away.
+echo "emulator $*" >> "$FAKE/calls"
+case "$*" in *broken*) echo "unknown AVD" ; exit 1 ;; esac
+while [ $# -gt 0 ]; do [ "$1" = -port ] && port=$2; shift; done
+touch "$FAKE/android/emulator-$port"
+while [ -f "$FAKE/android/emulator-$port" ]; do sleep 0.05; done

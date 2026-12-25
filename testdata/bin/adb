@@ -1,0 +1,17 @@
+#!/bin/sh
+# Stand-in for adb. A phone exists while its file in $FAKE/android exists.
+echo "adb $*" >> "$FAKE/calls"
+case $1 in connect|disconnect) exit 0 ;; esac
+[ "$1" = -s ] || exit 64
+serial=$2; shift 2
+[ -f "$FAKE/android/$serial" ] || { echo "device '$serial' not found" >&2; exit 1; }
+case "$*" in
+"shell getprop sys.boot_completed") echo 1 ;;
+"emu kill") rm "$FAKE/android/$serial" ;;
+reverse*|install*|*force-stop*) ;;
+*resolve-activity*) echo "priority=0"; echo "com.example.crew/.MainActivity" ;;
+*"am start"*missing*) echo "Error: Activity not started, unable to resolve Intent" ;;
+*"am start"*) echo "Starting: Intent" ;;
+"exec-out screencap -p") echo png ;;
+*) exit 64 ;;
+esac

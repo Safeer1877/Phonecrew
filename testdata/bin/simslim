@@ -1,0 +1,3 @@
+#!/bin/sh
+echo "simslim $*" >> "$FAKE/calls"
+[ "$1" = on ] && [ -f "$FAKE/ios/$2" ]

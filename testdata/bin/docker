@@ -1,0 +1,23 @@
+#!/bin/sh
+# Stand-in for Docker. Each container is a file: "<state> <serial>".
+echo "docker $*" >> "$FAKE/calls"
+case $1 in
+ps)
+	case $4 in
+	label=*) for f in "$FAKE"/docker-*; do [ -f "$f" ] && basename "$f" | sed 's/^docker-//'; done ;;
+	*) n=$(printf %s "${4#name=^/?}" | tr -d '\\$'); [ -f "$FAKE/docker-$n" ] && cat "$FAKE/docker-$n" ;;
+	esac
+	exit 0 ;;
+run)
+	while [ $# -gt 0 ]; do
+		[ "$1" = --name ] && name=$2
+		[ "$1" = -p ] && serial=${2%:5555}
+		shift
+	done
+	echo "running $serial" > "$FAKE/docker-$name"; touch "$FAKE/android/$serial" ;;
+start) read -r _ serial < "$FAKE/docker-$2"; echo "running $serial" > "$FAKE/docker-$2"; touch "$FAKE/android/$serial" ;;
+stop) read -r _ serial < "$FAKE/docker-$2"; echo "exited $serial" > "$FAKE/docker-$2"; rm "$FAKE/android/$serial" ;;
+rm) rm "$FAKE/docker-$2" ;;
+volume) ;;
+*) exit 64 ;;
+esac
