@@ -1,0 +1,65 @@
+# Copy this file to fleet.yaml and edit it. fleet.yaml stays on your computer.
+fleet: workforce
+
+# Your TEST backend, online or on this Mac (for example http://localhost:3000).
+backend: https://staging.example.com
+
+relay:
+  first_port: 8801            # phone 1 uses 8801, phone 2 uses 8802, and so on
+  headers:                    # sent with every request
+    X-Relay-Key: ${RELAY_KEY} # read from your environment, not stored here
+
+limits:
+  boot_together: 2            # phones starting at the same time
+  run_together: 0             # scripts at the same time, 0 = all
+  script_minutes: 15          # stop a script that runs longer
+  min_free_percent: 12        # stop adding phones below this much free memory
+
+ios:
+  device: iPhone 17
+  keep: [web]                 # SimSlim services to leave on; add store for push
+
+android:
+  engine: emulator            # or redroid, see docs/android-containers.md
+  avd: light_phone            # a virtual device you made in Android Studio
+  memory_mb: 1536
+
+apps:
+  workforce:
+    ios:     {id: com.example.workforce, path: builds/Workforce.app}
+    android: {id: com.example.workforce, path: builds/workforce.apk}
+
+groups:
+  - name: guards
+    platform: ios
+    count: 6
+    app: workforce
+    flow: flows/clock-in.yaml
+    accounts_file: accounts-guards.csv   # first line: username,password
+    first_ip: 10.20.1.1                  # the next phone gets 10.20.1.2
+    env: {SITE: north-gate}              # extra values for your scripts
+
+  - name: supervisors
+    platform: ios
+    count: 2
+    app: workforce
+    flow: flows/approve.yaml
+    accounts:
+      - {username: supervisor1@example.com, password: "${SUPERVISOR_PASSWORD}"}
+      - {username: supervisor2@example.com, password: "${SUPERVISOR_PASSWORD}"}
+
+  - name: managers
+    role: manager
+    platform: android
+    count: 1
+    app: workforce
+    flow: flows/approve.yaml
+    accounts:
+      - {username: manager1@example.com, password: "${MANAGER_PASSWORD}"}
+
+# Steps run one after another. Everyone inside a step runs at the same time.
+scenarios:
+  shift-day:
+    - guards: flows/clock-in.yaml
+    - supervisors: flows/approve.yaml
+      managers: flows/approve.yaml

@@ -1,0 +1,14 @@
+# Example only: change the texts to what your app shows.
+appId: ${APP_ID}
+---
+- launchApp:
+    clearState: true
+    arguments:
+      BACKEND_URL: ${BACKEND_URL}
+- tapOn: "Email"
+- inputText: ${USERNAME}
+- tapOn: "Password"
+- inputText: ${PASSWORD}
+- tapOn: "Sign in"
+- tapOn: "Clock in"
+- assertVisible: "You are on shift"

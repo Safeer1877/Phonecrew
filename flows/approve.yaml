@@ -1,0 +1,15 @@
+# Example only: change the texts to what your app shows.
+appId: ${APP_ID}
+---
+- launchApp:
+    clearState: true
+    arguments:
+      BACKEND_URL: ${BACKEND_URL}
+- tapOn: "Email"
+- inputText: ${USERNAME}
+- tapOn: "Password"
+- inputText: ${PASSWORD}
+- tapOn: "Sign in"
+- tapOn: "Approvals"
+- tapOn: "Approve all"
+- assertVisible: "Nothing left to approve"
