@@ -327,7 +327,8 @@ func (d *redroidDevice) Up(ctx context.Context, p *Phone) error {
 			return false, err
 		}
 		if s != "running" {
-			return false, fmt.Errorf("the Android container stopped while starting, see `docker logs %s`", name)
+			why, _ := output(ctx, nil, "docker", "inspect", "--format", "exit code {{.State.ExitCode}}, out of memory: {{.State.OOMKilled}}", name)
+			return false, fmt.Errorf("the Android container stopped while starting (%s), see `docker logs %s`", strings.TrimSpace(why), name)
 		}
 		output(ctx, nil, "adb", "connect", serial) // refused until Android listens
 		return adbReady(ctx, serial), nil

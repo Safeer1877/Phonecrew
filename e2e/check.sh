@@ -16,14 +16,20 @@ backend=$!
 finish() {
 	status=$?
 	trap - EXIT
-	[ $status = 0 ] || for f in e2e/build/backend.log $(find e2e/.phonecrew -name '*.log' -o -name log.txt); do
+	[ $status = 0 ] || for f in e2e/build/backend.log $(find e2e/.phonecrew -name '*.log' -o -name log.txt 2>/dev/null); do
 		echo "== $f"; tail -40 "$f"
 	done
+	if [ $status != 0 ] && [ "$1" = containers ]; then
+		for name in $(docker ps -a --filter name=phonecrew. --format '{{.Names}}'); do
+			echo "== docker logs $name"; docker logs --tail 40 "$name"
+			docker exec "$name" sh -c 'ls -l /dev/binder* /dev/binderfs; mount | grep binder' || true
+		done
+	fi
 	kill $backend
 	crew down --erase || status=1
 	exit $status
 }
-trap finish EXIT
+trap "finish $1" EXIT
 
 crew check
 crew capacity
