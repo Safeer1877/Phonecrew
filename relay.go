@@ -24,6 +24,9 @@ type Relay struct {
 
 func StartRelay(c *Config, phones []*Phone) (*Relay, error) {
 	r := &Relay{counts: map[string]*atomic.Int64{}}
+	if err := c.keepPorts(); err != nil {
+		return nil, err
+	}
 	for _, p := range phones {
 		if p.Port == 0 { // no backend to pass anything to
 			continue

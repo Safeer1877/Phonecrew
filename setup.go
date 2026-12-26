@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -194,6 +195,23 @@ func (s Settings) apply(raw *Config) error {
 	return nil
 }
 
+// writeAddresses writes down the first IP of every group that has none. Without
+// that it comes from the group's place in the list, so a group more or less
+// would give phones that are signed in the addresses of others.
+func writeAddresses(groups []Group) {
+	taken := map[string]bool{}
+	for _, g := range groups {
+		taken[g.FirstIP] = true
+	}
+	for i := range groups {
+		for place := i + 1; groups[i].FirstIP == "" && place < 255; place++ {
+			if ip := groupIP(place).String(); !taken[ip] {
+				groups[i].FirstIP, taken[ip] = ip, true
+			}
+		}
+	}
+}
+
 // saveSettings checks the new settings and writes them to the fleet file. The
 // file stays as it was when anything is wrong.
 func saveSettings(path string, s Settings) (*Config, error) {
@@ -205,8 +223,19 @@ func saveSettings(path string, s Settings) (*Config, error) {
 	if err != nil {
 		return nil, fmt.Errorf("the fleet file has a mistake, fix or remove it first: %w", err)
 	}
+	writeAddresses(raw.Groups) // before groups change their places
 	if err := s.apply(raw); err != nil {
 		return nil, err
+	}
+	writeAddresses(raw.Groups)
+	names := map[string]string{}
+	for _, g := range s.Groups {
+		names[g.Was] = g.Name
+	}
+	if old, err := ParseConfig(data, path); err == nil {
+		if err := movePorts(old.dir, names, old.phones); err != nil {
+			return nil, err
+		}
 	}
 	out, err := yaml.Marshal(raw)
 	if err != nil {
@@ -215,6 +244,9 @@ func saveSettings(path string, s Settings) (*Config, error) {
 	c, err := ParseConfig(out, path)
 	if err != nil {
 		return nil, errors.New(strings.TrimPrefix(err.Error(), path+": "))
+	}
+	if err := keepVersion(filepath.Dir(path), path); err != nil {
+		return nil, err
 	}
 	// Only the owner may read it: it holds the test logins.
 	return c, writeFile(path, append([]byte(fileNote), out...), 0o600)

@@ -63,6 +63,7 @@ type AndroidConfig struct {
 	Cores    int    `yaml:"cores,omitempty"`
 	Show     bool   `yaml:"show,omitempty"`
 	OwnIDs   bool   `yaml:"own_ids,omitempty"` // emulators: give each its own ANDROID_ID
+	Fresh    bool   `yaml:"fresh,omitempty"`   // emulators: start clean every time, instead of keeping apps and accounts
 	// SleepAfterMinutes is how long an emulator waits unused before it sleeps, 0 for never.
 	SleepAfterMinutes *int `yaml:"sleep_after_minutes,omitempty"`
 	FirstPort         int  `yaml:"first_port,omitempty"` // emulators
@@ -134,6 +135,11 @@ type Phone struct {
 	Proxy    *url.URL
 	Env      map[string]string
 }
+
+// groupIP is the first address of the group at a place in the setup, from 1.
+func groupIP(place int) netip.Addr { return netip.AddrFrom4([4]byte{10, 77, byte(place), 1}) }
+
+func phoneName(group string, index int) string { return fmt.Sprintf("%s-%d", group, index) }
 
 // BackendURL is the address the app on this phone must talk to, or "" when the
 // setup names no backend.
@@ -327,7 +333,7 @@ func (c *Config) build() error {
 		if err != nil {
 			return fmt.Errorf("group %s: %w", g.Name, err)
 		}
-		ip := netip.AddrFrom4([4]byte{10, 77, byte(gi + 1), 1})
+		ip := groupIP(gi + 1)
 		if g.FirstIP != "" {
 			if ip, err = netip.ParseAddr(g.FirstIP); err != nil {
 				return fmt.Errorf("group %s: first_ip %q is not an IP address", g.Name, g.FirstIP)
@@ -340,12 +346,9 @@ func (c *Config) build() error {
 		}
 		for i := 1; i <= g.Count; i++ {
 			p := &Phone{
-				Name: fmt.Sprintf("%s-%d", g.Name, i), Group: g.Name, Role: g.Role, Platform: g.Platform, Engine: engine, Push: g.Push,
+				Name: phoneName(g.Name, i), Group: g.Name, Role: g.Role, Platform: g.Platform, Engine: engine, Push: g.Push,
 				Index: i, Slot: slots[engine], App: Build{ID: app.ID, Path: c.path(app.Path)},
 				Flow: c.path(g.Flow), IP: ip, Env: g.Env,
-			}
-			if c.backend != nil {
-				p.Port = c.Relay.FirstPort + len(c.phones)
 			}
 			setDefault(&p.Role, g.Name)
 			if !ip.IsValid() {
@@ -371,6 +374,9 @@ func (c *Config) build() error {
 	}
 	if c.Relay.FirstPort < 1024 || c.Relay.FirstPort > 65000 {
 		return errors.New("relay.first_port: choose a port from 1024 to 65000")
+	}
+	if c.backend != nil {
+		c.givePorts()
 	}
 	if err := c.checkAndroidPorts(slots["emulator"], slots["redroid"]); err != nil {
 		return err
@@ -427,7 +433,7 @@ func (c *Config) checkAndroidPorts(emulators, containers int) error {
 		if first < 1024 || first > 65000 {
 			return errors.New("android.container_port: choose a port from 1024 to 65000")
 		}
-		if first < relay+len(c.phones) && relay < first+containers {
+		if first <= c.highestPort() && relay < first+containers {
 			return errors.New("android.container_port and relay.first_port overlap, move them further apart")
 		}
 	}

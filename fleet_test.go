@@ -77,6 +77,7 @@ func newRig(t *testing.T, rest string) *rig {
 	}
 	r.Fleet = NewFleet(c, printTo(r.out))
 	r.memory = func(context.Context) (Memory, error) { return Memory{FreePercent: 80}, nil }
+	r.disk = func(string) (int, error) { return 100 << 10, nil }
 	pollEvery, masterRest, settle, watchCPU, restHome = 10*time.Millisecond, 0, 0, 100*time.Millisecond, 100*time.Millisecond
 	return r
 }
@@ -149,7 +150,7 @@ func TestWholeShift(t *testing.T) {
 	calls := r.calls()
 	for call, want := range map[string]int{
 		"simctl create": 1, "simctl clone": 3, // one master, three copies
-		"emulator -avd phonecrew": 4, "-read-only": 3, // one master, a try and two copies
+		"emulator -avd phonecrew": 3, "-no-snapshot-load": 3, // one master, two phones with their own disks
 	} {
 		if n := strings.Count(calls, call); n != want {
 			t.Errorf("%s was called %d times, want %d", call, n, want)
@@ -292,7 +293,7 @@ func TestOtherWaysToStart(t *testing.T) {
 	freezes := func(t *testing.T, r *rig, args string) {
 		r.must(os.WriteFile(filepath.Join(r.state, "freezes"), []byte(args), 0o600))
 	}
-	const setup = "android: {first_port: 5566%s}\ngroups: [{name: a, platform: android, count: 3, app: crew}]"
+	const setup = "android: {fresh: true, first_port: 5566%s}\ngroups: [{name: a, platform: android, count: 3, app: crew}]"
 	ctx := context.Background()
 
 	t.Run("one works", func(t *testing.T) {
@@ -374,7 +375,8 @@ func TestFleetFileChangesWhilePhonesRun(t *testing.T) {
 		android, tool string
 		starts        int
 	}{
-		"emulators":  {"android: {avd: lite, first_port: 5562}", "-read-only", 4},
+		"emulators":  {"android: {avd: lite, first_port: 5562}", "emulator -avd phonecrew.demo", 3},
+		"copies":     {"android: {avd: lite, first_port: 5562, fresh: true}", "-read-only", 4},
 		"containers": {"android: {engine: redroid}", "docker run", 3},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -468,7 +470,7 @@ func TestClock(t *testing.T) {
 }
 
 func TestMasterFollowsTheSettings(t *testing.T) {
-	r := newRig(t, "android: {first_port: 5580}\ngroups: [{name: a, platform: android, count: 2, app: crew}]")
+	r := newRig(t, "android: {first_port: 5580, fresh: true}\ngroups: [{name: a, platform: android, count: 2, app: crew}]")
 	ctx := context.Background()
 	t.Cleanup(func() { r.Down(ctx, r.c.phones, true) })
 	r.must(r.Up(ctx, r.c.phones[:1], false))

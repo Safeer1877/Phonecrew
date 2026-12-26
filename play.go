@@ -204,7 +204,8 @@ func (f *Fleet) play(ctx context.Context, p *Phone, flow, dir string) error {
 	args := []string{"--platform", p.Platform, "--device", id, "--no-ansi", "test", "--output", dir, "--flatten"}
 	f.say(p, "playing %s", filepath.Base(flow))
 	cmd := exec.CommandContext(ctx, "maestro-runner")
-	cmd.Env = append(os.Environ(), "MAESTRO_RUNNER_NO_UPDATE_CHECK=1")
+	// It would tell its maker how it is used. What people test here stays here.
+	cmd.Env = append(os.Environ(), "MAESTRO_RUNNER_NO_UPDATE_CHECK=1", "MAESTRO_RUNNER_NO_TELEMETRY=1", "DO_NOT_TRACK=1")
 	// Pass names on the command line and values through the environment, so
 	// passwords don't show up in the computer's process list.
 	for k, v := range flowEnv(p) {

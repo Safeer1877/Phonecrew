@@ -232,12 +232,18 @@ func (s Scripts) Save(name, text string) error {
 	if err := os.MkdirAll(s.dir, 0o755); err != nil {
 		return err
 	}
+	if err := keepVersion(filepath.Dir(s.dir), path); err != nil {
+		return err
+	}
 	return writeFile(path, []byte(text), 0o644)
 }
 
 func (s Scripts) Delete(name string) error {
 	path, err := s.path(name)
 	if err != nil {
+		return err
+	}
+	if err := keepVersion(filepath.Dir(s.dir), path); err != nil {
 		return err
 	}
 	return os.Remove(path)
@@ -271,6 +277,9 @@ func writeFile(path string, data []byte, mode os.FileMode) error {
 	_, err = tmp.Write(data)
 	if err == nil {
 		err = tmp.Chmod(mode)
+	}
+	if err == nil {
+		err = tmp.Sync() // else a power cut could leave an empty file under the good name
 	}
 	if cerr := tmp.Close(); err == nil {
 		err = cerr

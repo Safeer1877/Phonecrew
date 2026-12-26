@@ -1,0 +1,216 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+)
+
+const twoAndroids = "android: {first_port: 5568%s}\ngroups: [{name: a, platform: android, count: 2, app: crew}]"
+
+func androids(t *testing.T, more string) (*rig, *emulatorDevice) {
+	r := newRig(t, strings.Replace(twoAndroids, "%s", more, 1))
+	t.Cleanup(func() { r.Down(context.Background(), r.c.phones, true) })
+	return r, r.device(r.c.phones[0]).(*emulatorDevice)
+}
+
+// again is the fleet after Phonecrew was closed and opened, with another setup.
+func (r *rig) again(change func(*Config)) {
+	r.t.Helper()
+	c, err := LoadConfig(filepath.Join(r.c.dir, "fleet.yaml"))
+	r.must(err)
+	change(c)
+	memory, disk := r.memory, r.disk
+	r.Fleet = NewFleet(c, printTo(r.out))
+	r.memory, r.disk = memory, disk
+}
+
+// apps reads what was installed on a phone's disk.
+func (r *rig) apps(p *Phone) string {
+	r.t.Helper()
+	k, ok, err := r.device(p).(*emulatorDevice).disk(r.c.deviceName(p))
+	r.must(err)
+	if !ok {
+		return "no disk"
+	}
+	data, _ := os.ReadFile(filepath.Join(k.dir, "apps"))
+	return strings.TrimSpace(string(data))
+}
+
+func TestAndroidPhonesKeepWhatIsOnThem(t *testing.T) {
+	r, d := androids(t, "")
+	ctx := context.Background()
+	sign := func(p *Phone, as string) { r.must(d.Install(ctx, &Phone{Name: p.Name, App: Build{Path: as}})) }
+	r.must(r.Up(ctx, r.c.phones, false))
+	first, second := r.c.phones[0], r.c.phones[1]
+	sign(first, "account-of-the-first")
+	sign(second, "account-of-the-second")
+	kept := func(when string) {
+		t.Helper()
+		if a, b := r.apps(first), r.apps(second); !strings.Contains(a, "of-the-first") || strings.Contains(a, "of-the-second") || !strings.Contains(b, "of-the-second") {
+			t.Fatalf("%s, the phones have %q and %q", when, a, b)
+		}
+	}
+	kept("at first")
+
+	r.must(r.Down(ctx, r.c.phones, false))
+	r.must(r.Up(ctx, r.c.phones, false))
+	kept("after switching them off")
+	if n := r.count("shell reboot -p"); n != 3 { // the master and both phones
+		t.Errorf("%d phones were switched off the way that saves everything, want 3", n)
+	}
+
+	// The computer stops without warning.
+	for _, p := range r.c.phones {
+		n, _ := d.note(r.c.deviceName(p))
+		syscall.Kill(n.pid, syscall.SIGKILL)
+		r.must(os.Remove(filepath.Join(r.state, "android", emulatorSerial(n.port))))
+	}
+	r.again(func(c *Config) { c.Android.MemoryMB = 2048 }) // and a new version wants more memory
+	r.must(d.gone(ctx, r.c.deviceName(second)))
+	r.must(r.Up(ctx, r.c.phones, false))
+	kept("after a crash and a change of the setup")
+	if n := strings.Count(r.out.String(), "Making the light Android master"); n != 1 {
+		t.Errorf("made the master %d times, although no phone needed a new disk", n)
+	}
+	k, _, _ := d.disk(r.c.deviceName(first))
+	if config, _ := os.ReadFile(filepath.Join(k.dir, "config.ini")); !strings.Contains(string(config), "hw.ramSize=2048\n") || !strings.Contains(string(config), "AvdId=phonecrew.demo.a-1\n") {
+		t.Errorf("the phone's settings don't follow the setup:\n%s", config)
+	}
+
+	// Another name keeps the phone, on or off.
+	r.must(r.Rename(ctx, first, &Phone{Name: "new-1", Engine: "emulator"}))
+	if got := r.apps(&Phone{Name: "new-1", Engine: "emulator"}); !strings.Contains(got, "of-the-first") {
+		t.Errorf("after another name the phone has %q", got)
+	}
+	if err := r.Rename(ctx, second, &Phone{Name: "new-1", Engine: "emulator"}); err == nil {
+		t.Error("a new name replaced another phone")
+	}
+	r.must(r.Rename(ctx, &Phone{Name: "new-1", Engine: "emulator"}, first))
+	kept("after a name and back")
+
+	// Clean starts leave the disks alone.
+	r.must(r.Down(ctx, r.c.phones, false))
+	r.again(func(c *Config) { c.Android.Fresh = true })
+	r.must(r.Up(ctx, r.c.phones, false))
+	r.must(r.Down(ctx, r.c.phones, false))
+	kept("after clean starts")
+
+	// Deleting the masters is no reason to lose a phone, deleting a phone is.
+	r.again(func(*Config) {})
+	r.must(r.EraseMasters(ctx))
+	kept("without a master")
+	r.must(r.Down(ctx, r.c.phones[:1], true))
+	if got := r.apps(first); got != "no disk" {
+		t.Errorf("a deleted phone still has %q", got)
+	}
+	r.must(r.Down(ctx, r.c.phones, true))
+	if left, _ := os.ReadDir(d.avdHome()); len(left) != 0 {
+		t.Errorf("left behind: %v", left)
+	}
+}
+
+func TestPhonesWithDisksTryOtherWays(t *testing.T) {
+	r, d := androids(t, "")
+	ctx := context.Background()
+	freeze := func(args string) {
+		r.must(os.WriteFile(filepath.Join(r.state, "freezes"), []byte(args), 0o600))
+	}
+	r.must(r.Up(ctx, r.c.phones[:1], false))
+	r.must(r.Down(ctx, r.c.phones, false))
+	freeze("-gpu auto") // for example after an update of the emulator
+	r.must(r.Up(ctx, r.c.phones[:1], false))
+	r.must(r.Down(ctx, r.c.phones, false))
+	before := r.count("-gpu auto")
+	r.must(r.Up(ctx, r.c.phones[:1], false))
+	if r.count("-gpu auto") != before {
+		t.Error("the phone did not remember which way works")
+	}
+	r.must(r.Down(ctx, r.c.phones, false))
+
+	freeze("-avd phonecrew.demo")
+	var closed *closedError
+	if err := d.Up(ctx, r.c.phones[0]); !errors.As(err, &closed) {
+		t.Errorf("error = %v", err)
+	}
+	if r.apps(r.c.phones[0]) == "no disk" {
+		t.Error("a phone that was in use lost its disk because it did not start")
+	}
+	if err := d.Up(ctx, r.c.phones[1]); !errors.As(err, &closed) {
+		t.Errorf("error = %v", err)
+	}
+	if r.apps(r.c.phones[1]) != "no disk" {
+		t.Error("a new phone that never started keeps a disk that may be bad")
+	}
+}
+
+func TestOwnIDsAreMadeOnce(t *testing.T) {
+	r, _ := androids(t, ", own_ids: true")
+	ctx := context.Background()
+	for range 2 {
+		r.must(r.Up(ctx, r.c.phones, false))
+		r.must(r.Down(ctx, r.c.phones, false))
+	}
+	if n := r.count("settings_ssaid.xml"); n != 2 {
+		t.Errorf("made %d ids for 2 phones", n)
+	}
+}
+
+// A real disk image, as QEMU makes it, must work after a copy and after a move.
+func TestDiskImagesMove(t *testing.T) {
+	if _, err := exec.LookPath("qemu-img"); err != nil {
+		t.Skip("qemu-img is not installed")
+	}
+	qemu := func(args ...string) string {
+		t.Helper()
+		out, err := exec.Command("qemu-img", args...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("qemu-img %v: %v\n%s", args, err, out)
+		}
+		return string(out)
+	}
+	home := t.TempDir()
+	master, copied := filepath.Join(home, "m"), filepath.Join(home, "a-copy-with-a-much-longer-name-than-the-master")
+	if err := os.Mkdir(master, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	system := filepath.Join(home, "system.img")
+	for _, f := range []string{system, filepath.Join(master, "userdata-qemu.img")} {
+		if err := os.WriteFile(f, []byte(strings.Repeat(filepath.Base(f)+" ", 9000)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	image := func(dir, name string) string { return filepath.Join(dir, name+".qcow2") }
+	qemu("create", "-q", "-f", "qcow2", "-F", "raw", "-b", filepath.Join(master, "userdata-qemu.img"), image(master, "userdata-qemu.img"))
+	qemu("create", "-q", "-f", "qcow2", "-F", "raw", "-b", system, image(master, "system.img"))
+	if err := copyFolder(context.Background(), master, copied); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"userdata-qemu.img", "system.img"} {
+		if err := settleImage(image(copied, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.RemoveAll(master); err != nil { // the copy must not need it
+		t.Fatal(err)
+	}
+	for name, base := range map[string]string{"userdata-qemu.img": filepath.Join(copied, "userdata-qemu.img"), "system.img": system} {
+		if out := qemu("info", image(copied, name)); !strings.Contains(out, "backing file: "+base+"\n") || !strings.Contains(out, "backing file format: raw") {
+			t.Errorf("%s:\n%s", name, out)
+		}
+		qemu("check", image(copied, name))
+		raw := filepath.Join(home, "raw")
+		qemu("convert", "-O", "raw", image(copied, name), raw)
+		if data, _ := os.ReadFile(raw); !strings.HasPrefix(string(data), name+" "+name) {
+			t.Errorf("%s reads %.40q", name, data)
+		}
+	}
+	if err := settleImage(filepath.Join(copied, "userdata-qemu.img")); err != nil {
+		t.Errorf("a plain file: %v", err)
+	}
+}

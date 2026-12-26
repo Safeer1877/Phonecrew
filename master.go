@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -15,21 +14,23 @@ import (
 
 // All Android phones with Google services are copies of one master. The master
 // is made once from a virtual device of Android Studio: smaller, and with the
-// apps nobody tests switched off. It is saved while it is on, like a laptop that
-// sleeps, so a copy continues from there within seconds. The emulator opens it
-// read-only for every copy: copies share its files and keep only their own
+// apps nobody tests switched off. Each phone then gets a copy of its disk (see
+// disk.go).
+//
+// With android.fresh the master is instead saved while it is on, like a laptop
+// that sleeps, so a copy continues from there within seconds. The emulator opens
+// it read-only for every copy: copies share its files and keep only their own
 // changes, which are gone when they close.
 
 const (
 	masterAVD = "phonecrew"
 	// masterVersion goes up when the recipe below changes, so that old masters
 	// are made again.
-	masterVersion = 2
+	masterVersion = 3
 )
 
 // lightSettings replace the settings of the same name in the original.
 var lightSettings = []string{
-	"disk.dataPartition.size=2G",
 	"fastboot.forceColdBoot=no",
 	"hw.audioInput=no",
 	"hw.audioOutput=no",
@@ -78,30 +79,23 @@ func batch(ctx context.Context) context.Context {
 	return context.WithValue(ctx, batchKey{}, new(error))
 }
 
-// master makes sure the master exists and fits the current settings. It returns
-// the way to start its copies.
-func (d *emulatorDevice) master(ctx context.Context, slot int) (w way, err error) {
+// master makes sure the master exists and fits the current settings. Then it
+// calls use with the way to start it, and lets nobody change it meanwhile.
+func (d *emulatorDevice) master(ctx context.Context, slot int, use func(way int) error) error {
 	select {
 	case making <- struct{}{}:
 		defer func() { <-making }()
 	case <-ctx.Done():
-		return way{}, ctx.Err()
-	}
-	if failed, ok := ctx.Value(batchKey{}).(*error); ok {
-		if *failed != nil {
-			return way{}, *failed
-		}
-		defer func() { *failed = err }()
+		return ctx.Err()
 	}
 	source, err := sourceAVD(d.c.Android.AVD)
 	if err != nil {
-		return way{}, err
+		return err
 	}
 	settings, err := d.lightConfig(source)
 	if err != nil {
-		return way{}, err
+		return err
 	}
-	ways := d.ways()
 	dir := filepath.Join(d.avdHome(), masterAVD+".avd")
 	ready := filepath.Join(dir, "ready")
 	stamp := fmt.Sprintf("%x", sha256.Sum256(fmt.Appendf(nil, "%d\n%s\n%q", masterVersion, settings, d.c.Android.ExtraArgs)))
@@ -110,25 +104,48 @@ func (d *emulatorDevice) master(ctx context.Context, slot int) (w way, err error
 	if old, err := os.ReadFile(ready); err == nil {
 		fmt.Sscan(string(old), &madeOf, &works)
 	}
-	if madeOf == stamp && works < len(ways) {
-		return ways[works], d.writeINI(dir) // the folder may have been moved
+	if madeOf == stamp && works < len(d.ways()) {
+		if err := d.writeINI(masterAVD, dir); err != nil { // the folder may have been moved
+			return err
+		}
+		return use(works)
 	}
 
+	failed, together := ctx.Value(batchKey{}).(*error)
+	if together && *failed != nil {
+		return *failed
+	}
+	works, err = d.remake(ctx, source, dir, settings, slot)
+	if err == nil {
+		err = os.WriteFile(ready, fmt.Appendf(nil, "%s %d\n", stamp, works), 0o644)
+	}
+	if err != nil {
+		if together {
+			*failed = err
+		}
+		return err
+	}
+	return use(works)
+}
+
+// remake makes the master again, and returns the first way that works.
+func (d *emulatorDevice) remake(ctx context.Context, source, dir, settings string, slot int) (works int, err error) {
 	names, err := d.Names(ctx)
 	if err != nil {
-		return way{}, err
+		return 0, err
 	}
 	for _, name := range names {
-		_, running := d.note(name)
+		n, running := d.note(name)
 		if name == masterAVD { // an attempt that was interrupted
 			if err := d.stop(ctx, name); err != nil {
-				return way{}, err
+				return 0, err
 			}
-		} else if running {
-			return way{}, errors.New("the Android settings changed: switch off all Android phones first, so their master can be made again")
+		} else if running && copiesMaster(n) {
+			return 0, errors.New("the Android settings changed: switch off all Android phones first, so their master can be made again")
 		}
 	}
 	d.tell("Making the light Android master from " + strings.TrimSuffix(filepath.Base(source), ".avd") + ". This happens once and takes a few minutes.")
+	ways := d.ways()
 	var first error
 	for i, w := range ways {
 		err := d.make(ctx, dir, settings, slot, w)
@@ -136,12 +153,12 @@ func (d *emulatorDevice) master(ctx context.Context, slot int) (w way, err error
 			if i > 0 {
 				d.tell("This works. The difference: " + w.costs + ".")
 			}
-			return w, os.WriteFile(ready, fmt.Appendf(nil, "%s %d\n", stamp, i), 0o644)
+			return i, nil
 		}
 		err = errors.Join(err, d.stop(context.WithoutCancel(ctx), masterAVD))
 		var closed *closedError
 		if !errors.As(err, &closed) {
-			return way{}, fmt.Errorf("making the Android master: %w", err)
+			return 0, fmt.Errorf("making the Android master: %w", err)
 		}
 		// Keep this log: the next start writes over it.
 		kept := strings.TrimSuffix(closed.log, ".log") + fmt.Sprintf("-try-%d.log", i+1)
@@ -155,10 +172,11 @@ func (d *emulatorDevice) master(ctx context.Context, slot int) (w way, err error
 			d.tell(fmt.Sprintf("%s closed while starting: %s. Trying another way: %s.", emulatorVersion(closed.log), closed.problem, ways[i+1].costs))
 		}
 	}
-	return way{}, fmt.Errorf("making the Android master: %w. None of the %d ways to start it worked. Update the Android Emulator in Android Studio (Settings, Android SDK, SDK Tools), then start again", first, len(ways))
+	return 0, fmt.Errorf("making the Android master: %w. None of the %d ways to start it worked. Update the Android Emulator in Android Studio (Settings, Android SDK, SDK Tools), then start again", first, len(ways))
 }
 
-// make makes the master in one of the ways, and tries a copy of it.
+// make makes the master in one of the ways. Where phones are to continue from
+// the running master, it also tries one, because that can fail on its own.
 func (d *emulatorDevice) make(ctx context.Context, dir, settings string, slot int, w way) error {
 	if err := os.RemoveAll(dir); err != nil {
 		return err
@@ -166,16 +184,16 @@ func (d *emulatorDevice) make(ctx context.Context, dir, settings string, slot in
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	if err := d.writeINI(dir); err != nil {
+	if err := d.writeINI(masterAVD, dir); err != nil {
 		return err
 	}
 	if err := os.WriteFile(filepath.Join(dir, "config.ini"), []byte(settings), 0o644); err != nil {
 		return err
 	}
-	if err := d.prepare(ctx, slot, w); err != nil {
+	if err := d.prepare(ctx, slot, w); err != nil || d.keeps() {
 		return err
 	}
-	n, exited, err := d.start(masterAVD, slot, w, "-read-only")
+	n, exited, err := d.start(masterAVD, masterAVD, slot, w, "-read-only")
 	if err != nil {
 		return err
 	}
@@ -185,13 +203,13 @@ func (d *emulatorDevice) make(ctx context.Context, dir, settings string, slot in
 	return d.stop(ctx, masterAVD)
 }
 
-func (d *emulatorDevice) writeINI(dir string) error {
-	return os.WriteFile(filepath.Join(d.avdHome(), masterAVD+".ini"), []byte("avd.ini.encoding=UTF-8\npath="+dir+"\n"), 0o644)
-}
-
 // prepare starts the master for the first time and slims it.
 func (d *emulatorDevice) prepare(ctx context.Context, slot int, w way) error {
-	n, exited, err := d.start(masterAVD, slot, w)
+	var more []string
+	if d.keeps() {
+		more = cold
+	}
+	n, exited, err := d.start(masterAVD, masterAVD, slot, w, more...)
 	if err != nil {
 		return err
 	}
@@ -229,6 +247,10 @@ func (d *emulatorDevice) prepare(ctx context.Context, slot int, w way) error {
 			return err
 		}
 	}
+	if d.keeps() {
+		d.powerOff(ctx, masterAVD, n)
+		return d.stop(ctx, masterAVD)
+	}
 	if _, err := adb(ctx, serial, "shell", "sync"); err != nil {
 		return err
 	}
@@ -258,32 +280,28 @@ func (d *emulatorDevice) ownID(ctx context.Context, serial string) error {
 	return err
 }
 
+// hardware is what the setup says about each phone's processor and memory.
+func (d *emulatorDevice) hardware() []string {
+	return []string{fmt.Sprintf("hw.cpu.ncore=%d", d.c.Android.Cores), fmt.Sprintf("hw.ramSize=%d", d.c.Android.MemoryMB)}
+}
+
+// unwanted are settings of the original that the master must not have.
+var unwanted = regexp.MustCompile(`(?m)^\s*(skin\.(name|path|dynamic)|sdcard\.(size|path)|hw\.initialOrientation)\s*=.*\n?`)
+
 // lightConfig is the master's config.ini: the original's, made smaller.
 func (d *emulatorDevice) lightConfig(source string) (string, error) {
 	data, err := os.ReadFile(filepath.Join(source, "config.ini"))
 	if err != nil {
 		return "", err
 	}
-	light := append([]string{
-		"AvdId=" + masterAVD, "avd.ini.displayname=" + masterAVD,
-		fmt.Sprintf("hw.cpu.ncore=%d", d.c.Android.Cores), fmt.Sprintf("hw.ramSize=%d", d.c.Android.MemoryMB),
-	}, lightSettings...)
-	replaced := map[string]bool{"skin.name": true, "skin.path": true, "skin.dynamic": true, "sdcard.size": true, "sdcard.path": true, "hw.initialOrientation": true}
-	for _, line := range light {
-		key, _, _ := strings.Cut(line, "=")
-		replaced[key] = true
+	// The most a phone can keep. It uses space only for what is there. Phones
+	// that keep things also collect the updates of Google's services.
+	room := "disk.dataPartition.size=2G"
+	if d.keeps() {
+		room = "disk.dataPartition.size=6G"
 	}
-	var out []string
-	lines := bufio.NewScanner(strings.NewReader(string(data)))
-	for lines.Scan() {
-		key, value, ok := strings.Cut(lines.Text(), "=")
-		if key = strings.TrimSpace(key); ok && !replaced[key] {
-			out = append(out, key+"="+strings.TrimSpace(value))
-		}
-	}
-	out = append(out, light...)
-	slices.Sort(out)
-	return strings.Join(out, "\n") + "\n", nil
+	light := slices.Concat([]string{"AvdId=" + masterAVD, "avd.ini.displayname=" + masterAVD, room}, d.hardware(), lightSettings)
+	return setLines(unwanted.ReplaceAllString(string(data), ""), light), nil
 }
 
 var (
@@ -348,10 +366,13 @@ func sourceAVD(name string) (string, error) {
 	return best, nil
 }
 
-// EraseMasters gives back the master's disk space. The next start makes a new one.
+// EraseMasters gives back the master's disk space. The next new phone needs
+// another one. Phones have their own disks and stay.
 func (d *emulatorDevice) EraseMasters(ctx context.Context) error {
 	if err := d.stop(ctx, masterAVD); err != nil {
 		return err
 	}
-	return os.RemoveAll(d.avdHome())
+	err := errors.Join(os.RemoveAll(filepath.Join(d.avdHome(), masterAVD+".avd")), os.RemoveAll(d.iniFile(masterAVD)))
+	os.Remove(d.avdHome()) // works only when no phone is left in there
+	return err
 }

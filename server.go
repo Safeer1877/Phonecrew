@@ -238,6 +238,11 @@ func (s *Server) handler() http.Handler {
 	})
 	mux.HandleFunc("GET /api/built", func(w http.ResponseWriter, _ *http.Request) { reply(w, builtApps(), nil) })
 	post(mux, "/api/settings", func(_ context.Context, in Settings) (any, error) { return nil, s.save(in) })
+	mux.HandleFunc("GET /api/earlier", func(w http.ResponseWriter, _ *http.Request) {
+		v, err := earlierSetups(s.file)
+		reply(w, v, err)
+	})
+	post(mux, "/api/restore", func(_ context.Context, in struct{ ID string }) (any, error) { return nil, s.restore(in.ID) })
 	post(mux, "/api/resize", func(_ context.Context, in struct {
 		Group string
 		Count int
@@ -479,6 +484,22 @@ var errNoSetup = errors.New("finish the setup first")
 var errChanging = errors.New("the setup is being changed, try again in a moment")
 
 func (s *Server) save(in Settings) error {
+	return s.change(func() (*Config, error) {
+		c, err := saveSettings(s.file, in)
+		if err == nil {
+			s.keepRenamed(in, c)
+		}
+		return c, err
+	})
+}
+
+// restore goes back to an earlier setup.
+func (s *Server) restore(id string) error {
+	return s.change(func() (*Config, error) { return restoreSetup(s.file, id) })
+}
+
+// change puts another setup in place, unless phones are busy.
+func (s *Server) change(with func() (*Config, error)) error {
 	s.mu.Lock()
 	err := errChanging
 	if !s.changing {
@@ -492,14 +513,13 @@ func (s *Server) save(in Settings) error {
 	if err != nil {
 		return err
 	}
-	c, err := saveSettings(s.file, in)
+	c, err := with()
 	if err != nil {
 		s.mu.Lock()
 		s.changing = false
 		s.mu.Unlock()
 		return err
 	}
-	s.keepRenamed(in, c)
 	s.use(c, nil)
 	s.offRemoved()
 	return nil

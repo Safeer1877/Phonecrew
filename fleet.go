@@ -23,6 +23,7 @@ type Fleet struct {
 
 	installed *sync.Map // which build of the app each phone has, by phone name
 	memory    func(context.Context) (Memory, error)
+	disk      func(dir string) (freeMB int, err error)
 	relay     *Relay // set when somebody else keeps the relay open
 	anyway    bool   // start phones even when memory is low
 }
@@ -52,7 +53,7 @@ var engines = []string{"ios", "emulator", "redroid"}
 
 func NewFleet(c *Config, tell Report) *Fleet {
 	general := func(text string) { tell(nil, text) }
-	return &Fleet{c: c, tell: tell, memory: readMemory, installed: &sync.Map{}, boots: make(chan struct{}, c.Limits.BootTogether),
+	return &Fleet{c: c, tell: tell, memory: readMemory, disk: freeDiskMB, installed: &sync.Map{}, boots: make(chan struct{}, c.Limits.BootTogether),
 		devices: map[string]Device{"ios": newIOS(c, general), "emulator": newEmulator(c, general), "redroid": newRedroid(c)}}
 }
 
@@ -143,6 +144,18 @@ func (f *Fleet) checkMemory(ctx context.Context) error {
 	return nil
 }
 
+// minDiskMB is what has to be free before a phone starts. A phone that finds the
+// disk full in the middle of its work can lose what is on it.
+const minDiskMB = 4 << 10
+
+func (f *Fleet) checkDisk() error {
+	free, err := f.disk(f.c.dir)
+	if err != nil || free >= minDiskMB {
+		return err
+	}
+	return fmt.Errorf("not started, this computer's disk is almost full (%.1f GB free, phones need %d GB to be safe)", float64(free)/1024, minDiskMB>>10)
+}
+
 // bringLimit covers creating, starting and installing. Without it, one stuck
 // phone would hold up the whole fleet forever.
 const bringLimit = 15 * time.Minute
@@ -158,7 +171,7 @@ func (f *Fleet) bring(ctx context.Context, p *Phone) error {
 	}
 	if state == Off {
 		f.installed.Delete(p.Name)
-		if err := f.checkMemory(ctx); err != nil {
+		if err := errors.Join(f.checkMemory(ctx), f.checkDisk()); err != nil {
 			return err
 		}
 	}

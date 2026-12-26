@@ -19,7 +19,7 @@ import (
 )
 
 // emulatorDevice runs phones on Google's emulator, as copies of one light
-// master (see master.go). Android keeps the processor busy even when nobody uses
+// master (see master.go and disk.go). Android keeps the processor busy even when nobody uses
 // it, so a phone that waits is put to sleep and wakes when it is used.
 type emulatorDevice struct {
 	androidDevice
@@ -83,25 +83,47 @@ func (d *emulatorDevice) write(name string, n note) error {
 	return errors.Join(err, f.Close())
 }
 
-// Names lists the emulators phonecrew has a note about.
+// Names lists the phones that are on or have a disk.
 func (d *emulatorDevice) Names(context.Context) ([]string, error) {
-	files, err := filepath.Glob(filepath.Join(d.runDir(), "*"+noteExt))
-	for i, f := range files {
-		files[i] = strings.TrimSuffix(filepath.Base(f), noteExt)
+	var names []string
+	for dir, ext := range map[string]string{d.runDir(): noteExt, d.avdHome(): ".ini"} {
+		files, err := filepath.Glob(filepath.Join(dir, "*"+ext))
+		if err != nil {
+			return nil, err
+		}
+		for _, f := range files {
+			names = append(names, strings.TrimSuffix(filepath.Base(f), ext))
+		}
 	}
-	return files, err
+	slices.Sort(names)
+	return slices.Compact(names), nil
 }
 
-// Rename gives a phone to another name in the setup. It stays on.
+// Rename gives a phone to another name in the setup. It stays on, and keeps what
+// is on it.
 func (d *emulatorDevice) Rename(_ context.Context, from, to *Phone) error {
-	err := os.Link(d.noteFile(d.c.deviceName(from)), d.noteFile(d.c.deviceName(to))) // unlike a move, never replaces another phone
-	if errors.Is(err, os.ErrNotExist) {
-		return nil // it is off, and nothing is left of it
+	was, is := d.c.deviceName(from), d.c.deviceName(to)
+	files := [][2]string{{d.iniFile(was), d.iniFile(is)}, {d.noteFile(was), d.noteFile(is)}}
+	var linked []string
+	for _, f := range files {
+		err := os.Link(f[0], f[1]) // unlike a move, never replaces another phone
+		if errors.Is(err, os.ErrNotExist) {
+			continue // it has no disk, or it is off
+		}
+		if err != nil {
+			for _, l := range linked {
+				os.Remove(l)
+			}
+			return err
+		}
+		linked = append(linked, f[1])
 	}
-	if err != nil {
-		return err
+	for _, f := range files {
+		if err := os.Remove(f[0]); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
 	}
-	return os.Remove(d.noteFile(d.c.deviceName(from)))
+	return nil
 }
 
 // State doesn't ask the phone, which may be too busy to answer.
@@ -255,26 +277,17 @@ func (d *emulatorDevice) Up(ctx context.Context, p *Phone) error {
 		defer done()
 		return d.Connect(ctx, p)
 	}
-	var exited <-chan struct{}
-	if !on {
-		w, err := d.master(ctx, p.Slot)
-		if err != nil {
-			return err
-		}
-		if n, exited, err = d.start(name, p.Slot, w, "-read-only"); err != nil {
-			return err
-		}
+	var err error
+	switch {
+	case on: // somebody else is starting it
+		err = d.booted(ctx, name, n.port, nil)
+	case d.keeps():
+		n, err = d.openOwn(ctx, p)
+	default:
+		n, err = d.openCopy(ctx, p)
 	}
-	if err := d.booted(ctx, name, n.port, exited); err != nil {
+	if err != nil {
 		return err
-	}
-	if !on && d.c.Android.OwnIDs {
-		if err := d.ownID(ctx, emulatorSerial(n.port)); err != nil {
-			return err
-		}
-		if err := d.booted(ctx, name, n.port, exited); err != nil {
-			return err
-		}
 	}
 	if err := d.setClock(ctx, name, emulatorSerial(n.port)); err != nil {
 		return err
@@ -284,6 +297,24 @@ func (d *emulatorDevice) Up(ctx context.Context, p *Phone) error {
 		return err
 	}
 	return d.Connect(ctx, p)
+}
+
+// openCopy starts a phone that forgets everything when it closes: a second look
+// at the running master, as it was saved.
+func (d *emulatorDevice) openCopy(ctx context.Context, p *Phone) (n note, err error) {
+	name := d.c.deviceName(p)
+	var w way
+	if err := d.master(ctx, p.Slot, func(i int) error { w = d.ways()[i]; return nil }); err != nil {
+		return note{}, err
+	}
+	n, exited, err := d.start(name, masterAVD, p.Slot, w, "-read-only")
+	if err != nil {
+		return note{}, err
+	}
+	if err := d.booted(ctx, name, n.port, exited); err != nil {
+		return note{}, err
+	}
+	return n, d.first(ctx, name, n)
 }
 
 // setClock makes sure that a phone knows the time. It continues from the moment
@@ -365,11 +396,6 @@ func (d *emulatorDevice) logFile(name string) string {
 //   - Bluetooth and Uwb would start one more program and serve no test here.
 var emulatorFeatures = []string{"-feature", "-WiFiPacketStream", "-feature", "-BluetoothEmulation", "-feature", "-Uwb"}
 
-// sharedMemory lets copies share the memory of the saved master, and use more
-// only for what they change. Google switches it off with the words "stability
-// issues".
-const sharedMemory = "QuickbootFileBacked"
-
 // A way is one of the ways to start the emulator. The master and its copies must
 // use the same one.
 type way struct {
@@ -388,12 +414,22 @@ func (d *emulatorDevice) ways() []way {
 		chip = "host"
 	}
 	const processor = "swiftshader_indirect"
+	const sharedMemory = "QuickbootFileBacked"
 	const draws, own = "the processor draws the screens, which is slower", "every phone needs its own memory, so fewer fit"
 	ways := []way{
-		{[]string{"-gpu", chip, "-feature", sharedMemory}, ""},
-		{[]string{"-gpu", processor, "-feature", sharedMemory}, draws},
-		{[]string{"-gpu", chip, "-feature", "-" + sharedMemory}, own},
-		{[]string{"-gpu", processor, "-feature", "-" + sharedMemory}, draws + ", and " + own},
+		// A phone with its own disk starts from there, so no memory is saved or shared.
+		{[]string{"-gpu", chip, "-feature", "-" + sharedMemory}, ""},
+		{[]string{"-gpu", processor, "-feature", "-" + sharedMemory}, draws},
+	}
+	if !d.keeps() {
+		// Copies can share the memory of the saved master, and use more only for
+		// what they change. Google switches that off with the words "stability issues".
+		ways = []way{
+			{[]string{"-gpu", chip, "-feature", sharedMemory}, ""},
+			{[]string{"-gpu", processor, "-feature", sharedMemory}, draws},
+			{[]string{"-gpu", chip, "-feature", "-" + sharedMemory}, own},
+			{[]string{"-gpu", processor, "-feature", "-" + sharedMemory}, draws + ", and " + own},
+		}
 	}
 	// The setup may have chosen already.
 	return slices.DeleteFunc(ways, func(w way) bool {
@@ -434,9 +470,9 @@ func (d *emulatorDevice) freePort(slot int) (int, error) {
 	return 0, errors.New("Android's tools have no place for another emulator: switch off some Android phones, also the ones in Android Studio")
 }
 
-// start opens an emulator on the master, and returns a channel that closes
-// when the emulator does.
-func (d *emulatorDevice) start(name string, slot int, w way, more ...string) (n note, exited <-chan struct{}, err error) {
+// start opens an emulator on an AVD, which is a disk's or the master's, and
+// returns a channel that closes when the emulator does.
+func (d *emulatorDevice) start(name, avd string, slot int, w way, more ...string) (n note, exited <-chan struct{}, err error) {
 	d.opening.Lock() // so two phones never pick the same port
 	defer d.opening.Unlock()
 	port, err := d.freePort(slot)
@@ -444,7 +480,7 @@ func (d *emulatorDevice) start(name string, slot int, w way, more ...string) (n 
 		return note{}, nil, err
 	}
 	a := d.c.Android
-	args := slices.Concat([]string{"-avd", masterAVD, "-port", strconv.Itoa(port), "-no-audio", "-no-boot-anim", "-no-metrics"}, emulatorFeatures, w.args, more)
+	args := slices.Concat([]string{"-avd", avd, "-port", strconv.Itoa(port), "-no-audio", "-no-boot-anim", "-no-metrics"}, emulatorFeatures, w.args, more)
 	if a.MemoryMB < 2560 {
 		// Without this, the emulator quietly raises small sizes to 2560 MB.
 		args = append(args, "-lowram")
@@ -504,10 +540,18 @@ func (d *emulatorDevice) answer(ctx context.Context, p *Phone, serial string) er
 	})
 }
 
-// Down closes the emulator. There is nothing more to erase: copies forget
-// everything when they close.
-func (d *emulatorDevice) Down(ctx context.Context, p *Phone, _ bool) error {
-	return d.stop(ctx, d.c.deviceName(p))
+// Down closes the emulator. What is on the phone stays on its disk.
+func (d *emulatorDevice) Down(ctx context.Context, p *Phone, erase bool) error {
+	name := d.c.deviceName(p)
+	if err := d.stop(ctx, name); err != nil || !erase {
+		return err
+	}
+	return d.eraseDisk(name)
+}
+
+// copiesMaster tells whether a running emulator only looks at the master.
+func copiesMaster(n note) bool {
+	return strings.Contains(commandLine(n.pid), "\x00-avd\x00"+masterAVD+"\x00")
 }
 
 func (d *emulatorDevice) stop(ctx context.Context, name string) error {
@@ -518,8 +562,13 @@ func (d *emulatorDevice) stop(ctx context.Context, name string) error {
 		if n.status == noteAsleep { // it can't close in its sleep
 			console(ctx, emulatorSerial(n.port), "avd", "resume")
 		}
+		if n.status != noteBusy && !copiesMaster(n) {
+			d.powerOff(ctx, name, n)
+		}
 		// Ask politely first; the emulator may be too stuck to listen.
-		console(ctx, emulatorSerial(n.port), "kill")
+		if _, on := d.note(name); on {
+			console(ctx, emulatorSerial(n.port), "kill")
+		}
 		if err := d.gone(ctx, name); err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()

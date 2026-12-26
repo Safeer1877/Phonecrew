@@ -386,7 +386,7 @@ func TestPhonesFollowTheSetup(t *testing.T) {
 	}
 	d.must(d.s.scripts.Save("clock-in.yaml", "appId: x\n---\n- back\n"))
 	d.must(d.finish(request{Action: "run", Script: "clock-in.yaml"}))
-	if len(d.visits) != 3 || d.count("simctl clone") != 2 || d.count("emulator -avd") != 3 {
+	if len(d.visits) != 3 || d.count("simctl clone") != 2 || d.count("emulator -avd") != 2 {
 		t.Errorf("not the same phones: %d visits\n%s", len(d.visits), d.calls())
 	}
 
@@ -394,7 +394,7 @@ func TestPhonesFollowTheSetup(t *testing.T) {
 	save(func(in *Settings) {
 		in.Groups[0].Count, in.Groups[0].Accounts, in.Groups = 1, in.Groups[0].Accounts[:1], in.Groups[:1]
 	})
-	if st := d.s.state(); len(st.Phones) != 1 || st.Phones[0].State != On || st.Removed != 1 {
+	if st := d.s.state(); len(st.Phones) != 1 || st.Phones[0].State != On || st.Removed != 2 {
 		t.Errorf("after leaving out an iPhone and an Android phone: %+v", st)
 	}
 	if left, _ := os.ReadDir(filepath.Join(d.state, "android")); len(left) != 0 {

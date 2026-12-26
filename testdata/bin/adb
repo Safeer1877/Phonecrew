@@ -12,12 +12,13 @@ case "$*" in # a phone that sleeps answers nobody
 esac
 case "$*" in
 "shell getprop sys.boot_completed") echo 1 ;;
-"emu kill") rm "$FAKE/android/$serial" ;;
+"emu kill"|"shell reboot -p") rm "$FAKE/android/$serial" ;;
 "shell pm list packages -e") echo package:com.google.android.youtube; echo package:com.google.android.gms ;;
 root|"shell sync"|"shell pm "*|"shell settings put"*|"shell stop; "*) ;;
 "shell date +%s") if [ -f "$FAKE/late" ]; then echo 1700000000; else date +%s; fi ;;
 "shell cmd network_time"*) [ -f "$FAKE/offline" ] || rm -f "$FAKE/late" ;;
-reverse*|install*|*force-stop*) ;;
+install*) disk=$(cat "$FAKE/android/$serial"); [ -z "$disk" ] || echo "$*" >> "$disk/apps" ;;
+reverse*|*force-stop*) ;;
 *resolve-activity*) echo "priority=0"; echo "com.example.crew/.MainActivity" ;;
 *"am start"*missing*) echo "Error: Activity not started, unable to resolve Intent" ;;
 *"am start"*) echo "Starting: Intent" ;;
