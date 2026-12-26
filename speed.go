@@ -140,7 +140,7 @@ func (s *Server) SpeedTest(ctx context.Context, f *Fleet, phones []*Phone) error
 		if errors.Is(err, errLowMemory) {
 			why = "Stopped: another phone would not fit in memory."
 			break
-		} else if err == nil && p.App.ID != "" {
+		} else if err == nil && !p.App.none() {
 			err = f.launch(ctx, p)
 		}
 		if ctx.Err() != nil {

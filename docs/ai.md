@@ -65,6 +65,7 @@ connects the two without opening your Mac to the internet.
 | `wait_for` | wait until a text comes up on a screen |
 | `tap`, `swipe`, `press`, `type_text` | use a phone |
 | `type_login` | type the phone's own username or password |
+| `open_app` | open the app, or start it anew |
 | `open_link` | open a web address or a link of your app |
 | `read_script`, `save_script` | make scripts |
 | `run_script` | play a script, a ready-made check or a routine, and tell how it went on each phone |

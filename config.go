@@ -76,13 +76,19 @@ type AndroidConfig struct {
 type App struct {
 	IOS     *Build `yaml:"ios,omitempty"`
 	Android *Build `yaml:"android,omitempty"`
-	Web     string `yaml:"web,omitempty"` // for browser phones: the address to open
+	Web     string `yaml:"web,omitempty"` // a website, which phones without an app open instead
 }
 
 type Build struct {
 	ID   string `yaml:"id,omitempty"`
 	Path string `yaml:"path,omitempty"`
+	Web  string `yaml:"-"` // iPhones and Android phones open this in their own browser
 }
+
+func (b Build) website() bool { return b.ID == "" && b.Web != "" }
+
+// none tells that there is nothing to open.
+func (b Build) none() bool { return b.ID == "" && b.Web == "" }
 
 // build is the app for one kind of phone, empty if there is none.
 func (a App) build(platform string) Build {
@@ -94,7 +100,7 @@ func (a App) build(platform string) Build {
 		return Build{ID: a.Web}
 	}
 	if b == nil {
-		return Build{}
+		return Build{Web: a.Web}
 	}
 	return *b
 }
@@ -357,7 +363,7 @@ func (c *Config) build() error {
 		for i := 1; i <= g.Count; i++ {
 			p := &Phone{
 				Name: phoneName(g.Name, i), Group: g.Name, Role: g.Role, Platform: g.Platform, Engine: engine, Push: g.Push, Complete: g.Complete,
-				Index: i, Slot: slots[engine], App: Build{ID: app.ID, Path: c.path(app.Path)},
+				Index: i, Slot: slots[engine], App: Build{ID: app.ID, Path: c.path(app.Path), Web: app.Web},
 				Flow: c.path(g.Flow), IP: ip, Env: g.Env,
 			}
 			setDefault(&p.Role, g.Name)
@@ -424,8 +430,8 @@ func (c *Config) checkGroup(g Group, seen map[string]bool) error {
 	if b == (Build{}) {
 		return nil // phones work without an app too
 	}
-	if g.Platform == "web" {
-		if u, err := url.Parse(b.ID); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+	if address := b.ID + b.Web; g.Platform == "web" || b.website() {
+		if u, err := url.Parse(address); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 			return fmt.Errorf("app %s: the web address must be a full one, such as https://staging.example.com", g.App)
 		}
 		return nil

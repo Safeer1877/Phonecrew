@@ -8,7 +8,7 @@
 import { $, h, act, ask, button, counter, icon, many, menu, pick, pickone, toast } from './dom.js';
 import { state, api, work, isOn, phone, jobOf, playable, scriptLabel, left, to } from './store.js';
 import { look as style, setLook, kept, keep } from './look.js';
-import { opened, openPhone, together, copies, behind, coming } from './panel.js';
+import { opened, openPhone, together, copies, behind, coming, ownScreen } from './panel.js';
 
 export const chosen = new Set();
 const tiles = new Map();
@@ -207,7 +207,7 @@ function look(p) {
   if (p.state === 'off') return job && /^Start|^Speed/.test(job.name) && !bad ? ['spin', p.note === 'starting' ? 'Starting' : 'Waiting'] : bad ? ['warn', job ? 'Failed' : 'Try again', bad] : ['play', 'Start'];
   if (bad) return ['', 'Failed', bad];
   if (behind(p.name)) return ['warn', 'Behind', behind(p.name)];
-  if (copies(p.name)) return ['', coming(p.name) ? 'Moving' : 'With you'];
+  if (copies(p.name)) return ['', coming(p.name) ? 'Moving' : ownScreen(p.name) ? 'Own screen' : 'With you'];
   if (p.recorded) return ['', ''];
   if (job?.run) return ['', 'Playing'];
   return ['', p.state === 'asleep' ? 'Asleep' : ''];
@@ -331,11 +331,11 @@ function drawDesk() {
   if (!desk) return;
   const some = whom(), them = some.length ? some.map(phone) : state.phones;
   const on = them.filter(isOn), off = them.length - on.length, free = !them.some(p => jobOf(p.name));
-  const next = JSON.stringify([some, on.map(p => p.name), them.length, free, state.app, state.scripts, state.routines, play, them.map(p => p.network)]);
+  const next = JSON.stringify([some, on.map(p => p.name), them.length, free, state.app, state.scripts, state.routines, play, them.map(p => p.network), opened && on.every(p => p.name === opened || copies(p.name))]);
   if (next === deskShape && desk.children.length) return;
   deskShape = next;
   const list = phones => phones.length === state.phones.length ? [] : phones.map(p => p.name); // none means all of them
-  const main = off ? 'start' : 'control';
+  const main = off ? 'start' : 'control', held = opened && on.length > 1 && on.every(p => p.name === opened || copies(p.name));
   const look = (name, ok) => ({ className: name === main && ok ? 'main' : '', disabled: !ok });
   const what = [...playable().map(([k, text]) => ['s:' + k, text]), ...state.routines.map(r => ['r:' + r, 'Routine: ' + r]), ['', 'Each group\u2019s own script']];
   if (!what.some(w => w[0] === play)) play = what[0][0];
@@ -346,7 +346,7 @@ function drawDesk() {
       h('div', {}, some.length ? many(some.length, 'phone') + ' chosen' : 'Everyone', h('small', {}, some.length ? some.join(', ') : 'Drag over phones to choose some')),
       some.length > 0 && h('button', { className: 'plain square small', title: 'Let go of all (Esc)', 'aria-label': 'Let go of all', onclick: () => choose([]) }, icon('close'))),
     button(off && off < them.length ? 'Start ' + off : 'Start', () => work('start', list(them.filter(p => !isOn(p)))), look('start', off > 0 && free)),
-    button(on.length > 1 ? `Control ${on.length} together` : 'Control', async () => { const [first, ...rest] = on.map(p => p.name); openPhone(first, rest); }, { ...look('control', on.length > 0), title: 'Use one phone by hand, and the others do the same' }),
+    button(held ? `Controlling ${on.length}` : on.length > 1 ? `Control ${on.length} together` : 'Control', async () => { const [first, ...rest] = on.map(p => p.name); openPhone(first, rest); }, { ...look('control', on.length > 0 && !held), title: 'Use one phone by hand, and the others do the same' }),
     state.app && h('span', { className: 'run' }, run, button('Run', () => work('run', list(on), { [play[0] === 'r' ? 'routine' : 'script']: play.slice(2) }), { ...look('run', on.length > 0 && free), title: 'The phones do it by themselves. What came of it is under Results.' })),
     state.app && button('Open app', () => work('launch', list(on)), { disabled: !on.length || !free }),
     button('Open link', async () => {

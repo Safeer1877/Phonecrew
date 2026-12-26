@@ -538,6 +538,7 @@ func TestAIApps(t *testing.T) {
 	want("list_phones", nil, "network offline", false)
 	want("set_network", map[string]any{"state": "wet"}, "normal, slow or offline", true)
 	want("set_place", map[string]any{"phones": []string{"guards"}, "latitude": 91, "longitude": 0}, "a place is a latitude", true)
+	want("open_app", map[string]any{"phones": []string{"bosses"}}, "Opening the app on bosses: done.", false)
 	want("open_link", map[string]any{"phones": []string{"bosses"}, "link": "example.com"}, "Opening a link on bosses: done.", false)
 
 	tools, err := ai.ListTools(ctx, nil)
@@ -848,5 +849,120 @@ func TestSettingsOfEveryKind(t *testing.T) {
 	}
 	if g := got.Groups; !g[0].Push || g[0].Complete || !g[1].Complete || g[2].Platform != "android" || !g[2].Google || g[3].Platform != "web" || g[3].Count != 3 {
 		t.Errorf("%+v", got.Groups)
+	}
+}
+
+// A phone that can't play does not keep the others from playing, and one that
+// has only a website opens it in its own browser.
+func TestWebsiteOnRealPhones(t *testing.T) {
+	d := newDesk(t, "android: {first_port: 5584}\ngroups:\n  - {name: spares, platform: ios, count: 1}\n")
+	file := filepath.Join(d.c.dir, "fleet.yaml")
+	text, err := os.ReadFile(file)
+	d.must(err)
+	changed := strings.Replace(string(text), "apps:\n", "apps:\n  site: {web: \""+d.c.Backend+"/sign-in\"}\n", 1)
+	changed = strings.Replace(changed, "groups:\n", "groups:\n  - {name: guards, platform: ios, count: 1, app: site}\n  - {name: bosses, platform: android, count: 1, app: site}\n", 1)
+	d.must(os.WriteFile(file, []byte(changed), 0o600))
+	d.s.reload()
+	d.s.fleet.memory = d.memory
+	d.must(d.finish(request{Action: "start"}))
+	if !d.s.state().App {
+		t.Error("a website is not taken for an app to test")
+	}
+	guard, boss := d.s.config().phone("guards-1"), d.s.config().phone("bosses-1")
+	for _, want := range []string{
+		"openurl UDID-phonecrew.demo.guards-1 " + guard.BackendURL() + "/sign-in",
+		"android.intent.action.VIEW -d '" + boss.BackendURL() + "/sign-in'",
+		fmt.Sprintf("reverse tcp:%d tcp:%d", boss.Port, boss.Port),
+	} {
+		if !strings.Contains(d.calls(), want) {
+			t.Errorf("no %q in\n%s", want, d.calls())
+		}
+	}
+	d.must(d.s.scripts.Save("look", scriptHead+"- launchApp\n"))
+	if err := d.finish(request{Action: "run", Script: "look"}); err == nil || !strings.Contains(err.Error(), "1 of 3 phones failed: there is no iPhone app") {
+		t.Errorf("got %v", err)
+	}
+	for i, want := range []string{passed, passed, failed} {
+		if p := d.latest().Phones[i]; p.Result != want {
+			t.Errorf("%s %s: %s", p.Name, p.Result, p.Why)
+		}
+	}
+	if err := d.finish(request{Action: "install", Only: []string{"guards-1"}}); err == nil || !strings.Contains(err.Error(), "nothing to install") {
+		t.Errorf("got %v", err)
+	}
+}
+
+func TestStepsToPlay(t *testing.T) {
+	head := "appId: ${APP_ID} # any comment\n---\n"
+	got, err := StepsToPlay(head + `
+- launchApp
+- launchApp: {appId: "${APP_ID}", clearState: true}
+- tapOn: {text: "Sign in", retryTapIfNoChange: false}
+- tapOn: {id: email}
+- tapOn: {point: "50%,30%"}
+- inputText: 1234
+- extendedWaitUntil: {visible: {text: "Hello .*"}, timeout: 9000}
+- extendedWaitUntil: {notVisible: "Loading"}
+- scrollUntilVisible: {element: {id: last}, direction: DOWN}
+- assertNotVisible: Error
+- waitForAnimationToEnd
+- scroll
+- pressKey: Enter
+- hideKeyboard
+`)
+	want := []Step{{Do: "open"}, {Do: "open-fresh"}, {"tap", "Sign in"}, {"tap", "email"}, {"spot", "50%,30%"}, {"type", "1234"}, {"see", "Hello .*"},
+		{"not-see", "Loading"}, {"find", "last"}, {"not-see", "Error"}, {Do: "rest"}, {Do: "scroll"}, {Do: "enter"}, {Do: "hide-keys"}}
+	if err != nil || !slices.Equal(got, want) {
+		t.Errorf("got %v, %v", got, err)
+	}
+	for text, want := range map[string]string{
+		"- back\n- runFlow: other.yaml\n":       "step 2 uses runFlow, which works only",
+		"- tapOn: {text: OK, index: 2}\n":       `uses tapOn with "index"`,
+		"- tapOn: \"\"\n":                       "does not say what to tap",
+		"- pressKey: Volume Up\n":               "only Enter and Back",
+		"- launchApp: {appId: com.other.app}\n": `with "appId"`,
+		"":                                      "no steps",
+	} {
+		if _, err := StepsToPlay(head + text); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q gives %v", text, err)
+		}
+	}
+}
+
+func TestWordsInManyLanguages(t *testing.T) {
+	for _, text := range []string{"Sign in", " ANMELDEN ", "Se connecter", "Войти", "تسجيل الدخول", "登录", "Giriş yap", "Jetzt anmelden", "Se connecter maintenant", "Log in to your account"} {
+		if !submitWords.in(text) || !enterWords.in(text) {
+			t.Errorf("%q is not taken for a way to sign in", text)
+		}
+	}
+	for _, text := range []string{"Weiter", "Siguiente", "次へ"} {
+		if !submitWords.in(text) || enterWords.in(text) {
+			t.Errorf("%q should only go on", text)
+		}
+	}
+	for _, text := range []string{"Problème de connexion", "Entrar em contato", "Sign in with Google", "Nicht anmelden"} {
+		if submitWords.in(text) || enterWords.in(text) {
+			t.Errorf("%q is taken for a way to sign in", text)
+		}
+	}
+	for _, text := range []string{"Delete", "Konto löschen", "Löschung", "Cerrar sesión", "Выйти", "حذف الحساب", "删除账号", "Sil", "Submit report", "Удалить аккаунт", "Отменить", "Видалити", "Törlés", "Plătește", "Betalen", "Usuń konto", "Smazat účet"} {
+		if !carefulWords.in(text) {
+			t.Errorf("a walk would press %q", text)
+		}
+	}
+	for _, text := range []string{"Monitoring", "Management", "Messages", "Coordination", "Backup", "Terminal", "Public holidays", "Meine Schichten", "Mes horaires", "我的班次"} {
+		if carefulWords.in(text) {
+			t.Errorf("a walk would not dare to press %q", text)
+		}
+	}
+	for _, text := range []string{"Parolă", "Şifreniz", "Mot de passe", "Пароль", "パスワード"} {
+		if !passwordWords.in(text) {
+			t.Errorf("%q is not taken for a password", text)
+		}
+	}
+	for text, wrong := range map[string]bool{"Falsches Passwort": true, "Неверный пароль": true, "Welcome": false, "密码错误": true, "Professor": false, "Chybné heslo": true, "Błędne hasło": true} {
+		if wrongWords.in(text) != wrong {
+			t.Errorf("%q: %v", text, !wrong)
+		}
 	}
 }

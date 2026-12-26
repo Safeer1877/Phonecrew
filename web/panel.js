@@ -86,7 +86,7 @@ function drawTape() {
     button('Done', async () => {
       const { steps } = await api('recorded', { phone: opened });
       if (!steps.length) return toast('Nothing was done, so there is nothing to keep.');
-      to('tests', { steps });
+      to('tests', { steps, from: opened });
     }, { className: 'small main' })) :
     h('div', { className: 'bar' }, button('Record a script', async () => {
       await api('record', { phone: opened });
@@ -99,6 +99,8 @@ function drawTape() {
 const crew = () => state.crews.find(c => c.leader === opened);
 export const copies = name => copying.includes(name);
 export const behind = name => copies(name) && crew()?.behind[name] || '';
+
+export const ownScreen = name => copies(name) && crew()?.own.includes(name) || false;
 
 // coming tells whether a phone is still doing what was done, or was not yet seen
 // to show the same. Most need less than a blink, and that is not worth a word.
@@ -120,7 +122,7 @@ function drawCrew() {
   const box = $('#together');
   if (!box) return;
   const rest = state.phones.filter(q => q.name !== opened && isOn(q)), groups = [...new Set(rest.map(q => q.group))];
-  const late = copying.filter(behind), slow = copying.filter(coming), next = JSON.stringify([opened, copying, rest.map(q => q.name), late.map(behind), slow.length, crew()?.canRedo, crew()?.lastTap, back, helped()]);
+  const late = copying.filter(behind), own = copying.filter(ownScreen), slow = copying.filter(coming), next = JSON.stringify([opened, copying, rest.map(q => q.name), late.map(behind), slow.length, own.length, crew()?.canRedo, crew()?.lastTap, back, helped()]);
   if (next === shape) return;
   shape = next;
   const of = { '': [], all: rest.map(q => q.name) };
@@ -132,12 +134,13 @@ function drawCrew() {
     rest.length > 0 && h('div', { className: 'bar' }, h('label', {}, 'Does the same', pick(now, who, v => { together(of[v] ?? copying); })),
       copying.length > 0 && !late.length && (slow.length ? h('span', { className: 'with soft' }, h('i', { className: 'spin' }), copying.length === 1 ? 'Moving' : `${copying.length - slow.length} of ${copying.length} with you`) :
         h('span', { className: 'with' }, icon('tick'), copying.length === 1 ? 'With you' : `All ${copying.length} with you`))),
+    own.length > 0 && !late.length && h('p', { className: 'soft own' }, `${own.length === 1 ? own[0] + ' did' : many(own.length, 'phone') + ' did'} the same, and ${own.length === 1 ? 'shows' : 'show'} something else. That is right when another role has another screen here.`),
     back && h('div', { className: 'bar' }, button(`Back to all ${back.length + 1} together`, () => openPhone(back[0], [...back.slice(1), opened]), { className: 'main' }), h('span', { className: 'soft' }, helped() ? `It waits: ${helped()}.` : 'Now only this phone moves.')),
     late.length > 0 && h('div', { className: 'late', role: 'status' },
       h('div', {}, h('b', {}, late.length === 1 ? '1 phone is behind' : `${late.length} phones are behind`), h('span', { className: 'gap' }),
         crew().canRedo && button(late.length === 1 ? 'Catch up' : 'Catch up all', () => Promise.all(late.map(n => api('catch-up', { leader: opened, phone: n }))), { className: 'small main', title: 'Starts over from where the app or link was opened, and does everything since then' })),
       h('ul', {}, late.map(n => h('li', {}, h('span', {}, n), h('span', { className: 'soft' }, behind(n)), h('span', { className: 'gap' }),
-        crew().lastTap && behind(n).startsWith('Shows another') && button('Tap again', () => api('tap-again', { leader: opened, phone: n }), { className: 'small', title: 'Repeats the last tap on this phone, in case it got lost' }),
+        crew().lastTap && /^(Shows|Asks for a login)/.test(behind(n)) && button('Tap again', () => api('tap-again', { leader: opened, phone: n }), { className: 'small', title: 'Repeats the last tap on this phone, in case it got lost' }),
         h('button', { className: 'small', title: 'Use only this phone for a moment', onclick: () => help(n) }, 'Help it')))),
       !crew().canRedo && h('p', { className: 'soft' }, 'To start level, press Open app or Open link for all of them.')),
   ].filter(Boolean));

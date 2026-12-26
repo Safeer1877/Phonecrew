@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"image"
@@ -39,9 +40,10 @@ type toy struct {
 	field    string
 	typed    map[string]string
 	did      []string
-	on       bool // its switch
-	tellsOn  bool // as iPhones do, see UI
-	deaf     bool // too busy for touches
+	on       bool              // its switch
+	tellsOn  bool              // as iPhones do, see UI
+	deaf     bool              // too busy for touches
+	goes     map[string]string // where buttons lead for its role, if elsewhere
 
 	down, last device.Touch
 	at         time.Time
@@ -199,7 +201,7 @@ func (t *toy) press(x, y float64) {
 		case it.kind == "field":
 			t.field = it.text
 		default:
-			time.AfterFunc(t.loading, func() { t.set(func() { t.page, t.scrolled = it.to, 0 }) })
+			time.AfterFunc(t.loading, func() { t.set(func() { t.page, t.scrolled = cmp.Or(t.goes[it.to], it.to), 0 }) })
 		}
 		return
 	}
@@ -229,34 +231,49 @@ func (t *toy) get() (page string, scrolled float64, did string) {
 type toyShop struct {
 	device.Backend
 	platform device.Platform
-	toys     map[string]*toy // by the simulator's name
+	toys     map[string]*toy // by the name of the phone
 }
 
 func (s toyShop) Platform() device.Platform       { return s.platform }
 func (s toyShop) Available(context.Context) error { return nil }
 func (s toyShop) Open(_ context.Context, id string) (device.Session, error) {
-	return s.toys[strings.TrimPrefix(id, "UDID-phonecrew.demo.guards-")], nil
+	return s.toys[strings.TrimPrefix(id, "UDID-phonecrew.demo.")], nil
 }
 
 // newCrew starts n iPhones. The first leads the others.
 func newCrew(t *testing.T, n int, change func(i int, p *toy)) (*desk, []*toy) {
 	t.Helper()
+	return newMixedCrew(t, n, 0, change)
+}
+
+// newMixedCrew starts some supervisors too, who do the same as the guards.
+func newMixedCrew(t *testing.T, guards, supervisors int, change func(i int, p *toy)) (*desk, []*toy) {
+	t.Helper()
 	accounts := []string{}
 	toys, byID := []*toy{}, map[string]*toy{}
-	for i := range n {
-		accounts = append(accounts, fmt.Sprintf("{username: g%d@example.com, password: secret%d}", i+1, i+1))
-		p := &toy{id: fmt.Sprintf("guards-%d", i+1), page: "home", runsOn: .02 + .015*float64(i%4), loading: 30 * time.Millisecond, typed: map[string]string{}}
+	for i := range guards + supervisors {
+		name := phoneName("guards", i+1)
+		if i < guards {
+			accounts = append(accounts, fmt.Sprintf("{username: g%d@example.com, password: secret%d}", i+1, i+1))
+		} else {
+			name = phoneName("supervisors", i-guards+1)
+		}
+		p := &toy{id: name, page: "home", runsOn: .02 + .015*float64(i%4), loading: 30 * time.Millisecond, typed: map[string]string{}}
 		if change != nil {
 			change(i, p)
 		}
-		toys, byID[fmt.Sprint(i+1)] = append(toys, p), p
+		toys, byID[name] = append(toys, p), p
 	}
-	d := newDesk(t, fmt.Sprintf("groups:\n  - {name: guards, platform: ios, count: %d, app: crew, accounts: [%s]}\n", n, strings.Join(accounts, ", ")))
+	setup := fmt.Sprintf("groups:\n  - {name: guards, platform: ios, count: %d, app: crew, accounts: [%s]}\n", guards, strings.Join(accounts, ", "))
+	if supervisors > 0 {
+		setup += fmt.Sprintf("  - {name: supervisors, platform: ios, count: %d, app: crew}\n", supervisors)
+	}
+	d := newDesk(t, setup)
 	libraries = func(string) []device.Backend { return []device.Backend{toyShop{platform: device.IOS, toys: byID}} }
 	d.s.live.close()
 	d.s.live = newLive(d.s)
 	d.s.live.capture = func(_ context.Context, phone string) (image.Image, error) {
-		return byID[strings.TrimPrefix(phone, "guards-")].draw(), nil
+		return byID[phone].draw(), nil
 	}
 	d.must(d.finish(request{Action: "start"}))
 	names := []string{}
@@ -444,6 +461,31 @@ func TestTapAgain(t *testing.T) {
 	h.typeKeys("x")
 	if err := d.s.live.tapAgain("guards-1", "guards-2"); err == nil {
 		t.Error("repeated a tap though something was typed since")
+	}
+}
+
+// Other roles have other screens behind the same button. That is not being
+// behind, as long as the button did something.
+func TestOtherRolesHaveOwnScreens(t *testing.T) {
+	d, toys := newMixedCrew(t, 2, 1, func(i int, p *toy) {
+		if i == 2 {
+			p.goes = map[string]string{"clock": "other"}
+		}
+	})
+	h := d.hand()
+	own := func() string { return strings.Join(d.s.live.state()[0].Own, " ") }
+	level := func() bool { st := d.s.live.state()[0]; return len(st.Behind)+len(st.Coming) == 0 }
+	h.tap(95)
+	h.until("the guard's page, and the supervisor's own", slowPage, func() bool { return level() && onPage("clock")(toys[1]) && own() == "supervisors-1" })
+	h.tap(56)
+	h.until("home", slowPage, func() bool { return level() && every(toys, onPage("home"))() && own() == "" })
+	h.tap(95)
+	h.until("the pages again", slowPage, func() bool { return level() && own() == "supervisors-1" })
+	toys[2].set(func() { toys[2].deaf = true })
+	h.tap(56)
+	h.until("a phone behind", 15*time.Second, func() bool { return d.behind()["supervisors-1"] == "Shows another screen" })
+	if len(d.behind()) != 1 {
+		t.Errorf("behind: %v", d.behind())
 	}
 }
 

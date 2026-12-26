@@ -39,6 +39,7 @@ type tab struct {
 	switched chan struct{}       // closed when another page came on the screen
 	worlds   map[string]int      // of each session, where the helper lives, see webHelper
 	hears    func(pageNews)      // who is told what happens on the page
+	touched  time.Time
 
 	login *url.Userinfo   // for the proxy, if it asks for one
 	asked map[string]bool // the requests for which it did already
@@ -528,6 +529,9 @@ func (t *tab) back(ctx context.Context) error {
 /* What a hand does. */
 
 func (t *tab) touch(ctx context.Context, at device.Touch) error {
+	t.mu.Lock()
+	t.touched = time.Now()
+	t.mu.Unlock()
 	kind, points := map[device.Phase]string{device.Down: "touchStart", device.Move: "touchMove", device.Up: "touchEnd"}[at.Phase], []fields{}
 	if at.Phase != device.Up {
 		points = append(points, fields{"x": at.X * webWidth, "y": at.Y * webHeight})
@@ -670,9 +674,18 @@ const webTyping = `(() => {
 // Type waits for the field that was just pressed, because a busy Mac takes a
 // moment to get there, and what is typed before that is lost.
 func (w *webSession) Type(ctx context.Context, text string) error {
-	for began := time.Now(); time.Since(began) < 3*time.Second; {
+	w.mu.Lock()
+	until := w.touched.Add(3 * time.Second)
+	w.mu.Unlock()
+	if soon := time.Now().Add(300 * time.Millisecond); until.Before(soon) {
+		until = soon
+	}
+	for {
 		if ready := false; w.run(ctx, webTyping, &ready) != nil || ready {
 			break
+		}
+		if time.Now().After(until) {
+			return errors.New("no field is selected, tap one first")
 		}
 		if err := pause(ctx, 50*time.Millisecond); err != nil {
 			return err

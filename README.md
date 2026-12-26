@@ -10,9 +10,9 @@
 
 <table align="center">
 <tr>
-<td align="center" width="33%"><a href="https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.3.1.dmg"><img src="docs/images/download-mac.png" width="250" alt="Download for Mac"></a></td>
-<td align="center" width="33%"><a href="https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.3.1-windows.zip"><img src="docs/images/download-windows.png" width="250" alt="Download for Windows"></a></td>
-<td align="center" width="33%"><a href="https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.3.1-linux.tar.gz"><img src="docs/images/download-linux.png" width="250" alt="Download for Linux"></a></td>
+<td align="center" width="33%"><a href="https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.4.0.dmg"><img src="docs/images/download-mac.png" width="250" alt="Download for Mac"></a></td>
+<td align="center" width="33%"><a href="https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.4.0-windows.zip"><img src="docs/images/download-windows.png" width="250" alt="Download for Windows"></a></td>
+<td align="center" width="33%"><a href="https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.4.0-linux.tar.gz"><img src="docs/images/download-linux.png" width="250" alt="Download for Linux"></a></td>
 </tr>
 <tr>
 <td valign="top"><b>Everything.</b> Runs iPhones, Android phones and browser phones, and lets your other computers use them.</td>
@@ -27,7 +27,7 @@
 </table>
 
 <p align="center">
-  <sub>Version 1.3.1, free, under the <a href="#license">Apache License 2.0</a>. <a href="https://github.com/Safeer1877/Phonecrew/tree/downloads#check-the-files">Check a download</a></sub>
+  <sub>Version 1.4.0, free, under the <a href="#license">Apache License 2.0</a>. <a href="https://github.com/Safeer1877/Phonecrew/tree/downloads#check-the-files">Check a download</a></sub>
 </p>
 
 <p align="center">
@@ -97,7 +97,7 @@ Claude, ChatGPT and other AI apps can start, watch and use the phones.
 
 **On a Mac**
 
-1. [Download Phonecrew](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.3.1.dmg), open the file, and drag Phonecrew onto the
+1. [Download Phonecrew](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.4.0.dmg), open the file, and drag Phonecrew onto the
    **Applications** folder.
 2. Open Phonecrew. It appears in your browser.
 3. Choose how many phones you want, and press **Start**. The first start takes a few
@@ -111,7 +111,7 @@ Claude, ChatGPT and other AI apps can start, watch and use the phones.
 
 **On Windows**
 
-1. [Download Phonecrew](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.3.1-windows.zip), take **Phonecrew.exe** out of the zip file, and
+1. [Download Phonecrew](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.4.0-windows.zip), take **Phonecrew.exe** out of the zip file, and
    open it. The first time, Windows says that it protected your PC, because Phonecrew is
    not signed with a paid certificate: press **More info**, then **Run anyway**.
 2. Phonecrew appears in your browser and asks for the code of the computer with your
@@ -120,7 +120,7 @@ Claude, ChatGPT and other AI apps can start, watch and use the phones.
 
 **On Linux**
 
-1. [Download Phonecrew](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.3.1-linux.tar.gz), unpack it, and run `./phonecrew` in Terminal.
+1. [Download Phonecrew](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.4.0-linux.tar.gz), unpack it, and run `./phonecrew` in Terminal.
    It appears in your browser, and keeps its files in the folder where you run it.
 2. Choose how many browser phones you want, type the address of your web app, and press
    **Start**. To use the phones of another computer, press **Control them from here**.
@@ -134,9 +134,10 @@ Claude, ChatGPT and other AI apps can start, watch and use the phones.
 | Android phones | Mac | One phone from Android Studio, also free. Make it once in its **Device Manager**, with a **Google APIs** system image, and keep the **Android Emulator** at version 37.3.10 or newer. Phonecrew makes light copies and leaves the original as it is. |
 
 iPhones and Android phones are simulators by Apple and Google, not devices in your hand.
-iPhones need a simulator build of your app: App Store downloads can't run on them. Your
-app also needs a small change to use separate IP addresses.
-[Prepare your app](docs/your-app.md) explains both.
+Give Phonecrew your app as a file, or the address of a website, which opens in Safari on
+iPhones and in Chrome on Android phones. iPhones need a simulator build of your app: App
+Store downloads can't run on them. Your app also needs a small change to use separate IP
+addresses. [Prepare your app](docs/your-app.md) explains both.
 
 ## See it work
 
@@ -149,9 +150,12 @@ was cut. They don't show how fast iPhones or Android phones are.
 That is the film at the top. Drag over the phones you want, then use one of them. The
 others look for the same button on their own screens, wait for it, and scroll to the
 same place. Browser phones ask the page itself, so they are at the same spot a moment
-later. A phone that can't keep up, for example because something popped up on it,
-turns red and says why. **Catch up** repeats on it what you did since the app or link
-was opened.
+later. A phone that can't keep up, for example because something popped up on it, turns red and says
+why. **Help it** opens it while the others wait, **Tap again** repeats a tap that got
+lost, and **Catch up** repeats what you did since the app or link was opened.
+
+The same button may lead a supervisor to another page than a guard. Such a phone shows
+**Own screen**, and goes on with you.
 
 ### Test without writing code
 
@@ -166,7 +170,8 @@ was opened.
 - **Routines** play scripts in order: supervisors confirm the team, everyone starts
   work, then managers approve the hours.
 - **Set times** run a check, script or routine by itself on the days you choose,
-  while Phonecrew is open and your computer is awake.
+  while Phonecrew is open. It keeps a Mac awake for them, and can open by itself
+  when you log in.
 
 ### See what happened on every phone
 
@@ -177,7 +182,7 @@ was opened.
 
 Four checks are ready to run: does the app open, can everyone sign in, are they still
 signed in, and a walk through the app that leaves alone what sounds like sending, paying,
-deleting or signing out.
+deleting or signing out. They understand apps in about 35 languages.
 
 Each run says which phones passed, which failed and why, with a picture of every
 step. You can run only the failed ones again. The last 100 runs are kept, and a run can
@@ -246,14 +251,16 @@ The AI never sees the passwords. It can switch phones off, but not delete them.
 | --- | --- | --- |
 | **Install on a Mac** | ✅&nbsp;Works | Installed and opened on a 2021 MacBook Pro. |
 | **iPhones** | ✅&nbsp;Works | Five run together on that Mac, each new one ready in 18 seconds. With all five in use at the same moment, the picture follows a finger in 79 ms, at 45 pictures a second. That took 64% of the processor, and 53% of the memory stayed free. Measured with version 1.0.2. |
-| **One phone moves them all** | 🟡&nbsp;Partly | Browser phones: 10 followed the first one through a long sign-up page, always at exactly the same spot, within 30 thousandths of a second after it came to rest, on a cloud computer with 4 cores. Not confirmed on real iPhones since it was rebuilt in version 1.1.0. |
 | **Browser phones** | ✅&nbsp;Works | 30 at the same time on a cloud computer with 4 cores and 16 GB of memory: started in 21 seconds, all signed in within 5 seconds after that. 10 ran together on the MacBook Pro, with 53% of its memory free. The Linux download was tried on one cloud computer, not on a desktop. |
-| **Checks, recording, results, map** | 🟡&nbsp;Partly | Work on 12 browser phones with a made-up staff app. Not tried on real iPhones or Android phones yet. |
+| **One phone moves them all** | 🟡&nbsp;Partly | Browser phones: 11 of five different roles followed a twelfth through a made-up staff app, and were with it a third of a second after most taps, on a cloud computer with 4 cores. Not confirmed on real iPhones since it was rebuilt in version 1.1.0. |
+| **Checks, recording, results, map** | 🟡&nbsp;Partly | Work on 12 browser phones with that app. Not tried on real iPhones or Android phones yet. |
 | **Staying signed in** | 🟡&nbsp;Partly | Browser phones: 30 were still signed in after being switched off and on. iPhones and Android phones keep their storage too, but this is not confirmed on a Mac yet. |
 | **Android** | 🟡&nbsp;Not&nbsp;yet | Early versions ran them on GitHub's test computers. On the MacBook Pro, Google's emulator 37.1.11 freezes while starting. Google lists a fix for freezes at the start in 37.3.10, which has not been tried there yet. |
 | **10 to 15 phones** | 🟡&nbsp;Not&nbsp;yet | Never more than 5 real iPhones at once, and none with Android. |
 | **From another computer** | 🟡&nbsp;Not&nbsp;yet | Works between Phonecrews on one cloud computer, and the Windows program works in Wine, a stand-in for Windows. Not tried on a real Windows computer, over Wi-Fi, or with a real Mac. |
 | **Google sign-in, ChatGPT** | 🟡&nbsp;Not&nbsp;yet | Built, but nobody has tried them. |
+
+[Every feature, and how it was tried](docs/proven.md) has the whole list.
 
 How many phones stay smooth depends on your Mac and your app. The **Speed test** tab
 adds them one by one and tells you. Phones that wait cost little, but phones that all
@@ -314,7 +321,7 @@ The reason is in red under the phone. The **Activity** tab shows what each job d
 
 First update the **Android Emulator** in Android Studio, under **Settings, Android
 SDK, SDK Tools**. Older ones can freeze while they start. When the emulator still
-closes, Phonecrew tries up to five ways to start it, the last one just like Android
+closes, Phonecrew tries up to six ways to start it, the last one just like Android
 Studio does it, and remembers the one that works. That can take several minutes, once.
 If none works, **Activity** shows where the emulator hangs.
 
@@ -329,12 +336,14 @@ A phone that is only slow comes back by itself. For one that shows something els
 
 Before iPhones start, Phonecrew turns off autocorrection and the offer to save
 passwords, and gives your app its permissions, so fewer questions pop up. It also
-answers common English questions, such as the one about notifications. For anything
-else, press **Help it**, close it by hand, and go back to all phones with one press.
+answers the usual questions, such as the one about notifications, in about 30
+languages. When you answer one yourself on the phone in your hand, the others answer it
+the same way. For anything else, press **Help it**, close it by hand, and go back to
+all phones with one press.
 
 **Catch up** does everything again since the app or link was opened, so use it with
-test data only. It can't undo something: a switch that is already on would be
-turned off.
+test data only: a message that was sent is sent once more. A switch that already stands
+as it does on your phone is left alone.
 
 </details>
 

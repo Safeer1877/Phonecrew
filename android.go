@@ -1,11 +1,13 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
 	"image"
+	"net/url"
 	"os"
 	"regexp"
 	"strings"
@@ -105,6 +107,9 @@ func (d androidDevice) Stop(ctx context.Context, p *Phone) error {
 
 // Healthy makes sure that the app is still running.
 func (d androidDevice) Healthy(ctx context.Context, p *Phone) error {
+	if p.App.website() {
+		return nil // which browser it opens in is up to the phone
+	}
 	out, err := d.adb(ctx, p, "shell", "pidof", quote(p.App.ID), "||", "echo", "gone")
 	if err == nil && strings.TrimSpace(out) == "gone" {
 		return errClosed
@@ -112,10 +117,19 @@ func (d androidDevice) Healthy(ctx context.Context, p *Phone) error {
 	return ctx.Err() // when it can't be told, that is no fault of the app
 }
 
-func (d androidDevice) OpenURL(ctx context.Context, p *Phone, url string) error {
-	err := amResult(d.adb(ctx, p, "shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", quote(url)))
+func (d androidDevice) OpenURL(ctx context.Context, p *Phone, link string) error {
+	if u, err := url.Parse(link); err == nil && (u.Scheme == "http" || u.Scheme == "https") {
+		if host := u.Hostname(); host == "localhost" || host == "127.0.0.1" { // on the phone, that would be the phone itself
+			port := "tcp:" + cmp.Or(u.Port(), map[string]string{"http": "80", "https": "443"}[u.Scheme])
+			d.adb(ctx, p, "reverse", port, port)
+		}
+		// Chrome asks new people a few questions before it opens anything. This is
+		// how Google's own test tools switch that off.
+		d.adb(ctx, p, "shell", `echo "_ --disable-fre --no-first-run --no-default-browser-check" > /data/local/tmp/chrome-command-line && am set-debug-app --persistent com.android.chrome`)
+	}
+	err := amResult(d.adb(ctx, p, "shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", quote(link)))
 	if err != nil && strings.Contains(err.Error(), "unable to resolve Intent") {
-		return errNoAppFor(url)
+		return errNoAppFor(link)
 	}
 	return err
 }

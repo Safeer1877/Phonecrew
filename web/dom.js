@@ -34,20 +34,24 @@ export function icon(name) {
 }
 
 let toastTimer;
-// toast says something for a moment. With undo, there is a button to take it back.
-export function toast(text, undo) {
+// toast says something for a moment. With undo, there is a button to take it back,
+// or to do something else that the word says.
+export function toast(text, undo, word = 'Undo') {
   const box = $('#toast');
-  box.replaceChildren(...[h('span', {}, text), undo && h('button', { type: 'button', onclick: () => { box.hidden = true; act(undo)(); } }, 'Undo')].filter(Boolean));
+  box.replaceChildren(...[h('span', {}, text), undo && h('button', { type: 'button', onclick: () => { box.hidden = true; act(undo)(); } }, word)].filter(Boolean));
   box.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { box.hidden = true; }, (undo ? 8000 : 3000) + text.length * 45);
+  toastTimer = setTimeout(() => { box.hidden = true; }, Math.min(10000, (undo ? 8000 : 3000) + text.length * 45));
 }
+
+// sentence begins what the program says with a capital, but not a phone's name.
+export const sentence = s => /^[a-z]+[ ,]/.test(s) ? s[0].toUpperCase() + s.slice(1) : s;
 
 // act runs something a button asked for and shows what went wrong, if anything.
 export const act = fn => async e => {
   const b = e?.currentTarget instanceof HTMLButtonElement ? e.currentTarget : null;
   if (b) b.disabled = true;
-  try { await fn(e); } catch (err) { toast(err.message); } finally { if (b) b.disabled = false; }
+  try { await fn(e); } catch (err) { toast(sentence(err.message)); } finally { if (b) b.disabled = false; }
 };
 export const button = (text, fn, props) => h('button', { type: 'button', onclick: act(fn), ...props }, text);
 

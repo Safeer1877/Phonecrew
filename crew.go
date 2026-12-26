@@ -637,6 +637,7 @@ type CrewState struct {
 	Leader  string            `json:"leader"`
 	Phones  []string          `json:"phones"`
 	Behind  map[string]string `json:"behind"`  // phone, and why
+	Own     []string          `json:"own"`     // did the same, and show the screen of their own role
 	Coming  []string          `json:"coming"`  // still doing it, or not yet known to show the same
 	CanRedo bool              `json:"canRedo"` // there is a beginning to go back to
 	LastTap bool              `json:"lastTap"` // the last thing done was a tap, which can be repeated
@@ -648,7 +649,7 @@ func (l *Live) state() []CrewState {
 	out := []CrewState{}
 	for _, c := range l.crews {
 		c.mu.Lock()
-		st := CrewState{Leader: c.name, Phones: []string{}, Behind: map[string]string{}, Coming: []string{}, CanRedo: len(c.story) > 0,
+		st := CrewState{Leader: c.name, Phones: []string{}, Behind: map[string]string{}, Own: []string{}, Coming: []string{}, CanRedo: len(c.story) > 0,
 			LastTap: c.lastTap != nil && c.lastTap.number == c.inputs}
 		for _, f := range c.followers {
 			f.mu.Lock()
@@ -657,6 +658,8 @@ func (l *Live) state() []CrewState {
 				st.Behind[f.name] = f.note
 			} else if c.stir || f.sure < c.inputs || slices.ContainsFunc(f.steps, func(s *step) bool { return !s.spare }) {
 				st.Coming = append(st.Coming, f.name)
+			} else if f.own {
+				st.Own = append(st.Own, f.name)
 			}
 			f.mu.Unlock()
 		}

@@ -238,7 +238,14 @@ func buildOf(path string) (string, error) {
 // launch opens the app from the setup. When that fails although the app was
 // installed earlier, somebody may have removed it, so it is installed again.
 func (f *Fleet) launch(ctx context.Context, p *Phone) error {
-	open := func() error { return f.with(ctx, p, func(d Device) error { return d.Launch(ctx, p) }) }
+	open := func() error {
+		return f.with(ctx, p, func(d Device) error {
+			if p.App.website() {
+				return d.OpenURL(ctx, p, f.c.own(p, p.App.Web))
+			}
+			return d.Launch(ctx, p)
+		})
+	}
 	err := open()
 	if err == nil || p.App.Path == "" || ctx.Err() != nil {
 		return err
@@ -281,7 +288,7 @@ func (f *Fleet) Up(ctx context.Context, phones []*Phone, open bool) error {
 		if err := f.bring(ctx, p); err != nil {
 			return err
 		}
-		if open && p.App.ID != "" {
+		if open && !p.App.none() {
 			if err := f.launch(ctx, p); err != nil {
 				return err
 			}
