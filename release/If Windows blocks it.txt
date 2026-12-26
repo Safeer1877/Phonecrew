@@ -1,0 +1,13 @@
+Use Phonecrew on Windows
+1. Take Phonecrew.exe out of the zip file, for example to your desktop.
+2. Open it. Phonecrew appears in your browser.
+3. Type the code from the computer with your phones. That one shows it on its
+   Computers page.
+
+The first time, Windows says that it protected your PC. That is because
+Phonecrew is not signed with a paid certificate.
+1. Press More info.
+2. Press Run anyway.
+
+To stop, press Quit on the page. To remove Phonecrew, delete Phonecrew.exe and
+the folder Phonecrew in your user folder.

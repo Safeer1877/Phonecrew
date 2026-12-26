@@ -12,6 +12,9 @@ test accounts and test data.
 The **Connect AI** tab shows the exact commands for your Mac, ready to copy.
 Phonecrew doesn't have to be open: the AI app starts it in the background.
 
+The AI app can also run on a laptop that [controls your Mac](computers.md): take the
+command from the **Connect AI** tab there.
+
 ## Claude and Codex
 
 These run on your Mac, so one step is enough:
