@@ -1,12 +1,12 @@
 <img src="logo.png" width="72" alt="The Phonecrew logo">
 
-# Download Phonecrew 1.3.0
+# Download Phonecrew 1.4.0
 
 | For | File | You need |
 | --- | --- | --- |
-| **Mac** | **[Phonecrew-1.3.0.dmg](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.3.0.dmg)** (82 MB) | Apple silicon (M1 or newer) and macOS 15 or newer |
-| **Windows** | **[Phonecrew-1.3.0-windows.zip](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.3.0-windows.zip)** (9 MB) | Windows 10 or 11 |
-| **Linux** | **[Phonecrew-1.3.0-linux.tar.gz](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.3.0-linux.tar.gz)** (9 MB) | An Intel or AMD processor |
+| **Mac** | **[Phonecrew-1.4.0.dmg](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.4.0.dmg)** (82 MB) | Apple silicon (M1 or newer) and macOS 15 or newer |
+| **Windows** | **[Phonecrew-1.4.0-windows.zip](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.4.0-windows.zip)** (9 MB) | Windows 10 or 11 |
+| **Linux** | **[Phonecrew-1.4.0-linux.tar.gz](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.4.0-linux.tar.gz)** (9 MB) | An Intel or AMD processor |
 
 On Windows, Phonecrew runs no phones itself: it controls those of your Mac.
 [Control your phones from another computer](https://github.com/Safeer1877/Phonecrew/blob/main/docs/computers.md)
@@ -42,6 +42,9 @@ file's name in PowerShell on Windows. It should show:
 
 | File | SHA-256 |
 | --- | --- |
+| Phonecrew-1.4.0-linux.tar.gz | `c65fd44108acadd8e913718e8dbf1b73931e776fa105ff3e055171836fa643d4` |
+| Phonecrew-1.4.0-windows.zip | `2786862da90176b4d37bff85d506998aa8b35d298d06703f51fbca4f648acd75` |
+| Phonecrew-1.4.0.dmg | `babb3ddf717c9337c18e5cde0ae6dd7cc355437778c66ebaa0d2ef7afc18ec44` |
 | Phonecrew-1.3.0-linux.tar.gz | `1319272c1ecd565f02cd7394cbb17d1b3fde283127624a7b88530b833b0c9cd3` |
 | Phonecrew-1.3.0-windows.zip | `18eacebe4bec144527c0f31383d99eea2154eda2068ff0a26fe51ec3d1b0e0a1` |
 | Phonecrew-1.3.0.dmg | `56914d758caaa3c4f30c6002a0525e895f0ed325beca2f6578aa07d6ee6aded0` |
@@ -50,8 +53,9 @@ file's name in PowerShell on Windows. It should show:
 
 ## Older versions for the Mac
 
-If 1.3.0 gives you trouble, quit Phonecrew, and drag
-[Phonecrew 1.2.2](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.2.2.dmg)
+If 1.4.0 gives you trouble, quit Phonecrew, and drag
+[Phonecrew 1.3.0](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.3.0.dmg)
+or [1.2.2](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.2.2.dmg)
 onto Applications. Your setup stays as it is.
 
 [Phonecrew 1.1.0](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.1.0.dmg)
