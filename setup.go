@@ -46,6 +46,7 @@ type GroupSetting struct {
 	Accounts     []LoginSetting `json:"accounts"`
 	ShareAccount bool           `json:"shareAccount"`
 	AccountsFile string         `json:"accountsFile"` // set in the file by hand, shown only
+	Proxies      []string       `json:"proxies"`      // one for each phone, or none
 }
 
 type LoginSetting struct {
@@ -88,7 +89,7 @@ func settingsOf(raw *Config) Settings {
 		setDefault(&engine, raw.Android.Engine)
 		out := GroupSetting{Name: g.Name, Was: g.Name, Platform: g.Platform, Push: g.Push, Complete: g.Complete,
 			Google: g.Platform == "android" && engine != "redroid", Count: g.Count, App: g.App,
-			Script: scriptName(g.Flow), ShareAccount: g.ShareAccount, AccountsFile: g.AccountsFile, Accounts: []LoginSetting{}}
+			Script: scriptName(g.Flow), ShareAccount: g.ShareAccount, AccountsFile: g.AccountsFile, Accounts: []LoginSetting{}, Proxies: append([]string{}, g.Proxies...)}
 		for _, a := range g.Accounts {
 			out.Accounts = append(out.Accounts, LoginSetting(a))
 		}
@@ -161,6 +162,12 @@ func (s Settings) apply(raw *Config) error {
 			g.Engine = "redroid"
 			if in.Google {
 				g.Engine = "emulator"
+			}
+		}
+		g.Proxies = nil
+		for _, p := range in.Proxies {
+			if p = strings.TrimSpace(p); p != "" {
+				g.Proxies = append(g.Proxies, p)
 			}
 		}
 		g.Accounts = nil

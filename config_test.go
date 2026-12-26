@@ -80,7 +80,7 @@ func TestMistakesAreExplained(t *testing.T) {
 		"unset variable":  {group(", accounts: [{username: u, password: \"${NOPE_X}\"}]"), "NOPE_X is not set"},
 		"few accounts":    {group(", accounts: [{username: u, password: p}]"), "1 logins for 2 phones"},
 		"bad ip":          {group(", first_ip: 300.1.1.1"), "not an IP address"},
-		"few proxies":     {group(", proxies: [\"http://p:1\"]"), "one per phone"},
+		"few proxies":     {group(", proxies: [\"http://p:1\"]"), "one for each phone"},
 		"unsafe env":      {group(", env: {PATH: /tmp}"), "can't be used"},
 		"no groups":       {base, "0 phones in total"},
 		"empty file":      {"", "fleet:"},

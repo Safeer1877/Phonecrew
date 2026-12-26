@@ -55,11 +55,9 @@ secret, such as the `X-Relay-Key` header in the [example file](../fleet.example.
 **Never turn this on in production:** it lets the caller choose their own IP.
 
 **Real public IPs** are needed only when something you don't control checks the
-IP. Give the group one proxy per phone in the fleet file:
-
-```yaml
-proxies: [http://user:pass@proxy1.example:8080, http://user:pass@proxy2.example:8080]
-```
+IP. On the Team page, press **Use a proxy for each phone** and give one address for
+each phone, such as `http://user:password@proxy1.example:8080`. Browser phones then
+use their proxy for everything, iPhones and Android phones for your test backend.
 
 ## Signing in
 
@@ -68,8 +66,9 @@ services. Google may block scripted sign-ins, and sign-ins on browser phones, so
 the first sign-in by hand. It stays after that.
 
 Permissions, such as the one for the camera, are given to your app when it is
-installed, and common questions in English are answered. Anything else that pops up
-on a phone waits for you.
+installed. Questions that iOS and Android ask on their own are answered in about 30
+languages: yes to what an app needs, no to offers. When a phone asks something else,
+answer it once by hand, and the other phones do the same.
 
 The logins are stored in `fleet.yaml` on your Mac, readable only by you. Reports
 and pictures can contain what was typed, passwords included. Git ignores both.

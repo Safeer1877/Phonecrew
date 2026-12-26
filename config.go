@@ -409,7 +409,7 @@ func (c *Config) checkGroup(g Group, seen map[string]bool) error {
 	case g.Complete && g.Platform != "ios":
 		return fmt.Errorf("group %s: complete is for iPhone groups", g.Name)
 	case len(g.Proxies) > 0 && len(g.Proxies) < g.Count:
-		return fmt.Errorf("group %s: %d proxies for %d phones, list one per phone", g.Name, len(g.Proxies), g.Count)
+		return fmt.Errorf("group %s: %d proxies for %d phones, give one for each phone", g.Name, len(g.Proxies), g.Count)
 	}
 	for k := range g.Env {
 		if !envRE.MatchString(k) || reservedEnv[k] {
