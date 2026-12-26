@@ -272,7 +272,7 @@ func alternate(phones []*Phone) []*Phone {
 // Up starts the phones and installs the app, and opens it if asked to.
 func (f *Fleet) Up(ctx context.Context, phones []*Phone, open bool) error {
 	if m, err := f.memory(ctx); err == nil && m.Pressure == filled {
-		f.say(nil, "This Mac's memory is already well used. Phones start, but closing apps you don't need leaves room for more of them.")
+		f.say(nil, "The memory is already well used. Phones start, but closing apps you don't need leaves room for more of them.")
 	}
 	ctx = batch(ctx)
 	return f.each(ctx, alternate(phones), f.boots, func(p *Phone) error {

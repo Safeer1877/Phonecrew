@@ -180,7 +180,7 @@ func (s *Server) SpeedTest(ctx context.Context, f *Fleet, phones []*Phone) error
 	case why == "" && missing == nil:
 		why = "All phones in the setup fit. Add more phones to find the limit."
 	case why == "":
-		why = "The limit is still open: " + strings.Join(missing, ", ") + " did not start, so this Mac was not tested with more phones."
+		why = "The limit is still open: " + strings.Join(missing, ", ") + " did not start, so this computer was not tested with more phones."
 	case missing != nil:
 		why += " " + strings.Join(missing, ", ") + " did not start and were not measured."
 	}

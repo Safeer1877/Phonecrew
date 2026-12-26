@@ -11,17 +11,20 @@ const unfolded = new Map();            // phones that the person opened or close
 const SIGN = { passed: 'tick', failed: 'warn', stopped: 'stop', skipped: 'minus' };
 
 export async function resultsPage() {
+  const seen = new Set(list.map(r => r.id));
   list = (await api('runs')).runs;
+  if (open && list[0]?.result === 'running' && !seen.has(list[0].id)) open = null; // what was just started is what one wants to see
   if (!list.some(r => r.id === open?.id)) open = list[0] ? await api('runs/' + list[0].id) : null;
   draw();
 }
 
 export async function showResult(id) {
-  open = await api('runs/' + id);
   unfolded.clear();
   who = '';
   only = false;
-  await resultsPage();
+  list = (await api('runs')).runs;
+  open = await api('runs/' + id);
+  draw();
 }
 
 // updateResults asks again only while something runs, or when a new run began.

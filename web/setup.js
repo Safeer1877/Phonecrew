@@ -112,7 +112,7 @@ function groupCard(g) {
       h('span', {}, 'Own script'), pick(g.script, [['', 'None'], ...playable()], v => { g.script = v; }, { 'aria-label': 'Own script' }),
       g.platform === 'ios' && [h('span', {}, 'Runs as'), h('div', { className: 'row' }, pickone(g.complete, [[false, 'Light, for one app'], [true, 'Complete iPhone']], v => { g.complete = v; teamPage(); }, 'How much of an iPhone'),
         !g.complete && h('label', {}, h('input', { type: 'checkbox', checked: g.push, onchange: e => { g.push = e.target.checked; } }), 'With push notifications')),
-      h('p', { className: 'help' }, g.complete ? 'With all of Apple\u2019s services, such as Siri, Photos, Health, News and iCloud. Use it when your app needs one of them. Fewer of these fit on the Mac.' : 'Without the services of Apple that one app under test rarely needs, so more of them fit on the Mac.')],
+      h('p', { className: 'help' }, g.complete ? 'With all of Apple\u2019s services, such as Siri, Photos, Health, News and iCloud. Use it when your app needs one of them. Fewer of these fit.' : 'Without the services of Apple that one app under test rarely needs, so more of them fit.')],
       g.platform === 'android' && [h('span', {}, 'Services'), h('label', {}, h('input', { type: 'checkbox', checked: g.google, onchange: e => { g.google = e.target.checked; teamPage(); } }), 'Google services: sign-in with Google, push, maps')],
       g.platform === 'android' && !g.google && h('p', { className: 'help' }, 'Phones without Google services run in containers, which need the extra setup in docs/android-containers.md.')));
 }

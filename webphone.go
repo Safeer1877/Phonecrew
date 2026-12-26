@@ -118,7 +118,7 @@ func (d *webDevice) Up(ctx context.Context, p *Phone) error {
 	}
 	program := findBrowser()
 	if program == "" {
-		return errors.New("browser phones need Google Chrome, Microsoft Edge or Brave on this Mac: install one of them, it doesn't have to be your own browser")
+		return errors.New("browser phones need Google Chrome or Microsoft Edge: install one of them, it doesn't have to be your own browser")
 	}
 	dir := d.dir(name)
 	if err := os.MkdirAll(dir, 0o700); err != nil {

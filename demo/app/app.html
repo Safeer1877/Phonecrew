@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Harbour Staff</title>
+<style>
+:root { --main: #1d4ed8; --ink: #0f172a; --soft: #64748b; --line: #e2e8f0; --back: #f4f6fa }
+body.cleaner { --main: #0f766e } body.supervisor { --main: #b45309 } body.manager { --main: #6d28d9 } body.camera { --main: #334155 }
+* { box-sizing: border-box; margin: 0 }
+html { scroll-behavior: smooth }
+body { font: 16px/1.45 Inter, system-ui, sans-serif; color: var(--ink); background: var(--back); min-height: 100vh; padding-bottom: 96px }
+header { background: var(--main); color: #fff; padding: 54px 22px 26px }
+header p { opacity: .85; font-size: 15px } h1 { font-size: 27px; letter-spacing: -.02em; line-height: 1.2; margin: 2px 0 }
+main { padding: 18px 16px; display: grid; gap: 12px }
+.card { background: #fff; border: 1px solid var(--line); border-radius: 16px; padding: 16px 18px; color: inherit; text-decoration: none; display: block }
+.card b { display: block; font-size: 17px } .card span { color: var(--soft); font-size: 15px }
+.row { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 11px 0; border-top: 1px solid var(--line) } .row:first-of-type { border: 0 }
+.row b { font-size: 16px } .on { color: #15803d !important; font-weight: 600 }
+h2 { font-size: 15px; color: var(--soft); font-weight: 600; margin: 8px 4px 0 }
+button, .button { font: inherit; font-weight: 650; font-size: 17px; width: 100%; min-height: 54px; border: 0; border-radius: 14px; background: var(--main); color: #fff; display: grid; place-items: center; text-decoration: none }
+.quiet { background: #fff; color: var(--main); border: 1px solid var(--line) } .duty { background: #15803d }
+nav { position: fixed; inset: auto 0 0; background: #fff; border-top: 1px solid var(--line); display: grid; grid-template-columns: repeat(4, 1fr); padding: 8px 6px 22px }
+nav a { color: var(--soft); text-decoration: none; text-align: center; font-size: 13px; font-weight: 600; padding: 8px 0; border-radius: 10px } nav a.here { color: var(--main); background: var(--back) }
+.login { padding: 110px 26px 0; display: grid; gap: 16px } .login h1 { font-size: 32px } .mark { width: 60px; height: 60px; border-radius: 17px; background: var(--main); display: grid; place-items: center }
+label { font-weight: 600; font-size: 15px } input { font: inherit; display: block; width: 100%; height: 54px; margin-top: 6px; padding: 0 15px; border: 1px solid #cbd5e1; border-radius: 13px; background: #fff }
+form { display: grid; gap: 16px } .wrong { background: #fef2f2; color: #b91c1c; border-radius: 12px; padding: 12px 15px; font-weight: 600 }
+.cameras { display: grid; grid-template-columns: 1fr 1fr; gap: 10px } .cameras div { height: 104px; border-radius: 13px; color: #fff; padding: 10px; font-size: 13px; font-weight: 600; background: linear-gradient(#64748b, #94a3b8 52%, #475569 53%, #334155) }
+</style>
+</head>
+<body class="{{if .Me}}{{.Kind}}{{end}}">
+{{if eq .Page "login"}}
+<div class="login">
+  <div class="mark"><svg width="32" height="32" viewBox="0 0 32 32" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round"><circle cx="16" cy="7" r="3.5"/><path d="M16 11v17M5 18c1 6 5 10 11 10s10-4 11-10M11 15h10"/></svg></div>
+  <div><h1>Harbour Staff</h1><p style="color:var(--soft)">Sign in to see your day</p></div>
+  {{with .Error}}<p class="wrong" role="alert">{{.}}</p>{{end}}
+  <form method="post" action="/login">
+    <label>E-mail<input name="mail" type="email" placeholder="E-mail" autocomplete="username"></label>
+    <label>Password<input name="password" type="password" placeholder="Password" autocomplete="current-password"></label>
+    <button>Sign in</button>
+  </form>
+</div>
+{{else}}
+{{if eq .Page "today"}}
+<header{{if .Me.Clocked}} class="duty"{{end}}><p>{{.Me.Role}}</p><h1>Hello {{.First}}</h1><p>{{if .Me.Clocked}}On duty since {{.Me.Clocked}}{{else if eq .Kind "supervisor" "manager"}}{{.OnDuty}} of {{len .Team}} on duty{{else if eq .Kind "camera"}}4 cameras{{else}}Not on duty yet{{end}}</p></header>
+<main>
+  {{if eq .Kind "supervisor" "manager"}}
+  <div class="card"><b>Your team</b>{{range .Team}}<div class="row"><b>{{.Name}}</b><span{{if .Clocked}} class="on"{{end}}>{{if .Clocked}}Since {{.Clocked}}{{else}}Not here yet{{end}}</span></div>{{end}}</div>
+  {{else if eq .Kind "camera"}}
+  <div class="cameras"><div>Gate 1</div><div>Gate 2</div><div>Ferry hall</div><div>Car park</div></div>
+  <a class="card" href="/messages/radio"><b>New radio channel</b><span>From Ines Costa</span></a>
+  {{else}}
+  {{with index .Shifts 0}}<a class="card" href="/shifts/{{.ID}}"><b>{{.Place}}</b><span>{{.Hours}}</span></a><div class="card"><b>First task</b><span>{{.Task}}</span></div>{{end}}
+  <form method="post" action="/clock">{{if .Me.Clocked}}<button class="quiet">Clock out</button>{{else}}<button>Clock in</button>{{end}}</form>
+  {{end}}
+</main>
+{{else if eq .Page "shifts"}}
+<header><p>This week</p><h1>Shifts</h1></header>
+<main>{{range .Shifts}}<a class="card" href="/shifts/{{.ID}}"><b>{{.Day}}, {{.Hours}}</b><span>{{.Place}}</span></a>{{end}}</main>
+{{else if eq .Page "shift"}}
+<header><p>{{.Shift.Day}}, {{.Shift.Hours}}</p><h1>{{.Shift.Place}}</h1></header>
+<main><div class="card"><b>Address</b><span>{{.Shift.Address}}</span></div><div class="card"><b>Task</b><span>{{.Shift.Task}}</span></div><a class="button" href="/shifts">Back to shifts</a></main>
+{{else if eq .Page "messages"}}
+<header><p>For everyone</p><h1>Messages</h1></header>
+<main>{{range .Messages}}<a class="card" href="/messages/{{.ID}}"><b>{{.Title}}</b><span>From {{.From}}</span></a>{{end}}</main>
+{{else if eq .Page "message"}}
+<header><p>From {{.Message.From}}</p><h1>{{.Message.Title}}</h1></header>
+<main><div class="card"><span style="color:inherit">{{.Message.Text}}</span></div><a class="button" href="/messages">All messages</a></main>
+{{else if eq .Page "me"}}
+<header><p>{{.Me.Role}}</p><h1>{{.Me.Name}}</h1></header>
+<main><div class="card"><b>E-mail</b><span>{{.Me.Mail}}</span></div><div class="card"><b>This phone's address</b><span>{{.Address}}</span></div><form method="post" action="/logout"><button class="quiet">Sign out</button></form></main>
+{{end}}
+<nav><a href="/"{{if eq .Tab "today"}} class="here"{{end}}>Today</a><a href="/shifts"{{if eq .Tab "shifts"}} class="here"{{end}}>Shifts</a><a href="/messages"{{if eq .Tab "messages"}} class="here"{{end}}>Messages</a><a href="/me"{{if eq .Tab "me"}} class="here"{{end}}>Me</a></nav>
+{{end}}
+</body>
+</html>

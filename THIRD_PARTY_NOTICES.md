@@ -1,12 +1,13 @@
 # Third-party software
 
 Phonecrew itself is under the [Apache License 2.0](LICENSE). It builds on the projects
-below, which keep their own licenses. The full texts travel with the Mac app, in
-`Phonecrew.app/Contents/Resources/licenses`.
+below, which keep their own licenses. The full texts travel with every download: in
+`Phonecrew.app/Contents/Resources/licenses` for the Mac, and in `Licenses.txt` for
+Windows and Linux.
 
 ## Not open source
 
-maestro-runner, which plays the scripts, comes with helper apps by
+This part is in the Mac app only. maestro-runner, which plays the scripts, comes with helper apps by
 [DeviceLab](https://devicelab.dev) that run on the phones. They are **free to use, also
 commercially, but not open source**:
 
@@ -23,7 +24,9 @@ If you share or sell Phonecrew, or your own version of it, with these files insi
 has the exact terms. The iPhone helper also contains test frameworks from Apple's
 Xcode, which stay under Apple's terms.
 
-## In the Mac app
+## In the downloads
+
+The programs for Windows and Linux contain only the projects that are marked with •.
 
 | Project | Used for | License |
 | --- | --- | --- |
@@ -36,20 +39,20 @@ Xcode, which stay under Apple's terms.
 | [BoringSSL](https://github.com/google/boringssl), in idb | Encryption | Apache 2.0 |
 | [Zstandard](https://github.com/facebook/zstd), in idb | Compression | BSD 3-Clause |
 | [SimSlim](https://github.com/MobAI-App/simslim) | Making iPhones lighter | MIT |
-| [zoes-device](https://github.com/usezoes/zoes-device) | Live screens and input | MIT |
-| [scrcpy server](https://github.com/Genymobile/scrcpy), in zoes-device | Live Android screens | Apache 2.0 |
-| [sim-ax-settings](https://github.com/EvanBacon/serve-sim), in zoes-device | iPhone settings | Apache 2.0 |
-| [MCP Go SDK](https://github.com/modelcontextprotocol/go-sdk) | Connecting AI apps | Apache 2.0 and MIT |
-| [gRPC for Go](https://github.com/grpc/grpc-go) | Talking to idb | Apache 2.0 |
-| [Go](https://go.dev) and its `golang.org/x` packages | The language | BSD 3-Clause |
-| [yaml.v3](https://github.com/go-yaml/yaml) | Setup files | MIT and Apache 2.0 |
-| [coder/websocket](https://github.com/coder/websocket) | Live connections | ISC |
-| Smaller Go packages inside Phonecrew, SimSlim and maestro-runner | | MIT, BSD, ISC or Apache 2.0 |
+| • [zoes-device](https://github.com/usezoes/zoes-device) | Live screens and input | MIT |
+| • [scrcpy server](https://github.com/Genymobile/scrcpy), in zoes-device | Live Android screens | Apache 2.0 |
+| • [sim-ax-settings](https://github.com/EvanBacon/serve-sim), in zoes-device | iPhone settings | Apache 2.0 |
+| • [MCP Go SDK](https://github.com/modelcontextprotocol/go-sdk) | Connecting AI apps | Apache 2.0 and MIT |
+| • [gRPC for Go](https://github.com/grpc/grpc-go) | Talking to idb | Apache 2.0 |
+| • [Go](https://go.dev) and its `golang.org/x` packages | The language | BSD 3-Clause |
+| • [yaml.v3](https://github.com/go-yaml/yaml) | Setup files | MIT and Apache 2.0 |
+| • [coder/websocket](https://github.com/coder/websocket) | Live connections | ISC |
+| • Smaller Go packages inside Phonecrew, SimSlim and maestro-runner | | MIT, BSD, ISC or Apache 2.0 |
 
 None of these is under a license such as the GPL, which would ask you to publish your
 own changes.
 
-## Not in the Mac app
+## Not in the downloads
 
 These are installed by you or downloaded on your request, under their makers' terms:
 Xcode and its simulators (Apple), Android Studio, its emulator and system images
