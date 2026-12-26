@@ -1,0 +1,203 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/mingo023/zoes-device/device"
+)
+
+// needBrowser finds a browser for tests that use a real one.
+func needBrowser(t *testing.T) {
+	t.Helper()
+	found := findBrowser()
+	if found == "" {
+		if all, _ := filepath.Glob("/opt/pw-browsers/chromium-*/chrome-linux*/chrome"); len(all) > 0 {
+			found = all[0]
+		}
+	}
+	if found == "" {
+		t.Skip("no browser here")
+	}
+	wrapper := filepath.Join(t.TempDir(), "browser")
+	if err := os.WriteFile(wrapper, fmt.Appendf(nil, "#!/bin/sh\nexec '%s' --no-sandbox \"$@\"\n", found), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PHONECREW_BROWSER", wrapper)
+}
+
+// staffSite is a website with a sign-in, as testers have them. Whoever signs in
+// stays signed in with a cookie that ends with the browser.
+func staffSite(t *testing.T) *httptest.Server {
+	mux := http.NewServeMux()
+	page := func(w http.ResponseWriter, body string) {
+		fmt.Fprintf(w, `<!doctype html><meta name=viewport content="width=device-width"><title>Staff</title><style>body{font:18px sans-serif;margin:24px}input,button{display:block;width:90%%;padding:12px;margin:12px 0;font-size:18px}</style>%s`, body)
+	}
+	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
+		who, err := r.Cookie("who")
+		if err != nil {
+			page(w, `<h1>Welcome</h1><form method=post action=/in><input name=user placeholder=Email><input name=pass type=password placeholder=Password><button>Sign in</button></form>`)
+			return
+		}
+		page(w, `<h1>Hello `+who.Value+`</h1><p>From `+r.Header.Get("X-Phone-IP")+`</p><a href=/shifts>My shifts</a><button onclick="navigator.geolocation.getCurrentPosition(p=>{where.textContent='At '+p.coords.latitude+' '+p.coords.longitude})">Clock in</button><p id=where></p><form method=post action=/out><button>Sign out</button></form>`)
+	})
+	mux.HandleFunc("GET /shifts", func(w http.ResponseWriter, _ *http.Request) {
+		var rows strings.Builder
+		for i := range 40 {
+			fmt.Fprintf(&rows, "<p>Shift number %d</p>", i+1)
+		}
+		page(w, "<h1>Shifts</h1>"+rows.String()+"<button onclick=\"alert('Taken');this.textContent='Shift is yours'\">Take this shift</button><a href=/ target=_blank>Home</a>")
+	})
+	mux.HandleFunc("POST /in", func(w http.ResponseWriter, r *http.Request) {
+		if r.FormValue("pass") != "secret-"+r.FormValue("user") {
+			w.WriteHeader(http.StatusForbidden)
+			page(w, `<h1>Welcome</h1><p>Wrong password</p><form method=post action=/in><input name=user placeholder=Email><input name=pass type=password placeholder=Password><button>Sign in</button></form>`)
+			return
+		}
+		http.SetCookie(w, &http.Cookie{Name: "who", Value: r.FormValue("user"), Path: "/"})
+		http.Redirect(w, r, "/", http.StatusSeeOther)
+	})
+	mux.HandleFunc("POST /out", func(w http.ResponseWriter, r *http.Request) {
+		http.SetCookie(w, &http.Cookie{Name: "who", Path: "/", MaxAge: -1})
+		http.Redirect(w, r, "/", http.StatusSeeOther)
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+const webGroups = `groups: [{name: guards, platform: web, count: 2, accounts: [{username: ann, password: secret-ann}, {username: bob, password: secret-bob}]}]`
+
+func newWebRig(t *testing.T) *rig {
+	needBrowser(t)
+	site := staffSite(t)
+	r := newRig(t, webGroups)
+	text, err := os.ReadFile(filepath.Join(r.c.dir, "fleet.yaml"))
+	r.must(err)
+	r.must(os.WriteFile(filepath.Join(r.c.dir, "fleet.yaml"), []byte(strings.Replace(string(text), "backend: "+r.c.Backend, "backend: "+site.URL, 1)), 0o600))
+	r.again(func(*Config) {})
+	relay, err := StartRelay(r.c, r.c.phones)
+	r.must(err)
+	r.relay = relay
+	t.Cleanup(func() {
+		r.Down(context.Background(), r.c.phones, true)
+		relay.Close()
+	})
+	return r
+}
+
+func TestBrowserPhones(t *testing.T) {
+	r := newWebRig(t)
+	ctx := context.Background()
+	r.must(r.Up(ctx, r.c.phones, true))
+	d := r.device(r.c.phones[0]).(*webDevice)
+	hand := func(p *Phone) *webSession {
+		t.Helper()
+		tab, err := d.tab(ctx, p)
+		r.must(err)
+		return &webSession{tab, p.Name}
+	}
+	press := func(s *webSession, name string) {
+		t.Helper()
+		things, err := s.UI(ctx)
+		r.must(err)
+		e := findElement(things, name)
+		if e == nil {
+			t.Fatalf("%q is not on the screen: %+v", name, things)
+		}
+		at := device.Touch{X: e.Frame.X + e.Frame.W/2, Y: e.Frame.Y + e.Frame.H/2}
+		r.must(stroke(ctx, s, at, at, 50*time.Millisecond))
+		r.must(pause(ctx, 100*time.Millisecond))
+		r.must(s.loaded(ctx))
+	}
+	shows := func(s *webSession, want string) bool {
+		t.Helper()
+		things, err := s.UI(ctx)
+		r.must(err)
+		return findElement(things, want) != nil
+	}
+	for _, p := range r.c.phones {
+		s := hand(p)
+		press(s, "Email")
+		r.must(s.Type(ctx, p.Account.Username))
+		press(s, "Password")
+		r.must(s.Type(ctx, p.Account.Password))
+		press(s, "Sign in")
+		if !shows(s, "Hello "+p.Account.Username) || !shows(s, "From "+p.IP.String()) {
+			things, _ := s.UI(ctx)
+			t.Fatalf("%s is not signed in under its own address: %+v", p.Name, things)
+		}
+	}
+
+	first := r.c.phones[0]
+	r.must(r.Locate(ctx, r.c.phones[:1], Place{51.5, -0.12}))
+	press(hand(first), "Clock in")
+	if !shows(hand(first), "At 51.5 -0.12") {
+		t.Error("the page does not see the phone's place")
+	}
+
+	// Switching off, a crash and a new version keep the sign-in and the place.
+	r.must(r.Down(ctx, r.c.phones, false))
+	if got := r.states(); got != "off off" {
+		t.Errorf("states %q", got)
+	}
+	r.again(func(*Config) {})
+	r.must(r.Up(ctx, r.c.phones, true))
+	if s := hand(first); !shows(s, "Hello ann") {
+		t.Error("the sign-in is gone after switching off")
+	} else if press(s, "Clock in"); !shows(s, "At 51.5 -0.12") {
+		t.Error("the place is gone after switching off")
+	}
+
+	// Pictures move, dialogs don't block, and a new window leads there and back.
+	s := hand(first)
+	pictures, stop, err := s.watch(ctx)
+	r.must(err)
+	press(s, "My shifts")
+	select {
+	case jpeg := <-pictures:
+		if img, err := decodeScreen(jpeg); err != nil || img.Bounds().Dx() < 300 {
+			t.Errorf("a picture of %d bytes: %v", len(jpeg), err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("no moving pictures")
+	}
+	stop()
+	r.must(s.run(ctx, "scrollTo(0, 1e6)", nil))
+	r.must(pause(ctx, 200*time.Millisecond))
+	press(s, "Take this shift")
+	if !shows(s, "Shift is yours") {
+		t.Error("a question of the page blocks the phone")
+	}
+	press(s, "Home")
+	r.must(pause(ctx, 500*time.Millisecond))
+	if !shows(s, "Hello ann") {
+		t.Error("a new window does not come on the screen")
+	}
+	r.must(s.Press(ctx, device.Back))
+	r.must(pause(ctx, 500*time.Millisecond))
+	if !shows(s, "Shift is yours") {
+		t.Error("back does not close the new window")
+	}
+
+	// Another name keeps what is on the phone.
+	r.must(r.Rename(ctx, first, &Phone{Name: "night-1", Engine: "web", IP: first.IP, Port: first.Port, App: first.App}))
+	if _, err := os.Stat(d.dir("phonecrew.demo.night-1")); err != nil {
+		t.Error(err)
+	}
+	r.must(r.Rename(ctx, &Phone{Name: "night-1", Engine: "web"}, first))
+	if !shows(hand(first), "Hello ann") {
+		t.Error("the sign-in is gone after another name")
+	}
+	r.must(r.Down(ctx, r.c.phones, true))
+	if left, _ := os.ReadDir(d.home()); len(left) != 0 {
+		t.Errorf("left behind: %v", left)
+	}
+}

@@ -76,6 +76,7 @@ type AndroidConfig struct {
 type App struct {
 	IOS     *Build `yaml:"ios,omitempty"`
 	Android *Build `yaml:"android,omitempty"`
+	Web     string `yaml:"web,omitempty"` // for browser phones: the address to open
 }
 
 type Build struct {
@@ -86,8 +87,11 @@ type Build struct {
 // build is the app for one kind of phone, empty if there is none.
 func (a App) build(platform string) Build {
 	b := a.IOS
-	if platform == "android" {
+	switch platform {
+	case "android":
 		b = a.Android
+	case "web":
+		return Build{ID: a.Web}
 	}
 	if b == nil {
 		return Build{}
@@ -104,8 +108,9 @@ type Group struct {
 	Name         string            `yaml:"name,omitempty"`
 	Role         string            `yaml:"role,omitempty"`
 	Platform     string            `yaml:"platform,omitempty"`
-	Engine       string            `yaml:"engine,omitempty"` // Android only
-	Push         bool              `yaml:"push,omitempty"`   // iPhone only: keep push notifications on
+	Engine       string            `yaml:"engine,omitempty"`   // Android only
+	Push         bool              `yaml:"push,omitempty"`     // iPhone only: keep push notifications on
+	Complete     bool              `yaml:"complete,omitempty"` // iPhone only: with every service of a real one, which takes more memory
 	Count        int               `yaml:"count,omitempty"`
 	App          string            `yaml:"app,omitempty"`
 	Flow         string            `yaml:"flow,omitempty"`
@@ -123,8 +128,9 @@ type Phone struct {
 	Group    string
 	Role     string
 	Platform string
-	Engine   string // ios, emulator or redroid
+	Engine   string // ios, emulator, redroid or web
 	Push     bool
+	Complete bool
 	Index    int // 1-based, inside the group
 	Slot     int // 0-based, among all phones of the same engine
 	App      Build
@@ -284,7 +290,7 @@ func (c *Config) setDefaults() {
 }
 
 func (c *Config) path(p string) string {
-	if p == "" || filepath.IsAbs(p) {
+	if p == "" || filepath.IsAbs(p) || strings.HasPrefix(p, checkPrefix) {
 		return p
 	}
 	return filepath.Join(c.dir, p)
@@ -340,13 +346,17 @@ func (c *Config) build() error {
 			}
 		}
 		app, engine := c.Apps[g.App].build(g.Platform), "ios"
-		if g.Platform == "android" {
+		switch g.Platform {
+		case "android":
 			engine = g.Engine
 			setDefault(&engine, c.Android.Engine)
+		case "web":
+			engine = "web"
+			setDefault(&app.ID, c.Backend) // a website without an address of its own is the backend's
 		}
 		for i := 1; i <= g.Count; i++ {
 			p := &Phone{
-				Name: phoneName(g.Name, i), Group: g.Name, Role: g.Role, Platform: g.Platform, Engine: engine, Push: g.Push,
+				Name: phoneName(g.Name, i), Group: g.Name, Role: g.Role, Platform: g.Platform, Engine: engine, Push: g.Push, Complete: g.Complete,
 				Index: i, Slot: slots[engine], App: Build{ID: app.ID, Path: c.path(app.Path)},
 				Flow: c.path(g.Flow), IP: ip, Env: g.Env,
 			}
@@ -390,12 +400,14 @@ func (c *Config) checkGroup(g Group, seen map[string]bool) error {
 		return fmt.Errorf("groups: %q is not a usable name, use lowercase letters, numbers and dashes", g.Name)
 	case seen[g.Name]:
 		return fmt.Errorf("groups: %s is listed twice", g.Name)
-	case g.Platform != "ios" && g.Platform != "android":
-		return fmt.Errorf("group %s: platform must be ios or android", g.Name)
+	case g.Platform != "ios" && g.Platform != "android" && g.Platform != "web":
+		return fmt.Errorf("group %s: platform must be ios, android or web", g.Name)
 	case g.Engine != "" && (g.Platform != "android" || !androidEngine(g.Engine)):
 		return fmt.Errorf("group %s: engine is for Android groups and must be emulator or redroid", g.Name)
 	case g.Push && g.Platform != "ios":
 		return fmt.Errorf("group %s: push is for iPhone groups, Android emulators with Google services always have it", g.Name)
+	case g.Complete && g.Platform != "ios":
+		return fmt.Errorf("group %s: complete is for iPhone groups", g.Name)
 	case len(g.Proxies) > 0 && len(g.Proxies) < g.Count:
 		return fmt.Errorf("group %s: %d proxies for %d phones, list one per phone", g.Name, len(g.Proxies), g.Count)
 	}
@@ -411,6 +423,12 @@ func (c *Config) checkGroup(g Group, seen map[string]bool) error {
 	b := app.build(g.Platform)
 	if b == (Build{}) {
 		return nil // phones work without an app too
+	}
+	if g.Platform == "web" {
+		if u, err := url.Parse(b.ID); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			return fmt.Errorf("app %s: the web address must be a full one, such as https://staging.example.com", g.App)
+		}
+		return nil
 	}
 	if !appRE.MatchString(b.ID) {
 		return fmt.Errorf("group %s: app %s needs an %s id such as com.example.app", g.Name, g.App, g.Platform)

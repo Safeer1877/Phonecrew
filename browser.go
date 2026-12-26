@@ -1,0 +1,584 @@
+package main
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/mingo023/zoes-device/device"
+)
+
+// A tab is the open page of a browser phone, reached through the browser's own
+// remote control (the Chrome DevTools Protocol). A page that opens another
+// window, as many sign-ins do, leads to that window and back.
+type tab struct {
+	ws    *websocket.Conn
+	ended chan struct{}
+	home  string // what the home button opens
+
+	mu       sync.Mutex
+	last     int
+	waiting  map[int]chan answer
+	pages    []string // targets, the one on the screen last
+	session  string   // of that one
+	agent    string
+	place    *Place
+	shift    bool // held down
+	watchers map[chan []byte]bool // who gets moving pictures
+	switched chan struct{}        // closed when another page came on the screen
+}
+
+type answer struct {
+	result json.RawMessage
+	err    error
+}
+
+// The size of the screen that pages see, that of a common phone.
+const webWidth, webHeight, webSharp = 393, 852, 2
+
+func openTab(ctx context.Context, endpoint, home string) (*tab, error) {
+	ws, _, err := websocket.Dial(ctx, endpoint, nil)
+	if err != nil {
+		return nil, err
+	}
+	ws.SetReadLimit(64 << 20) // pictures come this way
+	t := &tab{ws: ws, home: home, ended: make(chan struct{}), waiting: map[int]chan answer{}, watchers: map[chan []byte]bool{}, switched: make(chan struct{})}
+	go t.listen()
+	var v struct{ Product string }
+	err = t.browser(ctx, "Browser.getVersion", nil, &v)
+	if err == nil {
+		_, number, _ := strings.Cut(v.Product, "/")
+		t.agent = "Mozilla/5.0 (Linux; Android 15; Phonecrew) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/" + number + " Mobile Safari/537.36"
+		err = t.browser(ctx, "Target.setDiscoverTargets", fields{"discover": true}, nil)
+	}
+	var open []string
+	if err == nil {
+		open, err = t.targets(ctx)
+	}
+	if err == nil {
+		err = errors.New("the browser has no page")
+		if len(open) > 0 {
+			err = t.show(ctx, open[0])
+		}
+	}
+	if err != nil {
+		t.close()
+		return nil, err
+	}
+	return t, nil
+}
+
+// targets lists the open pages, the one that was used last first.
+func (t *tab) targets(ctx context.Context) ([]string, error) {
+	var list struct {
+		TargetInfos []struct{ TargetID, Type string }
+	}
+	err := t.browser(ctx, "Target.getTargets", nil, &list)
+	var out []string
+	for _, i := range list.TargetInfos {
+		if i.Type == "page" {
+			out = append(out, i.TargetID)
+		}
+	}
+	return out, err
+}
+
+// single closes every page but the one on the screen. After a start there are
+// also the pages of last time.
+func (t *tab) single(ctx context.Context) error {
+	open, err := t.targets(ctx)
+	if err != nil {
+		return err
+	}
+	t.mu.Lock()
+	shown := t.pages[len(t.pages)-1]
+	t.pages = []string{shown}
+	t.mu.Unlock()
+	for _, id := range open {
+		if id != shown {
+			t.browser(ctx, "Target.closeTarget", fields{"targetId": id}, nil)
+		}
+	}
+	return t.browser(ctx, "Target.activateTarget", fields{"targetId": shown}, nil)
+}
+
+func (t *tab) close() { t.ws.CloseNow() }
+
+type fields map[string]any
+
+// browser and page send a command: to the browser as a whole, or to the page on
+// the screen.
+func (t *tab) browser(ctx context.Context, method string, params fields, out any) error {
+	return t.send(ctx, "", method, params, out)
+}
+
+func (t *tab) page(ctx context.Context, method string, params fields, out any) error {
+	t.mu.Lock()
+	session := t.session
+	t.mu.Unlock()
+	return t.send(ctx, session, method, params, out)
+}
+
+func (t *tab) send(ctx context.Context, session, method string, params fields, out any) error {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	got := make(chan answer, 1)
+	t.mu.Lock()
+	t.last++
+	id := t.last
+	t.waiting[id] = got
+	t.mu.Unlock()
+	defer func() {
+		t.mu.Lock()
+		delete(t.waiting, id)
+		t.mu.Unlock()
+	}()
+	message := fields{"id": id, "method": method}
+	if params != nil {
+		message["params"] = params
+	}
+	if session != "" {
+		message["sessionId"] = session
+	}
+	data, err := json.Marshal(message)
+	if err != nil {
+		return err
+	}
+	// A write that is given up closes the whole connection, so it gets its own time.
+	if err := t.ws.Write(context.WithoutCancel(ctx), websocket.MessageText, data); err != nil {
+		return errNotRunning
+	}
+	select {
+	case a := <-got:
+		if a.err != nil || out == nil {
+			return a.err
+		}
+		return json.Unmarshal(a.result, out)
+	case <-t.ended:
+		return errNotRunning
+	case <-ctx.Done():
+		return fmt.Errorf("the browser did not answer: %w", ctx.Err())
+	}
+}
+
+// listen takes in answers and news until the browser closes.
+func (t *tab) listen() {
+	defer close(t.ended)
+	for {
+		_, data, err := t.ws.Read(context.Background())
+		if err != nil {
+			return
+		}
+		var m struct {
+			ID        int
+			Result    json.RawMessage
+			Error     *struct{ Message string }
+			Method    string
+			SessionID string
+			Params    json.RawMessage
+		}
+		if json.Unmarshal(data, &m) != nil {
+			continue
+		}
+		if m.ID != 0 {
+			t.mu.Lock()
+			got := t.waiting[m.ID]
+			t.mu.Unlock()
+			if got != nil {
+				a := answer{result: m.Result}
+				if m.Error != nil {
+					a.err = errors.New("the browser says: " + m.Error.Message)
+				}
+				got <- a
+			}
+			continue
+		}
+		t.news(m.Method, m.SessionID, m.Params)
+	}
+}
+
+func (t *tab) news(method, session string, params json.RawMessage) {
+	background := func(do func(context.Context)) {
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			do(ctx)
+		}()
+	}
+	switch method {
+	case "Page.screencastFrame":
+		var f struct {
+			Data      []byte
+			SessionID int
+		}
+		if json.Unmarshal(params, &f) != nil {
+			return
+		}
+		t.mu.Lock()
+		for w := range t.watchers {
+			select {
+			case <-w: // it was too slow for the last one, and only the newest counts
+			default:
+			}
+			w <- f.Data
+		}
+		t.mu.Unlock()
+		background(func(ctx context.Context) {
+			t.send(ctx, session, "Page.screencastFrameAck", fields{"sessionId": f.SessionID}, nil)
+		})
+	case "Page.javascriptDialogOpening": // a question of the page: nobody could press a button on it
+		background(func(ctx context.Context) {
+			t.send(ctx, session, "Page.handleJavaScriptDialog", fields{"accept": true}, nil)
+		})
+	case "Target.targetCreated":
+		var c struct {
+			TargetInfo struct{ TargetID, Type, OpenerID string }
+		}
+		if json.Unmarshal(params, &c) == nil && c.TargetInfo.Type == "page" && c.TargetInfo.OpenerID != "" {
+			background(func(ctx context.Context) { t.show(ctx, c.TargetInfo.TargetID) })
+		}
+	case "Target.targetDestroyed":
+		var d struct{ TargetID string }
+		if json.Unmarshal(params, &d) != nil {
+			return
+		}
+		t.mu.Lock()
+		was := len(t.pages) > 0 && t.pages[len(t.pages)-1] == d.TargetID
+		t.pages = slices.DeleteFunc(t.pages, func(id string) bool { return id == d.TargetID })
+		back := ""
+		if was && len(t.pages) > 0 {
+			back = t.pages[len(t.pages)-1]
+		}
+		t.mu.Unlock()
+		if back != "" {
+			background(func(ctx context.Context) { t.show(ctx, back) })
+		}
+	}
+}
+
+// show brings a page on the screen and makes the browser treat it as a phone's.
+func (t *tab) show(ctx context.Context, target string) error {
+	var a struct{ SessionID string }
+	if err := t.browser(ctx, "Target.attachToTarget", fields{"targetId": target, "flatten": true}, &a); err != nil {
+		return err
+	}
+	// Only a page in front takes touches and is drawn.
+	if err := t.browser(ctx, "Target.activateTarget", fields{"targetId": target}, nil); err != nil {
+		return err
+	}
+	t.mu.Lock()
+	place := t.place
+	t.mu.Unlock()
+	for _, c := range []struct {
+		method string
+		params fields
+	}{
+		{"Page.enable", nil},
+		{"Emulation.setDeviceMetricsOverride", fields{"width": webWidth, "height": webHeight, "deviceScaleFactor": webSharp, "mobile": true}},
+		{"Emulation.setTouchEmulationEnabled", fields{"enabled": true, "maxTouchPoints": 5}},
+		{"Emulation.setUserAgentOverride", fields{"userAgent": t.agent, "platform": "Linux armv8l"}},
+		{"Emulation.setScrollbarsHidden", fields{"hidden": true}},
+	} {
+		if err := t.send(ctx, a.SessionID, c.method, c.params, nil); err != nil {
+			return err
+		}
+	}
+	if place != nil {
+		if err := t.send(ctx, a.SessionID, "Emulation.setGeolocationOverride", place.args(), nil); err != nil {
+			return err
+		}
+	}
+	t.mu.Lock()
+	t.pages = append(slices.DeleteFunc(t.pages, func(id string) bool { return id == target }), target)
+	t.session = a.SessionID
+	watched := len(t.watchers) > 0
+	close(t.switched)
+	t.switched = make(chan struct{})
+	t.mu.Unlock()
+	if watched {
+		return t.film(ctx)
+	}
+	return nil
+}
+
+func (t *tab) film(ctx context.Context) error {
+	return t.page(ctx, "Page.startScreencast", fields{"format": "jpeg", "quality": 80, "maxWidth": webWidth * webSharp, "maxHeight": webHeight * webSharp}, nil)
+}
+
+// watch gives moving pictures, as JPEG files, until stop is called. Pictures
+// come only when something moves.
+func (t *tab) watch(ctx context.Context) (pictures <-chan []byte, stop func(), err error) {
+	w := make(chan []byte, 1)
+	t.mu.Lock()
+	t.watchers[w] = true
+	t.mu.Unlock()
+	stop = sync.OnceFunc(func() {
+		t.mu.Lock()
+		delete(t.watchers, w)
+		none := len(t.watchers) == 0
+		t.mu.Unlock()
+		if none {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			t.page(ctx, "Page.stopScreencast", nil, nil)
+		}
+	})
+	t.page(ctx, "Page.stopScreencast", nil, nil) // starting again sends the first picture at once
+	if err := t.film(ctx); err != nil {
+		stop()
+		return nil, nil, err
+	}
+	return w, stop, nil
+}
+
+func (t *tab) open(ctx context.Context, link string) error {
+	var r struct{ ErrorText string }
+	if err := t.page(ctx, "Page.navigate", fields{"url": link}, &r); err != nil {
+		return err
+	}
+	if r.ErrorText != "" && r.ErrorText != "net::ERR_ABORTED" { // aborted: a download, or the page went elsewhere
+		return fmt.Errorf("%s did not open: %s", link, strings.ToLower(strings.ReplaceAll(strings.TrimPrefix(r.ErrorText, "net::ERR_"), "_", " ")))
+	}
+	return t.loaded(ctx)
+}
+
+// loaded waits until the page is there. One that goes on loading is good enough
+// after a while.
+func (t *tab) loaded(ctx context.Context) error {
+	for began := time.Now(); time.Since(began) < 15*time.Second; {
+		var state string
+		if err := t.run(ctx, "document.readyState", &state); err == nil && state == "complete" {
+			break
+		}
+		if err := pause(ctx, 100*time.Millisecond); err != nil {
+			return err
+		}
+	}
+	return pause(ctx, 150*time.Millisecond)
+}
+
+// run lets the page work something out.
+func (t *tab) run(ctx context.Context, script string, out any) error {
+	var r struct {
+		Result           struct{ Value json.RawMessage }
+		ExceptionDetails *struct{ Text string }
+	}
+	if err := t.page(ctx, "Runtime.evaluate", fields{"expression": script, "returnByValue": true}, &r); err != nil {
+		return err
+	}
+	if r.ExceptionDetails != nil {
+		return errors.New("the page says: " + r.ExceptionDetails.Text)
+	}
+	if out == nil || len(r.Result.Value) == 0 {
+		return nil
+	}
+	return json.Unmarshal(r.Result.Value, out)
+}
+
+func (t *tab) picture(ctx context.Context, format string) ([]byte, error) {
+	params := fields{"format": format, "optimizeForSpeed": true}
+	if format == "jpeg" {
+		params["quality"] = 85
+	}
+	var r struct{ Data string }
+	if err := t.page(ctx, "Page.captureScreenshot", params, &r); err != nil {
+		return nil, err
+	}
+	return base64.StdEncoding.DecodeString(r.Data)
+}
+
+func (t *tab) back(ctx context.Context) error {
+	t.mu.Lock()
+	extra := ""
+	if len(t.pages) > 1 {
+		extra = t.pages[len(t.pages)-1]
+	}
+	t.mu.Unlock()
+	if extra != "" {
+		return t.browser(ctx, "Target.closeTarget", fields{"targetId": extra}, nil)
+	}
+	return t.run(ctx, "history.back()", nil)
+}
+
+/* What a hand does. */
+
+func (t *tab) touch(ctx context.Context, at device.Touch) error {
+	kind, points := map[device.Phase]string{device.Down: "touchStart", device.Move: "touchMove", device.Up: "touchEnd"}[at.Phase], []fields{}
+	if at.Phase != device.Up {
+		points = append(points, fields{"x": at.X * webWidth, "y": at.Y * webHeight})
+	}
+	return t.page(ctx, "Input.dispatchTouchEvent", fields{"type": kind, "touchPoints": points}, nil)
+}
+
+// webKeys are the keys that do something other than writing a letter.
+var webKeys = map[string]int{"Backspace": 8, "Tab": 9, "Enter": 13, "Escape": 27, "Delete": 46,
+	"ArrowLeft": 37, "ArrowUp": 38, "ArrowRight": 39, "ArrowDown": 40, "Home": 36, "End": 35}
+
+func (t *tab) key(ctx context.Context, k device.Key) error {
+	if strings.HasPrefix(k.Code, "Shift") {
+		t.mu.Lock()
+		t.shift = k.Down
+		t.mu.Unlock()
+		return nil
+	}
+	number, known := webKeys[k.Code]
+	if !known {
+		t.mu.Lock()
+		text := letter(k.Code, t.shift)
+		t.mu.Unlock()
+		if text == "" || !k.Down {
+			return nil
+		}
+		return t.page(ctx, "Input.insertText", fields{"text": text}, nil)
+	}
+	params := fields{"type": "keyUp", "key": k.Code, "code": k.Code, "windowsVirtualKeyCode": number}
+	if k.Down {
+		params["type"] = "rawKeyDown"
+		if k.Code == "Enter" {
+			params["type"], params["text"] = "keyDown", "\r"
+		}
+	}
+	return t.page(ctx, "Input.dispatchKeyEvent", params, nil)
+}
+
+// webThings lists what a person sees on a page: things to press, fields and
+// texts, with their places as parts of the screen.
+const webThings = `(() => {
+	const W = innerWidth, H = innerHeight, out = [], skip = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'HEAD', 'svg']);
+	const words = s => (s || '').replace(/\s+/g, ' ').trim().slice(0, 200);
+	const label = e => words(e.getAttribute('aria-label') || (e.getAttribute('aria-labelledby') || '').split(' ').map(i => document.getElementById(i)?.textContent).join(' ') ||
+		(e.labels && e.labels[0]?.textContent) || e.getAttribute('placeholder') || (/^(submit|button|reset)$/.test(e.type) && e.tagName === 'INPUT' ? e.value : '') || e.innerText || e.getAttribute('alt') || e.title || e.name);
+	const add = (type, e, r, text, more) => out.push({ type, label: text, id: e.id || e.getAttribute('data-testid') || '', value: '', enabled: !e.disabled && e.getAttribute('aria-disabled') !== 'true',
+		frame: { x: r.left / W, y: r.top / H, w: r.width / W, h: r.height / H }, ...more });
+	const walk = root => {
+		for (const e of root.children) {
+			if (skip.has(e.tagName)) continue;
+			const s = getComputedStyle(e);
+			if (s.display === 'none' || s.visibility === 'hidden' && !e.children.length) continue;
+			const r = e.getBoundingClientRect(), seen = r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < H && r.right > 0 && r.left < W && s.opacity !== '0' && s.visibility !== 'hidden';
+			const role = e.getAttribute('role') || '', tag = e.tagName;
+			if (seen && (tag === 'INPUT' && !/^(submit|button|reset|checkbox|radio|hidden|image|file|range|color)$/.test(e.type) || tag === 'TEXTAREA' || e.isContentEditable && !e.parentElement?.isContentEditable)) {
+				add('TextField', e, r, label(e), { value: words(e.value ?? e.innerText), secure: e.type === 'password' });
+				continue;
+			}
+			if (seen && (/^(BUTTON|SELECT|SUMMARY)$/.test(tag) || tag === 'A' && e.href || tag === 'INPUT' || /^(button|link|tab|menuitem|checkbox|radio|switch|option)$/.test(role))) {
+				const kind = tag === 'A' || role === 'link' ? 'Link' : e.type === 'checkbox' || e.type === 'radio' || /checkbox|radio|switch/.test(role) ? 'Switch' : 'Button';
+				add(kind, e, r, label(e), kind === 'Switch' ? { value: String(e.checked ?? e.getAttribute('aria-checked') === 'true') } : tag === 'SELECT' ? { value: words(e.selectedOptions[0]?.textContent) } : {});
+				continue;
+			}
+			if (seen && tag === 'IMG' && e.alt) add('Image', e, r, words(e.alt));
+			const own = words([...e.childNodes].filter(n => n.nodeType === 3).map(n => n.textContent).join(' '));
+			if (seen && own) add('Text', e, r, words(e.innerText) || own);
+			walk(e);
+			if (e.shadowRoot) walk(e.shadowRoot);
+		}
+	};
+	if (document.body) walk(document.body);
+	return out.slice(0, 600);
+})()`
+
+func (t *tab) things(ctx context.Context) ([]device.Element, error) {
+	var out []device.Element
+	return out, t.run(ctx, webThings, &out)
+}
+
+/* The phone around it. */
+
+// webSession is a browser phone in somebody's hand.
+type webSession struct {
+	*tab
+	name string
+}
+
+func (w *webSession) Info() device.Info { return device.Info{ID: w.name, Name: w.name, Platform: web_} }
+func (w *webSession) Screen() device.Screen {
+	return device.Screen{Width: webWidth * webSharp, Height: webHeight * webSharp}
+}
+func (w *webSession) OpenStream(context.Context, device.StreamOptions) (device.Stream, error) {
+	return nil, device.ErrUnsupported // see Live.film
+}
+func (w *webSession) Touch(ctx context.Context, t device.Touch) error { return w.touch(ctx, t) }
+func (w *webSession) Press(ctx context.Context, b device.Button) error {
+	switch b {
+	case device.Home:
+		return w.open(ctx, w.home)
+	case device.Back:
+		return w.back(ctx)
+	}
+	return device.ErrUnsupported
+}
+func (w *webSession) Type(ctx context.Context, text string) error {
+	return w.page(ctx, "Input.insertText", fields{"text": text}, nil)
+}
+func (w *webSession) Key(ctx context.Context, k device.Key) error { return w.key(ctx, k) }
+func (w *webSession) Screenshot(ctx context.Context) ([]byte, error) {
+	return w.picture(ctx, "png")
+}
+func (w *webSession) UI(ctx context.Context) ([]device.Element, error) { return w.things(ctx) }
+func (w *webSession) Close() error                                     { return nil } // the page stays open
+
+// web_ is the platform of browser phones, in the library's words.
+const web_ device.Platform = "web"
+
+// webBackend is how the live screens find browser phones.
+type webBackend struct{}
+
+func (webBackend) Platform() device.Platform                   { return web_ }
+func (webBackend) Available(context.Context) error             { return nil }
+func (webBackend) List(context.Context) ([]device.Info, error) { return nil, nil }
+func (webBackend) Open(ctx context.Context, id string) (device.Session, error) {
+	t, err := webTab(ctx, id, "")
+	if err != nil {
+		return nil, err
+	}
+	return &webSession{t, filepath.Base(id)}, nil
+}
+
+// tabs are the connections to browser phones, by the folder of the phone. All
+// that is done with a phone goes through one connection.
+var tabs = struct {
+	sync.Mutex
+	open map[string]*tab
+}{open: map[string]*tab{}}
+
+// webTab connects to the browser that keeps its things in a folder.
+func webTab(ctx context.Context, dir, home string) (*tab, error) {
+	tabs.Lock()
+	defer tabs.Unlock()
+	if t := tabs.open[dir]; t != nil {
+		select {
+		case <-t.ended:
+			delete(tabs.open, dir)
+		default:
+			if home != "" {
+				t.home = home
+			}
+			return t, nil
+		}
+	}
+	where, err := os.ReadFile(filepath.Join(dir, "DevToolsActivePort"))
+	if err != nil {
+		return nil, errNotRunning
+	}
+	port, path, ok := strings.Cut(strings.TrimSpace(string(where)), "\n")
+	if !ok {
+		return nil, errNotRunning
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	t, err := openTab(ctx, "ws://127.0.0.1:"+port+path, home)
+	if err != nil {
+		return nil, err
+	}
+	tabs.open[dir] = t
+	return t, nil
+}

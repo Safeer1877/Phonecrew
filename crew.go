@@ -37,6 +37,7 @@ type crew struct {
 	lastDrag  time.Time // zero once the screen came to rest again
 	shift     bool
 	story     []*step // see Live.stories
+	tape      *tape   // set while it is recorded
 }
 
 // finger is a touch that has not ended yet.
@@ -112,6 +113,7 @@ type step struct {
 	late  bool // seen may show what came after the tap
 
 	text string
+	is   Step // for recording, where that is clear
 }
 
 // went is which way a drag moved the page: 1 for down, -1 for up.
@@ -163,7 +165,7 @@ func (l *Live) follow(leader string, phones []string) {
 	for _, name := range phones {
 		delete(l.stories, name) // from now on it does what the leader does
 	}
-	if len(phones) == 0 {
+	if len(phones) == 0 && (c == nil || !c.taped()) {
 		delete(l.crews, leader)
 		if c != nil {
 			c.mu.Lock()
@@ -178,13 +180,7 @@ func (l *Live) follow(leader string, phones []string) {
 		return
 	}
 	if c == nil {
-		c = &crew{live: l, name: leader, poke: make(chan struct{}, 1), story: l.stories[leader]}
-		if n := len(c.story); n > 0 {
-			c.inputs = c.story[n-1].number
-		}
-		c.ctx, c.stop = context.WithCancel(l.s.base)
-		l.crews[leader] = c
-		l.work.Go(c.watch)
+		c = l.newCrew(leader)
 	}
 	l.mu.Unlock()
 
@@ -208,6 +204,18 @@ func (l *Live) follow(leader string, phones []string) {
 	c.mu.Unlock()
 	c.poked()
 	l.s.news.happened()
+}
+
+// newCrew makes a crew. Call it with the lock held.
+func (l *Live) newCrew(leader string) *crew {
+	c := &crew{live: l, name: leader, poke: make(chan struct{}, 1), story: l.stories[leader]}
+	if n := len(c.story); n > 0 {
+		c.inputs = c.story[n-1].number
+	}
+	c.ctx, c.stop = context.WithCancel(l.s.base)
+	l.crews[leader] = c
+	l.work.Go(c.watch)
+	return c
 }
 
 func (c *crew) poked() {
@@ -334,6 +342,9 @@ func (c *crew) pass(s *step) {
 	for _, f := range c.followers {
 		f.add(s)
 	}
+	if c.tape != nil {
+		c.tape.steps = append(c.tape.steps, s)
+	}
 	if len(c.story) > 0 {
 		if c.story = append(c.story, s); len(c.story) > longStory {
 			c.story = nil
@@ -348,10 +359,10 @@ func (c *crew) done() {
 }
 
 // typed passes on text, or a key that isn't text.
-func (c *crew) typed(what, text string, act func(context.Context, *follower, *step) error) {
+func (c *crew) typed(what, text string, is Step, act func(context.Context, *follower, *step) error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.pass(&step{what: what, text: text, act: act})
+	c.pass(&step{what: what, text: text, is: is, act: act})
 	c.done()
 }
 
@@ -369,11 +380,15 @@ func (c *crew) key(k device.Key) {
 	c.mu.Unlock()
 	if text := letter(k.Code, shift); text != "" {
 		if k.Down {
-			c.typed("typing", text, write)
+			c.typed("typing", text, Step{Do: "type"}, write)
 		}
 		return
 	}
-	c.typed(k.Code, k.Code, func(ctx context.Context, f *follower, s *step) error {
+	is := Step{}
+	if k.Down {
+		is.Do = map[string]string{"Backspace": "erase", "Enter": "enter", "NumpadEnter": "enter"}[k.Code]
+	}
+	c.typed(k.Code, k.Code, is, func(ctx context.Context, f *follower, s *step) error {
 		if k.Code == "Backspace" && f.held != "" {
 			if k.Down {
 				_, last := utf8.DecodeLastRuneInString(f.held)
@@ -393,7 +408,7 @@ func (c *crew) key(k device.Key) {
 
 // fresh tells that an app or a link was opened, which is a beginning that every
 // phone can go back to.
-func (l *Live) fresh(phones []*Phone, what string, open func(ctx context.Context, phone string) error) {
+func (l *Live) fresh(phones []*Phone, what string, is Step, open func(ctx context.Context, phone string) error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	named := func(name string) bool {
@@ -409,6 +424,9 @@ func (l *Live) fresh(phones []*Phone, what string, open func(ctx context.Context
 		c.mu.Lock()
 		s.number = c.inputs + 1
 		c.story = []*step{s}
+		if s.is = is; c.tape != nil {
+			c.tape.steps = append(c.tape.steps, s)
+		}
 		for _, f := range c.followers {
 			f.restart(nil)
 			if !named(f.name) {
@@ -511,7 +529,9 @@ func (l *Live) state() []CrewState {
 			f.mu.Unlock()
 		}
 		c.mu.Unlock()
-		out = append(out, st)
+		if len(st.Phones) > 0 {
+			out = append(out, st)
+		}
 	}
 	slices.SortFunc(out, func(a, b CrewState) int { return cmp.Compare(a.Leader, b.Leader) })
 	return out

@@ -2,6 +2,10 @@
 # Stand-in for the script player: calls the backend the way the app would.
 echo "maestro-runner $*" >> "$FAKE/calls"
 for flow; do :; done
+if [ -d "$FAKE/report" ]; then
+  dir=$(echo "$*" | sed "s/.*--output \([^ ]*\).*/\1/")
+  cp -R "$FAKE/report/." "$dir/"
+fi
 case $flow in
 *fail*) exit 1 ;;
 *idle*) exit 0 ;;

@@ -48,7 +48,7 @@ func newLive(s *Server) *Live {
 	l.capture = s.capture
 	run := filepath.Join(filepath.Dir(s.file), ".phonecrew", "run")
 	var backends []device.Backend
-	for _, b := range libraries(run) {
+	for _, b := range append(libraries(run), webBackend{}) {
 		backends = append(backends, fleetBackend{b, s})
 	}
 	l.hub = hub.New(backends...)
@@ -122,7 +122,7 @@ func (l *Live) typeLogin(ctx context.Context, phone, field string) error {
 		return sess.Type(ctx, text)
 	}
 	if c := l.used(phone); c != nil {
-		c.typed("its "+field, "", func(ctx context.Context, f *follower, _ *step) error { return enter(ctx, f.name, f.sess) })
+		c.typed("its "+field, "", Step{Do: field}, func(ctx context.Context, f *follower, _ *step) error { return enter(ctx, f.name, f.sess) })
 	}
 	return enter(ctx, phone, original(sess))
 }
@@ -140,11 +140,10 @@ func (l *Live) forget(phones []*Phone) {
 // read. Android allows only one reader, so scripts have to wait for it to go.
 const readerStays = 11 * time.Second
 
-// scripting marks phones as busy with a script, and waits until their screens
-// are free for it.
-func (l *Live) scripting(ctx context.Context, phones []*Phone) (done func(), err error) {
+// scripting marks phones as busy with a script.
+func (l *Live) scripting(phones []*Phone) (done func()) {
 	l.mu.Lock()
-	var wait time.Duration
+	defer l.mu.Unlock()
 	for _, p := range phones {
 		l.scripts[p.Name] = true
 		delete(l.stories, p.Name)
@@ -153,25 +152,37 @@ func (l *Live) scripting(ctx context.Context, phones []*Phone) (done func(), err
 			c.story = nil // the script takes the phone somewhere else
 			c.mu.Unlock()
 		}
-		if p.Platform == "android" {
-			wait = max(wait, readerStays-time.Since(l.readAt[p.Name]))
-		}
 	}
-	l.mu.Unlock()
-	done = func() {
+	return func() {
 		l.mu.Lock()
 		defer l.mu.Unlock()
 		for _, p := range phones {
 			delete(l.scripts, p.Name)
 		}
 	}
-	select {
-	case <-ctx.Done():
-		done()
-		return nil, ctx.Err()
-	case <-time.After(wait):
-		return done, nil
+}
+
+func (l *Live) free(ctx context.Context, p *Phone) error {
+	if p.Platform != "android" {
+		return nil
 	}
+	l.mu.Lock()
+	wait := readerStays - time.Since(l.readAt[p.Name])
+	l.mu.Unlock()
+	return pause(ctx, wait)
+}
+
+func (l *Live) lend(ctx context.Context, phone string) (device.Session, func(), error) {
+	sess, release, err := l.open(ctx, phone)
+	if err != nil {
+		return nil, nil, err
+	}
+	return original(sess), func() {
+		l.mu.Lock()
+		l.readAt[phone] = time.Now()
+		l.mu.Unlock()
+		release()
+	}, nil
 }
 
 // read lists what is on a phone's screen, from top to bottom.
@@ -216,7 +227,7 @@ func (b fleetBackend) phones() (*Fleet, []*Phone) {
 
 func (b fleetBackend) info(p *Phone) device.Info {
 	kind := device.Emulator
-	if p.Platform == "ios" {
+	if p.Platform != "android" {
 		kind = device.Simulator
 	}
 	return device.Info{ID: p.Name, Name: p.Name, Platform: b.Platform(), Kind: kind, OS: p.Role, Booted: true}
@@ -302,7 +313,11 @@ func (p *phoneSession) Touch(ctx context.Context, t device.Touch) error {
 
 func (p *phoneSession) Press(ctx context.Context, b device.Button) error {
 	if c := p.live.used(p.info.ID); c != nil {
-		c.typed("the "+string(b)+" button", "", func(ctx context.Context, f *follower, _ *step) error {
+		is := Step{}
+		if b == device.Back {
+			is.Do = "back"
+		}
+		c.typed("the "+string(b)+" button", "", is, func(ctx context.Context, f *follower, _ *step) error {
 			if err := f.flush(ctx); err != nil {
 				return err
 			}
@@ -314,7 +329,7 @@ func (p *phoneSession) Press(ctx context.Context, b device.Button) error {
 
 func (p *phoneSession) Type(ctx context.Context, text string) error {
 	if c := p.live.used(p.info.ID); c != nil {
-		c.typed("typing", text, write)
+		c.typed("typing", text, Step{Do: "type"}, write)
 	}
 	return p.Session.Type(ctx, text)
 }

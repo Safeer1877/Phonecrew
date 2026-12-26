@@ -1,0 +1,369 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+)
+
+// webDevice runs browser phones: a website on a phone-sized screen, in a browser
+// without a window. That is no real phone. There are no apps, no push and no
+// iOS or Android around it, and the engine is Chrome's, also where a real
+// iPhone would use Safari's. In return it starts in about a second and needs a
+// small part of the memory. Each one is its own browser with its own folder, so
+// sign-ins never mix, stay when it closes, and one crash takes nobody along.
+type webDevice struct {
+	c *Config
+}
+
+func newWeb(c *Config) *webDevice { return &webDevice{c} }
+
+func (d *webDevice) home() string           { return filepath.Join(d.c.dir, ".phonecrew", "web") }
+func (d *webDevice) dir(name string) string { return filepath.Join(d.home(), name) }
+
+// browsers are the ones that can do this, in the order they are tried.
+var browsers = []string{
+	"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+	"/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+	"/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
+	"/Applications/Chromium.app/Contents/MacOS/Chromium",
+	"google-chrome", "chromium", "chromium-browser", "microsoft-edge",
+}
+
+// findBrowser returns the program for browser phones, or "".
+func findBrowser() string {
+	home, _ := os.UserHomeDir()
+	names := []string{os.Getenv("PHONECREW_BROWSER")}
+	for _, b := range browsers {
+		names = append(names, b)
+		if strings.HasPrefix(b, "/") {
+			names = append(names, filepath.Join(home, b))
+		}
+	}
+	for _, name := range names {
+		if name == "" {
+			continue
+		}
+		if path, err := exec.LookPath(name); err == nil {
+			return path
+		}
+	}
+	return ""
+}
+
+// pid finds the browser of a phone. ok is false when it isn't running.
+func (d *webDevice) pid(name string) (pid int, ok bool) {
+	data, err := os.ReadFile(filepath.Join(d.dir(name), "phonecrew.pid"))
+	if err != nil {
+		return 0, false
+	}
+	pid, _ = strconv.Atoi(strings.TrimSpace(string(data)))
+	// Computers reuse process numbers, so check that this one is still our browser.
+	return pid, pid > 1 && strings.Contains(commandLine(pid), "--user-data-dir="+d.dir(name)+"\x00")
+}
+
+func (d *webDevice) State(_ context.Context, p *Phone) (State, error) {
+	if _, ok := d.pid(d.c.deviceName(p)); ok {
+		return On, nil
+	}
+	return Off, nil
+}
+
+func (d *webDevice) Use(context.Context, *Phone) (func(), error) { return func() {}, nil }
+
+func (d *webDevice) tab(ctx context.Context, p *Phone) (*tab, error) {
+	name := d.c.deviceName(p)
+	if _, ok := d.pid(name); !ok {
+		return nil, errNotRunning
+	}
+	return webTab(ctx, d.dir(name), d.start(p))
+}
+
+// start is the page a phone begins with: that of its app, or else the backend.
+// The backend's own address becomes the phone's relay address, so that the
+// backend sees the phone's IP.
+func (d *webDevice) start(p *Phone) string {
+	switch {
+	case p.App.ID != "":
+		return d.own(p, p.App.ID)
+	case p.Port != 0:
+		return p.BackendURL() + "/"
+	}
+	return "about:blank"
+}
+
+// own turns the backend's address into the phone's own way to it.
+func (d *webDevice) own(p *Phone, link string) string {
+	if p.Port == 0 {
+		return link
+	}
+	if rest, same := strings.CutPrefix(link, strings.TrimSuffix(d.c.Backend, "/")); same && (rest == "" || strings.ContainsAny(rest[:1], "/?#")) {
+		return p.BackendURL() + rest
+	}
+	return link
+}
+
+func (d *webDevice) Up(ctx context.Context, p *Phone) error {
+	name := d.c.deviceName(p)
+	if _, ok := d.pid(name); ok {
+		_, err := d.tab(ctx, p)
+		return err
+	}
+	program := findBrowser()
+	if program == "" {
+		return errors.New("browser phones need Google Chrome, Microsoft Edge or Brave on this Mac: install one of them, it doesn't have to be your own browser")
+	}
+	dir := d.dir(name)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	if err := keepSessions(dir); err != nil {
+		return err
+	}
+	os.Remove(filepath.Join(dir, "DevToolsActivePort"))
+	args := []string{"--headless=new", "--remote-debugging-port=0", "--user-data-dir=" + dir, "--no-first-run", "--no-default-browser-check",
+		"--disable-extensions", "--disable-sync", "--disable-background-networking", "--disable-component-update", "--disable-default-apps", "--disable-features=Translate,MediaRouter,OptimizationHints,OptimizationGuideModelDownloading,CertificateTransparencyComponentUpdater,InterestFeedContentSuggestions", "--disable-domain-reliability", "--disable-client-side-phishing-detection", "--metrics-recording-only", "--no-pings",
+		"--password-store=basic", "--use-mock-keychain", "--mute-audio", "--hide-scrollbars", "--hide-crash-restore-bubble", fmt.Sprintf("--window-size=%d,%d", webWidth, webHeight)}
+	if p.Proxy != nil {
+		if p.Proxy.User != nil {
+			return errors.New("browser phones can't sign in to a proxy, use one without a password")
+		}
+		args = append(args, "--proxy-server="+p.Proxy.String())
+	}
+	logFile := filepath.Join(d.c.dir, ".phonecrew", "logs", name+".log")
+	if err := os.MkdirAll(filepath.Dir(logFile), 0o700); err != nil {
+		return err
+	}
+	logf, err := os.Create(logFile)
+	if err != nil {
+		return err
+	}
+	defer logf.Close()
+	cmd := exec.Command(program, append(args, "about:blank")...)
+	cmd.Stdout, cmd.Stderr = logf, logf
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true} // keeps running after phonecrew ends
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	gone := make(chan struct{})
+	go func() {
+		cmd.Wait()
+		close(gone)
+	}()
+	if err := os.WriteFile(filepath.Join(dir, "phonecrew.pid"), []byte(strconv.Itoa(cmd.Process.Pid)), 0o600); err != nil {
+		cmd.Process.Kill()
+		return err
+	}
+	var t *tab
+	err = waitFor(ctx, "starting the browser", 40*time.Second, func() (bool, error) {
+		select {
+		case <-gone:
+			return false, &closedError{emulatorProblem(logFile), logFile}
+		default:
+		}
+		t, err = webTab(ctx, dir, d.start(p))
+		return err == nil, nil
+	})
+	if err != nil {
+		return err
+	}
+	// What a tester would say yes to on a real phone.
+	t.browser(ctx, "Browser.grantPermissions", fields{"permissions": []string{"geolocation", "notifications", "clipboardReadWrite"}}, nil)
+	if err := t.single(ctx); err != nil {
+		return err
+	}
+	if link := d.start(p); link != "about:blank" {
+		if err := t.open(ctx, link); err != nil {
+			return err
+		}
+	}
+	return t.single(ctx) // a page of last time may have come late
+}
+
+// keepSessions tells the browser to go on where it was. Without that it forgets
+// the sign-ins that end "when the browser closes" each time it does.
+func keepSessions(dir string) error {
+	file := filepath.Join(dir, "Default", "Preferences")
+	prefs := map[string]any{}
+	if data, err := os.ReadFile(file); err == nil {
+		if err := json.Unmarshal(data, &prefs); err != nil {
+			prefs = map[string]any{} // the browser would start over as well
+		}
+	}
+	session, _ := prefs["session"].(map[string]any)
+	if session == nil {
+		session = map[string]any{}
+	}
+	if session["restore_on_startup"] == 1.0 {
+		return nil
+	}
+	session["restore_on_startup"] = 1
+	prefs["session"] = session
+	data, err := json.Marshal(prefs)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+		return err
+	}
+	return writeFile(file, data, 0o600)
+}
+
+// ID is the phone's folder: what is needed to reach its browser is in there.
+func (d *webDevice) ID(ctx context.Context, p *Phone) (string, error) {
+	if _, err := d.tab(ctx, p); err != nil {
+		return "", err
+	}
+	return d.dir(d.c.deviceName(p)), nil
+}
+
+func (d *webDevice) Connect(context.Context, *Phone) error { return nil }
+
+func (d *webDevice) Install(context.Context, *Phone) error {
+	return errors.New("browser phones show websites, they can't install apps")
+}
+
+func (d *webDevice) Launch(ctx context.Context, p *Phone) error { return d.OpenURL(ctx, p, d.start(p)) }
+
+func (d *webDevice) Stop(ctx context.Context, p *Phone) error {
+	return d.OpenURL(ctx, p, "about:blank")
+}
+
+func (d *webDevice) OpenURL(ctx context.Context, p *Phone, link string) error {
+	t, err := d.tab(ctx, p)
+	if err != nil {
+		return err
+	}
+	return t.open(ctx, d.own(p, link))
+}
+
+// Forget signs the phone out of everything.
+func (d *webDevice) Forget(ctx context.Context, p *Phone) error {
+	t, err := d.tab(ctx, p)
+	if err != nil {
+		return err
+	}
+	var origin string
+	if err := t.run(ctx, "location.origin", &origin); err != nil {
+		return err
+	}
+	if origin != "null" {
+		if err := t.page(ctx, "Storage.clearDataForOrigin", fields{"origin": origin, "storageTypes": "all"}, nil); err != nil {
+			return err
+		}
+	}
+	return t.browser(ctx, "Storage.clearCookies", nil, nil)
+}
+
+// Healthy makes sure that the website did not answer with an error.
+func (d *webDevice) Healthy(ctx context.Context, p *Phone) error {
+	t, err := d.tab(ctx, p)
+	if err != nil {
+		return err
+	}
+	var status int
+	if err := t.run(ctx, "performance.getEntriesByType('navigation')[0]?.responseStatus || 0", &status); err == nil && status >= 400 {
+		return fmt.Errorf("the website answered with error %d", status)
+	}
+	return nil
+}
+
+func (d *webDevice) Screenshot(ctx context.Context, p *Phone, file string) error {
+	t, err := d.tab(ctx, p)
+	if err != nil {
+		return err
+	}
+	png, err := t.picture(ctx, "png")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(file, png, 0o644)
+}
+
+func (d *webDevice) Capture(ctx context.Context, p *Phone) ([]byte, error) {
+	t, err := d.tab(ctx, p)
+	if err != nil {
+		return nil, err
+	}
+	return t.picture(ctx, "jpeg")
+}
+
+func (d *webDevice) Down(ctx context.Context, p *Phone, erase bool) error {
+	name := d.c.deviceName(p)
+	if pid, ok := d.pid(name); ok {
+		if t, err := webTab(ctx, d.dir(name), ""); err == nil {
+			t.browser(ctx, "Browser.close", nil, nil) // writes everything to its folder first
+		}
+		closed := func() (bool, error) { _, on := d.pid(name); return !on, nil }
+		if waitFor(ctx, "closing the browser", 8*time.Second, closed) != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if err := syscall.Kill(pid, syscall.SIGTERM); err != nil && err != syscall.ESRCH {
+				return err
+			}
+			if err := waitFor(ctx, "closing the browser", 8*time.Second, closed); err != nil {
+				syscall.Kill(pid, syscall.SIGKILL)
+			}
+		}
+	}
+	if !erase {
+		return nil
+	}
+	// Its last helpers may still be writing.
+	return waitFor(ctx, "deleting the phone", 10*time.Second, func() (bool, error) { return os.RemoveAll(d.dir(name)) == nil, nil })
+}
+
+func (d *webDevice) Names(context.Context) ([]string, error) {
+	entries, err := os.ReadDir(d.home())
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	var names []string
+	for _, e := range entries {
+		if e.IsDir() {
+			names = append(names, e.Name())
+		}
+	}
+	return names, err
+}
+
+// Rename keeps what is on a phone whose group got another name. The browser
+// can't have its folder moved while it is open, so it closes for that.
+func (d *webDevice) Rename(ctx context.Context, from, to *Phone) error {
+	was, is := d.dir(d.c.deviceName(from)), d.dir(d.c.deviceName(to))
+	if _, err := os.Stat(was); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if _, err := os.Stat(is); err == nil {
+		return errors.New("there is already a phone with that name")
+	}
+	_, on := d.pid(d.c.deviceName(from))
+	if err := d.Down(ctx, from, false); err != nil {
+		return err
+	}
+	if err := waitFor(ctx, "moving the phone", 10*time.Second, func() (bool, error) { return os.Rename(was, is) == nil, nil }); err != nil || !on {
+		return err
+	}
+	moved := *to
+	return d.Up(ctx, &moved)
+}
+
+func (d *webDevice) Locate(ctx context.Context, p *Phone, at Place) error {
+	t, err := d.tab(ctx, p)
+	if err != nil {
+		return err
+	}
+	t.mu.Lock()
+	t.place = &at
+	t.mu.Unlock()
+	return t.page(ctx, "Emulation.setGeolocationOverride", at.args(), nil)
+}

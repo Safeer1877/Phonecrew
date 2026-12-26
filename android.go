@@ -103,6 +103,15 @@ func (d androidDevice) Stop(ctx context.Context, p *Phone) error {
 	return err
 }
 
+// Healthy makes sure that the app is still running.
+func (d androidDevice) Healthy(ctx context.Context, p *Phone) error {
+	out, err := d.adb(ctx, p, "shell", "pidof", quote(p.App.ID), "||", "echo", "gone")
+	if err == nil && strings.TrimSpace(out) == "gone" {
+		return errClosed
+	}
+	return ctx.Err() // when it can't be told, that is no fault of the app
+}
+
 func (d androidDevice) OpenURL(ctx context.Context, p *Phone, url string) error {
 	err := amResult(d.adb(ctx, p, "shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", quote(url)))
 	if err != nil && strings.Contains(err.Error(), "unable to resolve Intent") {

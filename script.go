@@ -39,6 +39,8 @@ var actions = map[string]struct {
 	"hide-keys":  {"hideKeyboard", false},
 	"photo":      {"takeScreenshot", true},
 	"link":       {"openLink", true},
+	"enter":      {"pressKey", false},
+	"spot":       {"tapOn", true},
 }
 
 const scriptHead = "appId: ${APP_ID}\n---\n"
@@ -89,6 +91,14 @@ func stepNode(s Step) (*yaml.Node, error) {
 		value = "${USERNAME}"
 	case "password":
 		value = "${PASSWORD}"
+	case "enter":
+		value = "Enter"
+	case "spot":
+		x, y, ok := readSpot(s.Text)
+		if !ok {
+			return nil, errors.New("write the spot as 50%,30%: how far from the left and from the top")
+		}
+		value = map[string]string{"point": spotText(x, y)}
 	case "find":
 		value = map[string]string{"element": s.Text}
 	case "link":
@@ -147,6 +157,8 @@ func readStep(item any) (Step, bool) {
 		text, _ := value.(string)
 		if inner, ok := value.(map[string]any); ok && command == "scrollUntilVisible" {
 			text, _ = inner["element"].(string)
+		} else if ok && command == "tapOn" {
+			text, _ = inner["point"].(string)
 		}
 		for do, a := range actions {
 			if a.command != command {

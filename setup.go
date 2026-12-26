@@ -109,7 +109,7 @@ func settingsOf(raw *Config) Settings {
 func scriptName(flow string) string { return strings.TrimPrefix(flow, scriptsDir+"/") }
 
 func scriptPath(name string) string {
-	if name == "" || strings.Contains(name, "/") {
+	if name == "" || strings.Contains(name, "/") || strings.HasPrefix(name, checkPrefix) {
 		return name
 	}
 	return scriptsDir + "/" + name

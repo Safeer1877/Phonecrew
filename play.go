@@ -68,6 +68,12 @@ func (f *Fleet) plan(phones []*Phone, scenario, flow string) ([][]part, error) {
 
 func checkFlows(step []part) error {
 	for _, j := range step {
+		if strings.HasPrefix(j.flow, checkPrefix) {
+			if checkCalled(j.flow) == nil {
+				return fmt.Errorf("there is no check called %s", j.flow)
+			}
+			continue
+		}
 		if _, err := os.Stat(j.flow); err != nil {
 			return fmt.Errorf("flow for %s: %w", j.phone.Name, err)
 		}
@@ -91,7 +97,7 @@ func (f *Fleet) Run(ctx context.Context, phones []*Phone, scenario, flow string)
 	var active []*Phone
 	for _, p := range phones {
 		if used[p.Name] != nil {
-			if p.App.ID == "" {
+			if p.App.ID == "" && (p.Platform != "web" || p.Port == 0) {
 				return fmt.Errorf("%s: scripts work on your app, and this phone has none yet, add one in the setup", p.Name)
 			}
 			active = append(active, p)
@@ -105,7 +111,12 @@ func (f *Fleet) Run(ctx context.Context, phones []*Phone, scenario, flow string)
 			done()
 		}
 	}()
-	err = f.each(ctx, active, slots(quick), func(p *Phone) error {
+	err = f.each(ctx, active, slots(quick), func(p *Phone) (err error) {
+		defer func() {
+			if err != nil {
+				f.rec.ends(p.Name, 0, err)
+			}
+		}()
 		done, err := f.device(p).Use(ctx, p)
 		if err != nil {
 			return err
@@ -146,7 +157,11 @@ func (f *Fleet) Run(ctx context.Context, phones []*Phone, scenario, flow string)
 			together = len(who)
 		}
 		err := f.each(ctx, who, slots(together), func(p *Phone) error {
-			return f.play(ctx, p, flows[p.Name], filepath.Join(reports, fmt.Sprintf("step-%d", i+1), p.Name))
+			began := time.Now()
+			f.rec.begins(p.Name)
+			err := f.play(ctx, p, flows[p.Name], filepath.Join(reports, fmt.Sprintf("step-%d", i+1), p.Name))
+			f.rec.ends(p.Name, time.Since(began), err)
+			return err
 		})
 		if err != nil {
 			f.say(nil, "Reports: %s", reports)
@@ -187,6 +202,35 @@ func (f *Fleet) play(ctx context.Context, p *Phone, flow, dir string) error {
 	limit := time.Duration(f.c.Limits.ScriptMinutes) * time.Minute
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
+	late := fmt.Errorf("%s ran longer than %s and was stopped", scriptTitle(flow), limit)
+	if checkCalled(flow) != nil || p.Engine == "web" {
+		text := ""
+		if checkCalled(flow) == nil {
+			data, err := os.ReadFile(flow)
+			if err != nil {
+				return err
+			}
+			text = string(data)
+		}
+		f.say(p, "playing %s", scriptTitle(flow))
+		start := time.Now()
+		err := f.byHand(ctx, p, flow, text)
+		switch {
+		case ctx.Err() == context.DeadlineExceeded:
+			return late
+		case ctx.Err() != nil:
+			return errStopped
+		case err != nil:
+			return err
+		}
+		f.say(p, "passed %s in %s", scriptTitle(flow), time.Since(start).Round(time.Second))
+		return nil
+	}
+	if f.live != nil {
+		if err := f.live.free(ctx, p); err != nil {
+			return err
+		}
+	}
 	id, err := f.device(p).ID(ctx, p)
 	if err != nil {
 		return err
@@ -202,6 +246,9 @@ func (f *Fleet) play(ctx context.Context, p *Phone, flow, dir string) error {
 	defer logf.Close()
 
 	args := []string{"--platform", p.Platform, "--device", id, "--no-ansi", "test", "--output", dir, "--flatten"}
+	if f.rec != nil && f.rec.pictures {
+		args = append(args, "--artifacts", "always")
+	}
 	f.say(p, "playing %s", filepath.Base(flow))
 	cmd := exec.CommandContext(ctx, "maestro-runner")
 	// It would tell its maker how it is used. What people test here stays here.
@@ -221,12 +268,19 @@ func (f *Fleet) play(ctx context.Context, p *Phone, flow, dir string) error {
 	cmd.WaitDelay = 15 * time.Second
 
 	start := time.Now()
-	if err := cmd.Run(); err != nil {
+	err = cmd.Run()
+	f.rec.player(p, flow, dir)
+	if err != nil {
 		if ctx.Err() == context.DeadlineExceeded {
-			return fmt.Errorf("%s ran longer than %s and was stopped, see %s", filepath.Base(flow), limit, logFile)
+			return fmt.Errorf("%w, see %s", late, logFile)
 		}
 		if ctx.Err() != nil {
-			return errors.New("stopped")
+			return errStopped
+		}
+		if d, ok := f.device(p).(interface {
+			Healthy(context.Context, *Phone) error
+		}); ok && errors.Is(d.Healthy(ctx, p), errClosed) {
+			f.say(p, "%v", errClosed)
 		}
 		if errors.Is(err, exec.ErrNotFound) {
 			return errors.New("maestro-runner is not installed: see README.md")
@@ -235,4 +289,12 @@ func (f *Fleet) play(ctx context.Context, p *Phone, flow, dir string) error {
 	}
 	f.say(p, "passed %s in %s", filepath.Base(flow), time.Since(start).Round(time.Second))
 	return nil
+}
+
+// scriptTitle is what people call a script or a check.
+func scriptTitle(flow string) string {
+	if c := checkCalled(flow); c != nil {
+		return c.Name
+	}
+	return strings.TrimSuffix(filepath.Base(flow), ".yaml")
 }

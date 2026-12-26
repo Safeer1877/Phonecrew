@@ -337,10 +337,21 @@ func findElement(elements []device.Element, text string) *device.Element {
 		func(s string) bool { return strings.Contains(strings.ToLower(s), strings.ToLower(text)) },
 	}
 	for _, fit := range fits {
+		var found *device.Element
 		for i, e := range elements {
-			if fit(e.Label) || fit(e.Value) || fit(e.ID) {
+			if !fit(e.Label) && !fit(e.ID) && (e.Secure || !fit(e.Value)) {
+				continue
+			}
+			// A page called "Sign in" often has a button of that name too.
+			if !strings.HasSuffix(e.Type, "Text") {
 				return &elements[i]
 			}
+			if found == nil {
+				found = &elements[i]
+			}
+		}
+		if found != nil {
+			return found
 		}
 	}
 	return nil

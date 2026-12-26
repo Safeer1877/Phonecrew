@@ -48,6 +48,8 @@ const (
 	Asleep State = "asleep"
 )
 
+var errClosed = errors.New("the app is not running any more. It crashed, or closed itself")
+
 var errNotRunning = errors.New("this phone is off, start it first")
 
 // devicePrefix starts the name of every phone of this fleet in Apple's and

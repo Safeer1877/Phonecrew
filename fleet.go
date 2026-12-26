@@ -24,8 +24,10 @@ type Fleet struct {
 	installed *sync.Map // which build of the app each phone has, by phone name
 	memory    func(context.Context) (Memory, error)
 	disk      func(dir string) (freeMB int, err error)
-	relay     *Relay // set when somebody else keeps the relay open
-	anyway    bool   // start phones even when memory is low
+	relay     *Relay    // set when somebody else keeps the relay open
+	anyway    bool      // start phones even when memory is low
+	live      lender    // connections to phones that the page keeps, nil without a page
+	rec       *recorder // writes down what scripts do, nil when nobody wants to know
 }
 
 // Report tells the person what happened on a phone, or in general when p is nil.
@@ -49,12 +51,12 @@ func reportLine(p *Phone, text string) string {
 }
 
 // engines lists every kind of phone.
-var engines = []string{"ios", "emulator", "redroid"}
+var engines = []string{"ios", "emulator", "redroid", "web"}
 
 func NewFleet(c *Config, tell Report) *Fleet {
 	general := func(text string) { tell(nil, text) }
 	return &Fleet{c: c, tell: tell, memory: readMemory, disk: freeDiskMB, installed: &sync.Map{}, boots: make(chan struct{}, c.Limits.BootTogether),
-		devices: map[string]Device{"ios": newIOS(c, general), "emulator": newEmulator(c, general), "redroid": newRedroid(c)}}
+		devices: map[string]Device{"ios": newIOS(c, general), "emulator": newEmulator(c, general), "redroid": newRedroid(c), "web": newWeb(c)}}
 }
 
 // reportingTo is the same fleet for one job, which wants to hear only its own news.
@@ -178,6 +180,11 @@ func (f *Fleet) bring(ctx context.Context, p *Phone) error {
 	if err := d.Up(ctx, p); err != nil {
 		return err
 	}
+	if at := loadPlace(f.c.dir, p.Name); at != nil && state == Off {
+		if err := f.with(ctx, p, func(d Device) error { return locate(ctx, d, p, *at) }); err != nil {
+			f.say(p, "could not be put back at %s: %v", *at, err)
+		}
+	}
 	if p.App.Path == "" {
 		return nil
 	}
@@ -250,6 +257,7 @@ func alternate(phones []*Phone) []*Phone {
 		kinds[p.Platform] = append(kinds[p.Platform], p)
 	}
 	var out []*Phone
+	out = append(out, kinds["web"]...) // they start within a second
 	for a, b := kinds["ios"], kinds["android"]; len(a)+len(b) > 0; {
 		for _, kind := range []*[]*Phone{&a, &b} {
 			if len(*kind) > 0 {
@@ -312,8 +320,8 @@ func (f *Fleet) leftovers(ctx context.Context) ([]*Phone, error) {
 			return nil, err
 		}
 		platform := "android"
-		if engine == "ios" {
-			platform = "ios"
+		if engine == "ios" || engine == "web" {
+			platform = engine
 		}
 		for _, n := range names {
 			if name, ours := strings.CutPrefix(n, f.c.devicePrefix()); ours && !listed[engine+" "+name] {
@@ -361,7 +369,7 @@ func (f *Fleet) States(ctx context.Context) (map[string]State, error) {
 		}
 		states[p.Name] = state
 	}
-	return states, errors.Join(failed["ios"], failed["emulator"], failed["redroid"])
+	return states, errors.Join(slices.Collect(maps.Values(failed))...)
 }
 
 // Sleep lets phones sleep that nobody has used for a while, where that saves

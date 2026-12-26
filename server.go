@@ -43,6 +43,7 @@ type Server struct {
 	log     *activity
 	screens *screens
 	live    *Live
+	runs    *runs
 	news    *news
 	look    chan struct{} // asks watch for a fresh look at the phones
 
@@ -85,6 +86,7 @@ func NewServer(ctx context.Context, file string, port int) (*Server, error) {
 	s.log = &activity{changed: s.news.happened, notes: map[string]string{}}
 	s.screens = newScreens(s)
 	s.live = newLive(s)
+	s.runs = &runs{dir: filepath.Join(dir, ".phonecrew", "runs"), changed: s.news.happened, open: map[string]*recorder{}}
 	return s, nil
 }
 
@@ -243,6 +245,18 @@ func (s *Server) handler() http.Handler {
 		reply(w, v, err)
 	})
 	post(mux, "/api/restore", func(_ context.Context, in struct{ ID string }) (any, error) { return nil, s.restore(in.ID) })
+	mux.HandleFunc("GET /api/runs", func(w http.ResponseWriter, _ *http.Request) {
+		reply(w, map[string]any{"runs": s.runs.list()}, nil)
+	})
+	mux.HandleFunc("GET /api/runs/{id}", func(w http.ResponseWriter, r *http.Request) {
+		v, err := s.runs.get(r.PathValue("id"))
+		reply(w, v, err)
+	})
+	mux.HandleFunc("DELETE /api/runs/{id}", func(w http.ResponseWriter, r *http.Request) {
+		defer s.news.happened()
+		reply(w, nil, s.runs.delete(r.PathValue("id")))
+	})
+	mux.HandleFunc("GET /api/runs/{id}/{file}", s.runs.serve)
 	post(mux, "/api/resize", func(_ context.Context, in struct {
 		Group string
 		Count int
@@ -275,6 +289,11 @@ func (s *Server) handler() http.Handler {
 	})
 	post(mux, "/api/catch-up", func(_ context.Context, in struct{ Leader, Phone string }) (any, error) {
 		return nil, s.live.catchUp(in.Leader, in.Phone)
+	})
+	post(mux, "/api/record", func(_ context.Context, in struct{ Phone string }) (any, error) { return nil, s.live.record(in.Phone) })
+	post(mux, "/api/recorded", func(_ context.Context, in struct{ Phone string }) (any, error) {
+		steps, err := s.live.recorded(in.Phone)
+		return map[string]any{"steps": steps}, err
 	})
 	post(mux, "/api/follow", func(_ context.Context, in struct {
 		Phone  string

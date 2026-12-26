@@ -138,7 +138,7 @@ func (d *iosDevice) Up(ctx context.Context, p *Phone) error {
 // start slims a simulator, starts it if it is off, and waits until it is ready.
 func (d *iosDevice) start(ctx context.Context, p *Phone, sim *simulator) error {
 	how := "full"
-	if *d.c.IOS.Slim {
+	if d.slim(p) {
 		how = "slim " + strings.Join(d.keep(p), ",")
 	}
 	d.mu.Lock()
@@ -147,7 +147,7 @@ func (d *iosDevice) start(ctx context.Context, p *Phone, sim *simulator) error {
 	if done {
 		return nil
 	}
-	if *d.c.IOS.Slim {
+	if d.slim(p) {
 		if _, err := exec.LookPath("simslim"); err != nil {
 			return errors.New("simslim is not installed: install Phonecrew again, or set ios.slim: false for full-size simulators")
 		}
@@ -168,7 +168,7 @@ func (d *iosDevice) start(ctx context.Context, p *Phone, sim *simulator) error {
 		}
 		if data != "" {
 			quiet(ctx, data)
-			if *d.c.IOS.Slim && !slices.Contains(d.keep(p), "widgets") {
+			if d.slim(p) && !slices.Contains(d.keep(p), "widgets") {
 				tidyHome(ctx, data)
 			}
 		}
@@ -279,6 +279,9 @@ func todaySpots(list []byte) (spots []string) {
 	return spots
 }
 
+// slim tells whether a phone does without the services that apps rarely need.
+func (d *iosDevice) slim(p *Phone) bool { return *d.c.IOS.Slim && !p.Complete }
+
 // keep lists the services that stay on, in SimSlim's words.
 func (d *iosDevice) keep(p *Phone) []string {
 	keep := slices.Clone(d.c.IOS.Keep)
@@ -302,7 +305,7 @@ func (d *iosDevice) master(ctx context.Context, p *Phone) (string, error) {
 	mastering.Lock()
 	defer mastering.Unlock()
 	kind := "full"
-	if *d.c.IOS.Slim {
+	if d.slim(p) {
 		kind = "slim " + strings.Join(d.keep(p), ",")
 	}
 	name := strings.TrimSpace(masterPrefix + strings.Join([]string{d.c.IOS.Device, d.c.IOS.Runtime, kind}, "/"))
@@ -417,6 +420,19 @@ func (d *iosDevice) Launch(ctx context.Context, p *Phone) error {
 
 func (d *iosDevice) Stop(ctx context.Context, p *Phone) error {
 	return d.simctl(ctx, p, "terminate", p.App.ID)
+}
+
+// Healthy makes sure that the app is still running.
+func (d *iosDevice) Healthy(ctx context.Context, p *Phone) error {
+	id, err := d.ID(ctx, p)
+	if err != nil {
+		return err
+	}
+	out, err := output(ctx, nil, "xcrun", "simctl", "spawn", id, "launchctl", "list")
+	if err == nil && strings.Contains(out, "UIKitApplication:") && !strings.Contains(out, "UIKitApplication:"+p.App.ID+"[") {
+		return errClosed
+	}
+	return ctx.Err() // when it can't be told, that is no fault of the app
 }
 
 func (d *iosDevice) OpenURL(ctx context.Context, p *Phone, url string) error {

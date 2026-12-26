@@ -407,7 +407,7 @@ func TestPhonesCatchUp(t *testing.T) {
 	if err := d.s.live.catchUp("guards-1", "guards-2"); err == nil {
 		t.Error("caught up without a beginning")
 	}
-	d.s.live.fresh([]*Phone{{Name: "guards-1"}, {Name: "guards-2"}, {Name: "guards-3"}}, "Opening the app", func(_ context.Context, phone string) error {
+	d.s.live.fresh([]*Phone{{Name: "guards-1"}, {Name: "guards-2"}, {Name: "guards-3"}}, "Opening the app", Step{Do: "open"}, func(_ context.Context, phone string) error {
 		p := toys[phone[len(phone)-1]-'1']
 		p.set(func() { p.page, p.scrolled = "home", 0 })
 		return nil

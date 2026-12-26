@@ -3,6 +3,7 @@ module github.com/Safeer1877/phone-simulators
 go 1.27.1
 
 require (
+	github.com/coder/websocket v1.8.15
 	github.com/google/jsonschema-go v0.4.3
 	github.com/mingo023/zoes-device v0.1.9
 	github.com/modelcontextprotocol/go-sdk v1.9.1
@@ -12,7 +13,6 @@ require (
 )
 
 require (
-	github.com/coder/websocket v1.8.15 // indirect
 	github.com/segmentio/asm v1.1.3 // indirect
 	github.com/segmentio/encoding v0.5.4 // indirect
 	github.com/yosida95/uritemplate/v3 v3.0.2 // indirect
