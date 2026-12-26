@@ -298,7 +298,8 @@ func chooseFile(_ context.Context, platform string) (string, error) {
 	if platform != "android" {
 		return "", errors.New("iPhone apps run on a Mac only")
 	}
-	runtime.LockOSThread()
+	runtime.LockOSThread() // a window belongs to a thread
+	defer runtime.UnlockOSThread()
 	buf := make([]uint16, 32<<10)
 	// Pairs of a name and what fits it, each closed by a zero, and one more zero.
 	var filter []uint16
@@ -349,7 +350,7 @@ func copyFolder(ctx context.Context, from, to string) error {
 
 // noVirtual explains why virtual machines are not possible here.
 func noVirtual() (why string, fixable bool) {
-	return "Android needs Windows' support for virtual machines, which is switched off. Switch it on here: Windows asks for an administrator, and wants to be restarted afterwards. If it still doesn't work then, virtualization is switched off in the computer's own settings (BIOS or UEFI).", true
+	return "Android needs Windows' support for virtual machines, which is switched off. Phonecrew can switch it on, in Settings: Windows asks for an administrator, and wants to be restarted afterwards. If it still doesn't work then, virtualization is switched off in the computer's own settings (BIOS or UEFI).", true
 }
 
 // switchOnVirtual switches on that part of Windows. Windows itself asks the
