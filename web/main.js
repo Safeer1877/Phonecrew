@@ -116,6 +116,9 @@ $('#quit').addEventListener('click', act(async () => {
   document.body.replaceChildren(h('main', { style: 'grid-column:1/-1' }, h('div', { className: 'hello' }, h('h1', {}, 'Phonecrew is closed'), h('p', {}, here.far ? `You can close this tab. The phones on ${here.far.name} go on as they are.` : 'You can close this tab. Open Phonecrew again to go on.'))));
 }));
 
+// A file dropped beside its place would open instead of this page.
+for (const type of ['dragover', 'drop']) document.addEventListener(type, e => { if (!e.defaultPrevented) { e.preventDefault(); if (type === 'dragover') e.dataTransfer.dropEffect = 'none'; } });
+
 document.addEventListener('keydown', e => {
   const typing = e.target.closest?.('input:not([type=checkbox]), select, textarea, dialog');
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); if (state.ready) find(go, TABS); return; }

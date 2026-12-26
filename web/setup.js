@@ -2,6 +2,7 @@
 // they are saved, also while the person looks at another page.
 
 import { $, h, act, button, counter, icon, keys, pick, pickone, toast } from './dom.js';
+import { sendApp, sentName } from './send.js';
 import { state, api, here, theMac, isOn, playable, to } from './store.js';
 
 export let draft = null;
@@ -162,10 +163,15 @@ export function appPage() {
     const path = platform + 'Path', id = platform + 'Id';
     const take = f => { if (f.id) { a[path] = f.path; a[id] = f.id; a.name ||= f.name; appPage(); watch(); } };
     const look = async p => take(await api('inspect', { platform, path: p }));
-    return [h('span', {}, title), h('div', { className: 'row' },
-      bind(a, path, { placeholder: platform === 'ios' ? 'MyApp.app, built for a simulator' : 'my-app.apk', 'aria-label': title, onchange: act(async () => { if (a[path]) await look(a[path]); else a[id] = ''; }) }),
-      !here.far && button('Choose', async () => take(await api('choose', { platform })))),
-    here.far && !a[path] && h('p', { className: 'help' }, `Type where the file is on ${theMac()}. A file on this computer has to be copied there first.`),
+    const say = h('p', { className: 'help', role: 'status', hidden: true });
+    const send = async given => { say.hidden = false; try { take(await sendApp(platform, given, text => { say.textContent = text; })); } finally { say.hidden = true; } };
+    const ends = platform === 'ios' ? '.zip,.tgz,.gz,.tar' : '.apk';
+    const pickFile = () => { const i = h('input', { type: 'file', accept: ends, onchange: () => i.files[0] && act(() => send(i.files[0]))() }); i.click(); };
+    return [h('span', {}, title), h('div', { className: 'row drop', ondragover: e => { e.preventDefault(); e.currentTarget.classList.add('over'); }, ondragleave: e => e.currentTarget.classList.remove('over'),
+      ondrop: e => { e.preventDefault(); e.currentTarget.classList.remove('over'); const given = e.dataTransfer.items[0]?.webkitGetAsEntry?.() ?? e.dataTransfer.files[0]; if (given) act(() => send(given))(); } },
+      h('input', { value: sentName(a[path]), title: a[path] ?? '', placeholder: platform === 'ios' ? 'MyApp.app, built for a simulator' : 'my-app.apk', 'aria-label': title, oninput: e => { a[path] = e.target.value; }, onchange: act(async () => { if (a[path]) await look(a[path]); else a[id] = ''; }) }),
+      here.far ? h('button', { type: 'button', onclick: pickFile }, 'Send a file') : button('Choose', async () => take(await api('choose', { platform })))), say,
+    !a[path] && h('p', { className: 'help' }, here.far ? `Drop the file here, and it goes to ${theMac()}. Or type where it is there.` : 'Or drop it here.', platform === 'ios' && here.far && ' A .zip or .tar.gz with the .app works too.'),
     a[id] && h('p', { className: 'help' }, a[id]),
     platform === 'ios' && !a[path] && built.length > 0 && h('div', { className: 'help chips' }, h('span', {}, `Built in Xcode on ${theMac()}:`), built.map(f => button(f.name, () => look(f.path), { title: f.path, className: 'small' })))];
   };

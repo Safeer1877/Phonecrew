@@ -321,6 +321,10 @@ func (s *Server) phones(files fs.FS) http.Handler {
 		job, _ := strconv.Atoi(r.URL.Query().Get("job")) // 0 for everything
 		reply(w, map[string]any{"lines": s.log.list(job)}, nil)
 	})
+	mux.HandleFunc("GET /api/app-file", func(w http.ResponseWriter, r *http.Request) {
+		reply(w, nil, sendable(r.URL.Query().Get("platform"), r.URL.Query().Get("name")))
+	})
+	mux.HandleFunc("POST /api/app-file", s.serveSentApp)
 	mux.HandleFunc("GET /api/built", func(w http.ResponseWriter, _ *http.Request) { reply(w, builtApps(), nil) })
 	post(mux, "/api/settings", func(_ context.Context, in Settings) (any, error) { return nil, s.save(in) })
 	mux.HandleFunc("GET /api/earlier", func(w http.ResponseWriter, _ *http.Request) {
