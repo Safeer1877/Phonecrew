@@ -67,6 +67,19 @@ func (h *tester) screen(ctx context.Context) []byte {
 	return data
 }
 
+// page is the path of the page on a browser phone, and "" on others.
+func (h *tester) page(ctx context.Context) string {
+	t := tabIn(h.sess)
+	if t == nil {
+		return ""
+	}
+	var path string
+	if t.run(ctx, "location.pathname + (/^#!?\\//.test(location.hash) ? location.hash : '')", &path) != nil {
+		return ""
+	}
+	return plainPath(path)
+}
+
 func (h *tester) press(ctx context.Context, x, y float64) error {
 	at := device.Touch{X: x, Y: y}
 	return stroke(ctx, h.sess, at, at, 60*time.Millisecond)
@@ -115,7 +128,7 @@ func (h *tester) wait(ctx context.Context, limit time.Duration, wanted func([]de
 		if err == nil && wanted(things) {
 			return true, nil
 		}
-		if b := dialogButton(things); err == nil && b != nil {
+		if b := systemAnswer(&view{}, &view{things: things}); err == nil && b != nil {
 			if err := h.pressOn(ctx, b); err != nil {
 				return false, err
 			}
@@ -131,27 +144,6 @@ func (h *tester) wait(ctx context.Context, limit time.Duration, wanted func([]de
 			return false, err
 		}
 	}
-}
-
-// dialogButton is the answer to a dialog of iOS or Android on the screen, if
-// there is one.
-func dialogButton(things []device.Element) *device.Element {
-	for _, d := range dialogs {
-		if slices.ContainsFunc(d.buttons, func(name string) bool { return buttonNamed(things, name) == nil }) {
-			continue
-		}
-		return buttonNamed(things, d.press)
-	}
-	return nil
-}
-
-func buttonNamed(things []device.Element, name string) *device.Element {
-	for i, e := range things {
-		if plainWords(e.Label) == name && onScreen(e.Frame) && !strings.HasSuffix(e.Type, "Text") {
-			return &things[i]
-		}
-	}
-	return nil
 }
 
 // How long a step waits for what it needs. The same as maestro-runner.
@@ -214,7 +206,7 @@ func (h *tester) do(ctx context.Context, what string, act func(spot func(x, y fl
 	shot := false
 	picture := func() {
 		if !shot && h.f.rec != nil && h.f.rec.pictures {
-			s.Picture, s.Screen = h.f.rec.picture(h.p.Name, h.screen(ctx))
+			s.Picture, s.Screen = h.f.rec.picture(h.p.Name, h.screen(ctx), h.page(ctx))
 		}
 		shot = true
 	}
@@ -399,7 +391,7 @@ func (f *Fleet) byHand(ctx context.Context, p *Phone, flow, text string) error {
 		err = h.steps(ctx, steps)
 	}
 	if f.rec != nil && ctx.Err() == nil {
-		f.rec.last(p.Name, h.screen(ctx))
+		f.rec.last(p.Name, h.screen(ctx), h.page(ctx))
 	}
 	return err
 }

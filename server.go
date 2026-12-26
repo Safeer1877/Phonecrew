@@ -351,8 +351,15 @@ func (s *Server) phones(files fs.FS) http.Handler {
 		return nil, s.saveScript(in)
 	})
 	post(mux, "/api/do", func(_ context.Context, in request) (any, error) {
-		_, err := s.start(in)
-		return nil, err
+		j, err := s.start(in)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]int{"job": j.ID}, nil
+	})
+	post(mux, "/api/by-itself", func(_ context.Context, in struct{ On bool }) (any, error) {
+		defer s.news.happened()
+		return nil, s.setAutostart(in.On)
 	})
 	post(mux, "/api/cancel", func(_ context.Context, in struct{ ID int }) (any, error) { s.cancel(in.ID); return nil, nil })
 	post(mux, "/api/live", func(_ context.Context, in struct{ On bool }) (any, error) { s.screens.setLive(in.On); return nil, nil })
@@ -513,9 +520,10 @@ type stateReply struct {
 	Routines []string     `json:"routines"`
 	Checks   []Check      `json:"checks"` // ready-made ones
 	Times    []Schedule   `json:"times"`
-	Latest   *RunLine     `json:"latest"` // the newest result
-	Jobs     []jobState   `json:"jobs"`   // going on now
-	Past     []pastJob    `json:"past"`   // newest first
+	ByItself bool         `json:"by_itself"` // it opens when the person signs in to the computer
+	Latest   *RunLine     `json:"latest"`    // the newest result
+	Jobs     []jobState   `json:"jobs"`      // going on now
+	Past     []pastJob    `json:"past"`      // newest first
 	Crews    []CrewState  `json:"crews"`
 	Free     int          `json:"free"`
 	Removed  int          `json:"removed"` // phones that exist but are no longer in the setup
@@ -571,7 +579,7 @@ func (s *Server) state() stateReply {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	out := stateReply{Checks: checks, Times: s.times.all(), Latest: s.runs.newest(), Version: version, Ready: s.c != nil, Problem: cmp.Or(s.problem, s.trouble), Phones: []phoneState{}, Scripts: scripts,
+	out := stateReply{Checks: checks, Times: s.times.all(), ByItself: autostart(), Latest: s.runs.newest(), Version: version, Ready: s.c != nil, Problem: cmp.Or(s.problem, s.trouble), Phones: []phoneState{}, Scripts: scripts,
 		Routines: []string{}, Jobs: []jobState{}, Past: append([]pastJob{}, s.past...), Crews: crews, Free: s.free, Removed: s.removed, Speed: slices.Clone(s.speed),
 		Result: SpeedResult{speedHeadline(s.speed), s.speedNote}}
 	if err != nil && out.Problem == "" {

@@ -23,7 +23,17 @@ type webDevice struct {
 	c *Config
 }
 
-func newWeb(c *Config) *webDevice { return &webDevice{c} }
+func newWeb(c *Config) *webDevice {
+	d := &webDevice{c}
+	tabs.Lock()
+	defer tabs.Unlock()
+	for _, p := range c.phones {
+		if p.Engine == "web" && p.Proxy != nil && p.Proxy.User != nil {
+			tabs.logins[d.dir(c.deviceName(p))] = p.Proxy.User
+		}
+	}
+	return d
+}
 
 func (d *webDevice) home() string           { return filepath.Join(d.c.dir, ".phonecrew", "web") }
 func (d *webDevice) dir(name string) string { return filepath.Join(d.home(), name) }
@@ -136,10 +146,12 @@ func (d *webDevice) Up(ctx context.Context, p *Phone) error {
 	// then on every tap lands at half its place.
 	args = append(args, fmt.Sprintf("--force-device-scale-factor=%d", webSharp))
 	if p.Proxy != nil {
-		if p.Proxy.User != nil {
-			return errors.New("browser phones can't sign in to a proxy, use one without a password")
+		if p.Proxy.User != nil && strings.HasPrefix(p.Proxy.Scheme, "socks") {
+			return errors.New("browsers can't sign in to a SOCKS proxy. Use the provider's http:// address, most have one")
 		}
-		args = append(args, "--proxy-server="+p.Proxy.String())
+		without := *p.Proxy // Chrome wants the name and password later, see tab.signIn
+		without.User = nil
+		args = append(args, "--proxy-server="+strings.TrimSuffix(without.String(), "/"))
 	}
 	logFile := filepath.Join(d.c.dir, ".phonecrew", "logs", name+".log")
 	if err := os.MkdirAll(filepath.Dir(logFile), 0o700); err != nil {

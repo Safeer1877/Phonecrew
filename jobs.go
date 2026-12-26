@@ -24,6 +24,7 @@ type request struct {
 	Start    bool   `json:"start,omitempty"`    // switch on the phones that are off first
 	Stop     bool   `json:"stop,omitempty"`     // and switch those off again afterwards
 	By       string `json:"by,omitempty"`       // you, ai or clock
+	file     string // a script from elsewhere, only for the terminal
 	// Of locate:
 	Place string `json:"place,omitempty"`
 }
@@ -187,6 +188,8 @@ func (s *Server) plan(in request, phones []*Phone) (*job, error) {
 			j.Name, j.work = c.Name+" on "+who, play(c.Name, "", c.ID)
 		case strings.HasPrefix(in.Script, checkPrefix):
 			return nil, fmt.Errorf("there is no check called %s", in.Script)
+		case in.file != "":
+			j.Name, j.work = "Running "+scriptTitle(in.file)+" on "+who, play(scriptTitle(in.file), "", in.file)
 		case in.Script != "":
 			if _, err := s.scripts.Read(in.Script); err != nil {
 				return nil, err

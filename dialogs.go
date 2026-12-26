@@ -106,6 +106,20 @@ func (v *view) question() (buttons []*device.Element, key string) {
 // answer is the button to press on v where a phone asks something that the
 // leader doesn't show, or nil. The leader's own answer comes by itself.
 func (l *Live) answer(leader, v *view) *device.Element {
+	if _, key := v.question(); key != "" {
+		_, theirs := leader.question()
+		l.mu.Lock()
+		learned := l.answers[key]
+		l.mu.Unlock()
+		if b := v.button(learned); key != theirs && b != nil {
+			return b
+		}
+	}
+	return systemAnswer(leader, v)
+}
+
+// systemAnswer is the same without what people have answered before.
+func systemAnswer(leader, v *view) *device.Element {
 	for _, id := range buttonIDs {
 		if b := v.byID(id); b != nil {
 			if leader.byID(id) != nil {
@@ -117,12 +131,6 @@ func (l *Live) answer(leader, v *view) *device.Element {
 	buttons, key := v.question()
 	if _, theirs := leader.question(); key != "" && key == theirs {
 		return nil
-	}
-	l.mu.Lock()
-	learned := l.answers[key]
-	l.mu.Unlock()
-	if b := v.button(learned); key != "" && b != nil {
-		return b
 	}
 	for _, d := range dialogs {
 		missing := func(on *view) bool {

@@ -1,0 +1,182 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+)
+
+// runInTerminal plays scripts for somebody at a terminal, or for a build server.
+// It writes down the same results as the page does. When the page is open, it
+// does the work, because it has the phones in its hands.
+func runInTerminal(ctx context.Context, file string, port int, only, routine, flow string, out io.Writer) error {
+	in := request{Action: "run", Routine: routine}
+	if only != "" {
+		in.Only = strings.Split(only, ",")
+	}
+	abs, err := filepath.Abs(file)
+	if err != nil {
+		return err
+	}
+	if routine != "" && flow != "" {
+		return errors.New("use a scenario or --flow, not both")
+	}
+	scripts := Scripts{filepath.Join(filepath.Dir(abs), scriptsDir)}
+	if in.Script = flow; flow != "" && checkCalled(flow) == nil {
+		if in.Script = filepath.Base(flow); !sameFile(flow, filepath.Join(scripts.dir, in.Script)) {
+			in.file = flow
+		}
+	}
+	key, err := loadKey(filepath.Join(filepath.Dir(abs), ".phonecrew", "key"))
+	if err != nil {
+		return err
+	}
+	var run *Run
+	if base := fmt.Sprintf("http://localhost:%d", port); pageAt(ctx, base, key) {
+		run, err = runOnPage(ctx, page{base, key}, in, out)
+	} else {
+		run, err = runHere(ctx, abs, in, out)
+	}
+	if run != nil {
+		tellRun(out, run, filepath.Join(filepath.Dir(abs), ".phonecrew", "runs", run.ID))
+	}
+	return err
+}
+
+func sameFile(a, b string) bool {
+	one, err := os.Stat(a)
+	if err != nil {
+		return false
+	}
+	other, err := os.Stat(b)
+	return err == nil && os.SameFile(one, other)
+}
+
+// runHere does the work without a page.
+func runHere(ctx context.Context, file string, in request, out io.Writer) (*Run, error) {
+	s, err := NewServer(ctx, file, 0)
+	if err != nil {
+		return nil, err
+	}
+	s.reload()
+	defer s.close()
+	if s.problem != "" {
+		return nil, errors.New(s.problem)
+	}
+	s.refresh()
+	s.log.echo = out
+	j, err := s.start(in)
+	if err != nil {
+		return nil, err
+	}
+	<-j.done // also when it was stopped, once the phones are left in peace
+	if j.run == "" {
+		return nil, j.err
+	}
+	run, err := s.runs.get(j.run)
+	return run, errors.Join(j.err, err)
+}
+
+// page is a Phonecrew page that is open on this computer.
+type page struct{ base, key string }
+
+func (p page) ask(ctx context.Context, method, path string, in, out any) error {
+	data, err := json.Marshal(in)
+	if err != nil {
+		return err
+	}
+	r, err := http.NewRequestWithContext(ctx, method, p.base+path, bytes.NewReader(data))
+	if err != nil {
+		return err
+	}
+	resp, err := withKey(p.key).RoundTrip(r)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if data, err = io.ReadAll(resp.Body); err != nil {
+		return err
+	}
+	if resp.StatusCode != http.StatusOK {
+		var problem struct{ Error string }
+		if json.Unmarshal(data, &problem) != nil || problem.Error == "" {
+			problem.Error = strings.TrimSpace(string(data))
+		}
+		return errors.New(problem.Error)
+	}
+	if out == nil {
+		return nil
+	}
+	return json.Unmarshal(data, out)
+}
+
+// runOnPage lets the open page do the work, and tells what it says meanwhile.
+func runOnPage(ctx context.Context, p page, in request, out io.Writer) (*Run, error) {
+	if in.file != "" { // the page plays only its own scripts
+		text, err := os.ReadFile(in.file)
+		if err != nil {
+			return nil, err
+		}
+		steps, simple := ScriptToSteps(string(text))
+		if !simple {
+			return nil, fmt.Errorf("the Phonecrew page is open, and it plays only scripts from its own folder: put %s into %s, or close the page first", filepath.Base(in.file), scriptsDir)
+		}
+		in = request{Action: "steps", Only: in.Only, Steps: steps}
+	}
+	fmt.Fprintln(out, "The Phonecrew page is open, so it does the work. You can watch it there.")
+	var begun struct{ Job int }
+	if err := p.ask(ctx, "POST", "/api/do", in, &begun); err != nil {
+		return nil, err
+	}
+	id, said := "", ""
+	for {
+		var now stateReply
+		if err := p.ask(ctx, "GET", "/api/state", nil, &now); err != nil && ctx.Err() == nil {
+			return nil, err
+		}
+		at := slices.IndexFunc(now.Jobs, func(j jobState) bool { return j.ID == begun.Job })
+		over := slices.IndexFunc(now.Past, func(j pastJob) bool { return j.ID == begun.Job })
+		switch {
+		case at >= 0:
+			if j := now.Jobs[at]; j.News != said {
+				said = j.News
+				fmt.Fprintln(out, said)
+			}
+		case over >= 0:
+			j := now.Past[over]
+			if id = j.Run; id == "" {
+				return nil, errors.New(j.News)
+			}
+			run := &Run{}
+			if err := p.ask(ctx, "GET", "/api/runs/"+id, nil, run); err != nil {
+				return nil, err
+			}
+			if run.Result != passed {
+				return run, fmt.Errorf("the run %s", map[string]string{failed: "failed", stopped: "was stopped"}[run.Result])
+			}
+			return run, nil
+		}
+		if pause(ctx, 500*time.Millisecond) != nil {
+			p.ask(context.WithoutCancel(ctx), "POST", "/api/cancel", map[string]int{"id": begun.Job}, nil)
+			return nil, errors.New("stopped")
+		}
+	}
+}
+
+// tellRun sums up a run, a line for each phone.
+func tellRun(out io.Writer, run *Run, dir string) {
+	fmt.Fprintln(out)
+	for _, p := range run.Phones {
+		fmt.Fprintf(out, "%-8s %-20s %4.0f s  %s\n", p.Result, p.Name, p.Seconds, p.Why)
+	}
+	fmt.Fprintf(out, "%s. Pictures of every step are on the page under Results, and in %s\n", strings.ToUpper(run.Result[:1])+run.Result[1:], dir)
+}
