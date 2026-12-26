@@ -1,10 +1,19 @@
 <img src="logo.png" width="72" alt="The Phonecrew logo">
 
-# Download Phonecrew
+# Download Phonecrew 1.3.0
 
-**[Download Phonecrew 1.2.2](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.2.2.dmg)** (82 MB)
+| For | File | You need |
+| --- | --- | --- |
+| **Mac** | **[Phonecrew-1.3.0.dmg](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.3.0.dmg)** (82 MB) | Apple silicon (M1 or newer) and macOS 15 or newer |
+| **Windows** | **[Phonecrew-1.3.0-windows.zip](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.3.0-windows.zip)** (9 MB) | Windows 10 or 11 |
+| **Linux** | **[Phonecrew-1.3.0-linux.tar.gz](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.3.0-linux.tar.gz)** (9 MB) | An Intel or AMD processor |
 
-You need a Mac with Apple silicon (M1 or newer) and macOS 15 or newer.
+On Windows, Phonecrew runs no phones itself: it controls those of your Mac.
+[Control your phones from another computer](https://github.com/Safeer1877/Phonecrew/blob/main/docs/computers.md)
+shows how to join the two. That part is tested in the cloud only, not on a real
+Windows computer or Mac yet.
+
+## Mac
 
 1. Open the downloaded file and drag Phonecrew onto the **Applications** folder.
 2. Open Phonecrew from Applications. It appears in your browser.
@@ -14,19 +23,40 @@ not signed with a paid Apple developer account. Press **Done**, open **System
 Settings, Privacy & Security**, scroll down and press **Open Anyway** next to
 Phonecrew.
 
-To check the file, run `shasum -a 256 Phonecrew-1.2.2.dmg` in Terminal. It should
-show:
+## Windows
 
-    a8b10f99a6ace79856d76ffb39ff6b4ea27d397574e52c24c6f04d1973f2efa3
+1. Take **Phonecrew.exe** out of the zip file, for example onto your desktop.
+2. Open it. It appears in your browser.
 
-## The version before
+The first time, Windows says that it protected your PC, because the program is not
+signed with a paid certificate. Press **More info**, then **Run anyway**.
 
-If 1.2.2 gives you trouble, go back to
-[Phonecrew 1.1.0](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.1.0.dmg).
-Before that, go back in **Settings** to a setup from before the update if you added
-browser phones or complete iPhones, because 1.1.0 doesn't know those. Then quit
-Phonecrew and drag the older one onto Applications.
+## Linux
 
-    aa302bd8e149ea4e74fcbe6ac4a56b9fb2eee42f33c0df2e6535fb5a0ce0ba80
+Unpack the file, and run `./phonecrew` in Terminal.
+
+## Check the files
+
+Run `shasum -a 256` and the file's name in Terminal, or `Get-FileHash` and the
+file's name in PowerShell on Windows. It should show:
+
+| File | SHA-256 |
+| --- | --- |
+| Phonecrew-1.3.0-linux.tar.gz | `1319272c1ecd565f02cd7394cbb17d1b3fde283127624a7b88530b833b0c9cd3` |
+| Phonecrew-1.3.0-windows.zip | `18eacebe4bec144527c0f31383d99eea2154eda2068ff0a26fe51ec3d1b0e0a1` |
+| Phonecrew-1.3.0.dmg | `56914d758caaa3c4f30c6002a0525e895f0ed325beca2f6578aa07d6ee6aded0` |
+| Phonecrew-1.2.2.dmg | `a8b10f99a6ace79856d76ffb39ff6b4ea27d397574e52c24c6f04d1973f2efa3` |
+| Phonecrew-1.1.0.dmg | `aa302bd8e149ea4e74fcbe6ac4a56b9fb2eee42f33c0df2e6535fb5a0ce0ba80` |
+
+## Older versions for the Mac
+
+If 1.3.0 gives you trouble, quit Phonecrew, and drag
+[Phonecrew 1.2.2](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.2.2.dmg)
+onto Applications. Your setup stays as it is.
+
+[Phonecrew 1.1.0](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.1.0.dmg)
+is there too. Before you go back to that one, go back in **Settings** to a setup from
+before the update if you added browser phones or complete iPhones, because 1.1.0 doesn't
+know those.
 
 The code is in the [main branch](https://github.com/Safeer1877/Phonecrew).
