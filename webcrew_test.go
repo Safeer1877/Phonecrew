@@ -56,8 +56,12 @@ type mouse struct {
 }
 
 func newMouse(t *testing.T, n int, site *httptest.Server) *mouse {
+	return newMouseFor(t, fmt.Sprintf("{name: shops, platform: web, count: %d}", n), site)
+}
+
+func newMouseFor(t *testing.T, groups string, site *httptest.Server) *mouse {
 	needBrowser(t)
-	d := newDesk(t, fmt.Sprintf("groups: [{name: shops, platform: web, count: %d}]", n))
+	d := newDesk(t, "groups: ["+groups+"]")
 	file := filepath.Join(d.c.dir, "fleet.yaml")
 	text, err := os.ReadFile(file)
 	d.must(err)
@@ -322,4 +326,45 @@ func TestBrowserPhonesDiffer(t *testing.T) {
 	tab, _ := m.fleetTab(m.on[1])
 	m.must(tab.run(m.ctx, "document.querySelector('#box').remove()", nil)) // somebody closes it by hand
 	until("then it does all that it missed", func() bool { return at(1) == "/detailsSaved" && len(crew().Behind)+len(crew().Coming) == 0 })
+}
+
+// Every role has a page of its own behind the same button, and a phone that is
+// asked to sign in there is still told apart.
+func TestBrowserPhonesOfOtherRoles(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `<!doctype html><meta name=viewport content="width=device-width"><style>body{font:16px sans-serif}a{display:block;height:44px}p{height:40px}</style><a id=home href="/">Home</a><a id=today href="/today">Today</a>`)
+		who, _ := r.Cookie("who")
+		switch {
+		case r.URL.Path == "/":
+			fmt.Fprint(w, `<h1>Hello</h1><p>One<p>Two<p>Three<p>Four<p>Five`)
+		case who == nil:
+			fmt.Fprint(w, `<h1>Your shift</h1><p>Harbour Gate<p>Patrol<p>Clock in`)
+		case who.Value == "out":
+			fmt.Fprint(w, `<h1>Please sign in</h1><label>E-mail<input></label><label>Password<input type=password></label><button>Sign in</button>`)
+		default:
+			fmt.Fprint(w, `<h1>Your team</h1><p>Amina<p>Tom<p>Lena<p>Omar<p>Rosa<p>Jin<p>Maya<p>Noah`)
+		}
+	})
+	site := httptest.NewServer(mux)
+	t.Cleanup(site.Close)
+	m := newMouseFor(t, "{name: guards, platform: web, count: 2}, {name: supervisors, platform: web, count: 2}", site)
+	for phone, who := range map[string]string{"supervisors-1": "supervisor", "supervisors-2": "out"} {
+		tab, err := m.fleetTab(phone)
+		m.must(err)
+		m.must(tab.run(m.ctx, "void (document.cookie = 'who="+who+"')", nil))
+	}
+	crew := func() CrewState { return m.s.live.state()[0] }
+	level := func() (bool, error) { st := crew(); return len(st.Own)+len(st.Coming)+len(st.Behind) == 0, nil }
+	m.must(waitFor(m.ctx, "all level", 5*time.Second, level))
+	m.tap("#today")
+	m.must(waitFor(m.ctx, "own screens", 3*time.Second, func() (bool, error) {
+		return strings.Join(crew().Own, " ") == "supervisors-1" && strings.Join(crew().Coming, " ") == "supervisors-2", nil
+	}))
+	m.must(waitFor(m.ctx, "the phone without a login", 10*time.Second, func() (bool, error) {
+		st := crew()
+		return len(st.Behind) == 1 && st.Behind["supervisors-2"] == "Asks for a login", nil
+	}))
+	m.tap("#home")
+	m.must(waitFor(m.ctx, "all level again", 5*time.Second, level))
 }

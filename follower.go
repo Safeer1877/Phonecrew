@@ -36,6 +36,7 @@ type follower struct {
 	sure   int                // how much was done on the leader when this phone was last seen to show the same
 	doing  bool               // the first step has begun
 	anew   bool               // what is remembered from before doesn't count any more
+	own    bool               // it did the same, and shows the screen of its own role
 	asks   *view              // a question that nobody has answered yet, see dialogs.go
 
 	// Only used by run:
@@ -47,6 +48,7 @@ type follower struct {
 	turning *step   // the wheel it followed last, and how far
 	turned  float64
 	last    time.Time
+	rested  [2]*view // the leader and this phone when it was last taken to be where it belongs
 }
 
 func (f *follower) add(s *step) {
@@ -69,10 +71,12 @@ func (f *follower) addOnce(s *step) {
 }
 
 // confirm takes note that this phone shows the same as the leader did.
-func (f *follower) confirm(number int) {
+func (f *follower) confirm(number int) { f.confirmed(number, false) }
+
+func (f *follower) confirmed(number int, own bool) {
 	f.mu.Lock()
-	changed := f.sure != number
-	f.sure = number
+	changed := f.sure != number || f.own != own
+	f.sure, f.own = number, own
 	f.mu.Unlock()
 	if changed {
 		f.crew.live.s.news.happened()
@@ -135,7 +139,7 @@ func (f *follower) run(ctx context.Context) {
 		busy, cancel := context.WithCancel(ctx)
 		f.cancel = cancel
 		if f.anew {
-			before, f.held, f.went, f.anew = nil, "", 0, false
+			before, f.held, f.went, f.anew, f.rested = nil, "", 0, false, [2]*view{}
 		}
 		f.mu.Unlock()
 		if s == nil {
@@ -430,7 +434,7 @@ func compare(ctx context.Context, f *follower, s *step) error {
 	if f.tab != nil && s.seen.view.web != nil {
 		return f.webCompare(ctx, s)
 	}
-	began := time.Now()
+	began, last := time.Now(), (*view)(nil)
 	for wait := time.Duration(0); ; wait = min(max(2*wait, time.Second), slowLook) {
 		if err := f.rest(ctx, wait); err != nil || f.busier(s) {
 			return err
@@ -468,14 +472,69 @@ func compare(ctx context.Context, f *follower, s *step) error {
 				return err
 			}
 			if !f.busier(s) {
+				f.rested = [2]*view{want, v}
 				f.confirm(s.number)
 			}
 			return nil
 		}
+		if f.settledOwn(s, want, v, last) {
+			return nil
+		}
+		last = v
 		if time.Since(began) > slowPage && !f.busier(s) {
-			f.lost(ctx, f.asked(want, v, "Shows another screen"))
+			f.lost(ctx, f.asked(want, v, f.elsewhere(want, v)))
 		}
 	}
+}
+
+// settledOwn tells whether this phone has come to rest on a screen that belongs
+// to its own role. It found every button so far, and a supervisor's first page is
+// not a guard's, so that is no reason to call it behind.
+func (f *follower) settledOwn(s *step, want, v, before *view) bool {
+	c := f.crew.live.s.config()
+	mine, theirs := c.phone(f.name), c.phone(f.crew.name)
+	if before == nil || mine == nil || theirs == nil || mine.Group == theirs.Group || f.busier(s) || !v.rests(before) {
+		return false
+	}
+	_, asks := v.question()
+	_, asked := want.question()
+	switch {
+	case asks != "" && asks != asked, asksLogin(v) && !asksLogin(want):
+		return false // something is in its way
+	case len(readable(v.things)) == 0 && len(readable(want.things)) > 0:
+		return false // nothing came up yet
+	case f.rested[1] != nil && v.rests(f.rested[1]) && !want.rests(f.rested[0]):
+		return false // the leader has gone on, and here nothing happened
+	}
+	f.rested = [2]*view{want, v}
+	f.say("")
+	f.confirmed(s.number, true)
+	return true
+}
+
+// rests tells whether nothing is different since an earlier look at the same phone.
+func (v *view) rests(before *view) bool {
+	if v.web != nil && before.web != nil {
+		return v.web.Page == before.web.Page && before.alike(v) >= .95
+	}
+	if v.pic == nil || before.pic == nil {
+		return false
+	}
+	moved, share := before.pic.compare(v.pic)
+	return moved == 0 && share > .95
+}
+
+func asksLogin(v *view) bool {
+	_, password := loginFields(v.things)
+	return password != nil
+}
+
+// elsewhere says in what way a phone shows something else.
+func (f *follower) elsewhere(want, v *view) string {
+	if asksLogin(v) && !asksLogin(want) && f.rested[1] != nil && !v.rests(f.rested[1]) {
+		return "Asks for a login"
+	}
+	return "Shows another screen"
 }
 
 const (
