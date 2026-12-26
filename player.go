@@ -237,7 +237,7 @@ func (h *tester) do(ctx context.Context, what string, act func(spot func(x, y fl
 func (h *tester) step(ctx context.Context, s Step, spot func(x, y float64)) error {
 	var target *device.Element
 	shows := func(things []device.Element) bool {
-		target = findElement(things, s.Text)
+		target = findNamed(things, s.Text)
 		return target != nil && onScreen(target.Frame)
 	}
 	switch s.Do {
@@ -348,6 +348,9 @@ func (h *tester) missing(ctx context.Context, text string) error {
 	things, err := h.things(ctx)
 	if err != nil {
 		return err
+	}
+	if e := findElement(things, text); e != nil && onScreen(e.Frame) {
+		return fmt.Errorf("“%s” is not on the screen, only as a part of “%s”. Write the whole text, or .*%s.* for any text with it", text, cut(strings.TrimSpace(e.Label), 60), text)
 	}
 	var on []string
 	for _, e := range things {

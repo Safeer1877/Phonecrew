@@ -83,7 +83,7 @@ function groupCard(g) {
         teamPage();
         toast(`Removed ${g.name || 'the group'}`, () => { s.groups.splice(at, 0, g); redraw?.(); watch(); });
       } }, 'Remove')),
-    g.platform === 'web' && h('p', { className: 'soft' }, 'These are not real phones: they show your website in a browser window the size of a phone. They are the lightest, so they are good for many logins at once, and for a web app. Test what a native app does on real iPhones and Android phones.'),
+    g.platform === 'web' && h('p', { className: 'soft' }, 'Not real phones: your website in small browser windows. The lightest kind, for web apps and many logins at once.'),
     h('div', { className: 'fields' },
       s.apps.length > 1 && [h('span', {}, 'App'), pick(g.app, s.apps.map(a => [a.name, a.name]), v => { g.app = v; })],
       h('span', { className: 'topped' }, 'Logins'), logins(g),

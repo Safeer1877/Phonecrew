@@ -4,7 +4,7 @@
 import { $, h, act, button, counter } from './dom.js';
 import { api, work, refresh } from './store.js';
 
-const KINDS = { ios: 'iPhones', android: 'Android phones', web: 'Browser phones' };
+const KINDS = { ios: 'iPhones', android: 'Android', web: 'Browser phones' };
 const NAMES = { ios: 'iphones', android: 'androids', web: 'browsers' };
 const GET = { ios: 'Get Xcode', android: 'Get Android Studio', web: 'Get Chrome' };
 const wanted = { ios: 2, android: 2, web: 0 };

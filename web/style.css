@@ -111,7 +111,7 @@ nav button small.bad { min-width: 20px; padding: 0 6px; border-radius: 99px; bac
 :root[data-side=narrow] #memory { padding: 8px 4px; }
 #page { display: flex; flex-direction: column; min-width: 0; min-height: 0; height: 100vh; }
 #problem { background: var(--bad-bg); color: var(--bad); padding: 10px 24px; white-space: pre-wrap; }
-main { flex: 1; min-height: 0; overflow: auto; padding: 22px 26px 30px; }
+main { container-type: inline-size; flex: 1; min-height: 0; overflow: auto; padding: 22px 26px 30px; }
 main.floor { display: flex; flex-direction: column; overflow: hidden; padding: 0; }
 .top { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin-bottom: 18px; min-height: 36px; }
 .top p { margin: 0; flex: 1 1 320px; }
@@ -254,7 +254,8 @@ details .fields { margin-top: 14px; }
 .steps { list-style: none; counter-reset: step; padding: 0; margin: 0 0 12px; }
 .steps li { counter-increment: step; display: flex; gap: 8px; align-items: center; margin-bottom: 7px; }
 .steps li::before { content: counter(step); width: 1.5em; text-align: right; color: var(--soft); font-variant-numeric: tabular-nums; }
-.steps li > input { flex: 1; }
+.steps li > input { flex: 1 1 180px; }
+.steps li > select { flex: 0 1 220px; }
 .shift { list-style: none; counter-reset: step; padding: 0; margin: 0 0 12px; }
 .shift li { padding: 12px 0; border-top: 1px solid var(--line); }
 .shift .who { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 10px 14px; }
@@ -364,6 +365,15 @@ dialog.finder { width: min(560px, 92vw); padding: 8px; margin-top: 14vh; }
 #tour .hand { position: absolute; left: 0; top: 0; width: 28px; height: 28px; fill: #fff; stroke: #000; stroke-width: 1.2; filter: drop-shadow(0 2px 3px #0006); pointer-events: none; }
 #tour .drag { position: absolute; border: 2px solid var(--vis); background: #ffcf0030; border-radius: 5px; }
 
+/* The page is narrow in a small window, and beside an open phone. */
+@container (max-width: 860px) {
+  .split { grid-template-columns: 190px minmax(0, 1fr); gap: 18px; }
+  .steps li { flex-wrap: wrap; }
+  .steps li > input { order: 1; flex: 1 0 calc(100% - 2em); margin: 0 0 6px 2em; }
+}
+@container (max-width: 560px) {
+  .split, .fields { grid-template-columns: minmax(0, 1fr); } .help { grid-column: 1; } .list { position: static; }
+}
 @media (max-width: 760px) {
   #panel { position: fixed; inset: 0; width: auto; z-index: 10; background: var(--ground); }
   .split, .fields, .kinds { grid-template-columns: minmax(0, 1fr); } .help { grid-column: 1; } .list { position: static; }

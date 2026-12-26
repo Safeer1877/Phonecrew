@@ -281,3 +281,20 @@ func TestPlayerReport(t *testing.T) {
 		t.Error("no pictures were asked for")
 	}
 }
+
+// A script that looks for a text must not be content with a part of another one.
+func TestScriptsWantTheWholeText(t *testing.T) {
+	things := []device.Element{{Type: "Text", Label: "Sign in to see your shifts."}, {Type: "Text", Label: "Save (draft)"}, {Type: "Button", Label: "SIGN IN"}, {Type: "Text", Label: "Hello Tom"}}
+	for text, want := range map[string]string{"Shifts": "", "Sign in": "SIGN IN", ".*shifts.*": "Sign in to see your shifts.", "Save (draft)": "Save (draft)", "Hello .*": "Hello Tom", "Hello": "", "(": ""} {
+		got := ""
+		if e := findNamed(things, text); e != nil {
+			got = e.Label
+		}
+		if got != want {
+			t.Errorf("%q finds %q, want %q", text, got, want)
+		}
+	}
+	if e := findElement(things, "shifts"); e == nil {
+		t.Error("an AI can't point at a part of a text any more")
+	}
+}

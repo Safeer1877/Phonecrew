@@ -129,14 +129,14 @@ func nameToTap(v *view, x, y float64) string {
 		return ""
 	}
 	name := strings.Join(strings.Fields(target.Label), " ")
-	if name == "" {
-		name = target.ID
+	if name == "" { // its id is no text that a script could look for
+		return ""
 	}
 	if utf8.RuneCountInString(name) > 80 {
 		return ""
 	}
 	things := slices.DeleteFunc(slices.Clone(v.things), func(e device.Element) bool { return !onScreen(e.Frame) })
-	if found := findElement(things, name); found == nil || found.Frame != target.Frame && !holds(found.Frame, x, y) {
+	if found := findNamed(things, name); found == nil || found.Frame != target.Frame && !holds(found.Frame, x, y) {
 		return "" // the first thing of that name is another one
 	}
 	return name

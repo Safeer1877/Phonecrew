@@ -48,7 +48,7 @@ function drawSide() {
   sideShape = next;
   $('nav').replaceChildren(...Object.entries(TABS).flatMap(([k, [text, sign]]) => [
     FIRST_OF_PART.includes(k) && h('hr'),
-    h('button', { type: 'button', title: text, 'aria-current': k === tab ? 'page' : 'false', disabled: !state.ready && !['phones', 'app', 'settings'].includes(k), onclick: () => go(k) }, icon(sign), h('span', {}, text),
+    h('button', { type: 'button', title: text, 'aria-label': [text, marks[k]].filter(Boolean).join(' '), 'aria-current': k === tab ? 'page' : 'false', disabled: !state.ready && !['phones', 'app', 'settings'].includes(k), onclick: () => go(k) }, icon(sign), h('span', {}, text),
       marks[k] && h('small', { className: k === 'phones' ? '' : 'bad', title: { phones: many(on, 'phone') + ' on', results: many(failed, 'phone') + ' failed', activity: many(bad, 'new problem') }[k] }, marks[k])),
   ]).filter(Boolean));
 }
@@ -84,8 +84,12 @@ $('#fold').addEventListener('click', foldSide);
 onLook(drawFold);
 drawFold();
 
+$('#find').setAttribute('aria-label', 'Find anything');
+$('#find').title = 'Find anything';
 $('#find').append(icon('find'), h('span', {}, 'Find anything'), h('span', { className: 'gap' }), h('kbd', {}, '\u2318K'));
 $('#find').addEventListener('click', () => find(go, TABS));
+$('#quit').setAttribute('aria-label', 'Quit');
+$('#quit').title = 'Quit';
 $('#quit').append(icon('quit'), h('span', {}, 'Quit'));
 $('#quit').addEventListener('click', act(async () => {
   const on = state.phones.filter(isOn).length;

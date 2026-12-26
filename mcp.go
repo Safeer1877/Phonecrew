@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -448,11 +449,30 @@ func (s *Server) tap(ctx context.Context, in tapIn) (string, error) {
 // findElement prefers an exact match over one in different letter case, and
 // that over one that only contains the text.
 func findElement(elements []device.Element, text string) *device.Element {
+	if e := findNamed(elements, text); e != nil {
+		return e
+	}
+	return firstThat(elements, func(s string) bool { return strings.Contains(strings.ToLower(s), strings.ToLower(text)) })
+}
+
+// findNamed is for scripts. There a text has to be the whole text of a thing, in
+// upper or lower case, or a pattern for all of it, such as "Hello .*". This is
+// the rule of the player for iPhones and Android phones, so that a script means
+// the same on every phone. With less, "Shifts" would pass on a sign-in page that
+// says "Sign in to see your shifts".
+func findNamed(elements []device.Element, text string) *device.Element {
 	fits := []func(string) bool{
 		func(s string) bool { return s == text },
 		func(s string) bool { return strings.EqualFold(s, text) },
-		func(s string) bool { return strings.Contains(strings.ToLower(s), strings.ToLower(text)) },
 	}
+	if pattern, err := regexp.Compile(`(?ims)\A(?:` + text + `)\z`); err == nil {
+		fits = append(fits, pattern.MatchString)
+	}
+	return firstThat(elements, fits...)
+}
+
+// firstThat gives the first element that fits, by the first rule that finds one.
+func firstThat(elements []device.Element, fits ...func(string) bool) *device.Element {
 	for _, fit := range fits {
 		var found *device.Element
 		for i, e := range elements {
