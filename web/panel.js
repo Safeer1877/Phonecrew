@@ -86,7 +86,7 @@ function drawTape() {
     button('Done', async () => {
       const { steps } = await api('recorded', { phone: opened });
       if (!steps.length) return toast('Nothing was done, so there is nothing to keep.');
-      to('tests', { steps });
+      to('tests', { steps, from: opened });
     }, { className: 'small main' })) :
     h('div', { className: 'bar' }, button('Record a script', async () => {
       await api('record', { phone: opened });

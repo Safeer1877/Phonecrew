@@ -7,9 +7,9 @@ import { draft, addRoutine, routineCard, watch } from './setup.js';
 import { whom } from './phones.js';
 
 const ACTIONS = [
-  ['open', 'Open the app'], ['open-fresh', 'Open the app, signed out'], ['tap', 'Tap', 'text on the button'], ['username', 'Type this phone\u2019s username'],
-  ['password', 'Type this phone\u2019s password'], ['type', 'Type', 'text'], ['enter', 'Press Enter'], ['see', 'Check it shows', 'text'], ['not-see', 'Check it doesn\u2019t show', 'text'],
-  ['find', 'Scroll until it shows', 'text'], ['clear', 'Clear the field'], ['hide-keys', 'Hide the keyboard'], ['back', 'Go back (Android)'],
+  ['open', 'Open the app'], ['open-fresh', 'Open the app, signed out'], ['tap', 'Tap', 'text on the button'], ['username', 'Type its username'],
+  ['password', 'Type its password'], ['type', 'Type', 'text'], ['enter', 'Press Enter'], ['see', 'Check it shows', 'text'], ['not-see', 'Check it doesn\u2019t show', 'text'],
+  ['find', 'Scroll until it shows', 'text'], ['clear', 'Clear the field'], ['hide-keys', 'Hide the keyboard'], ['back', 'Go back (not on iPhones)'],
   ['spot', 'Tap a spot', '50%,30% from the left and the top'], ['photo', 'Take a picture', 'name of the picture'], ['link', 'Open a link', 'https://\u2026'],
 ];
 const needsText = st => ACTIONS.find(a => a[0] === st.do)[2];
@@ -26,7 +26,7 @@ const edited = () => script && JSON.stringify([script.name, script.text, script.
 const settled = s => { s.first = JSON.stringify([s.name, s.text, s.steps]); return s; };
 
 // openScript opens one by its name, or a new one, which may have steps already.
-export async function openScript(name, steps) {
+export async function openScript(name, steps, from) {
   if (edited() && script.was !== name && !await ask({ title: `Leave ${script.name || 'the new script'} without saving?`, text: 'What you changed in it is lost.', ok: 'Leave it', risk: true })) return testsPage();
   if (name) {
     const s = await api('scripts/' + encodeURIComponent(name));
@@ -36,6 +36,11 @@ export async function openScript(name, steps) {
     if (steps) { script.first = ''; script.taped = true; }
   }
   show('script', name ?? '');
+  if (from) { // where it was recorded: what is there now is a good thing to check for
+    helper = from;
+    texts = (await api('look', { phone: from }).catch(() => ({ texts: null }))).texts;
+    if (open.kind === 'script' && script.taped) testsPage();
+  }
 }
 export const openTimes = () => show('times');
 
@@ -140,8 +145,8 @@ function editor() {
     h('button', { className: 'plain square small', title: 'Move up', 'aria-label': `Move step ${i + 1} up`, disabled: i === 0, onclick: again(() => s.steps.splice(i - 1, 0, ...s.steps.splice(i, 1))) }, icon('up')),
     h('button', { className: 'plain square small', title: 'Add a step under this one', 'aria-label': `Add a step under step ${i + 1}`, onclick: again(() => s.steps.splice(i + 1, 0, { do: 'tap', text: '' })) }, icon('plus')),
     h('button', { className: 'plain square small', title: 'Remove', 'aria-label': `Remove step ${i + 1}`, onclick: again(() => s.steps.splice(i, 1)) }, icon('close')));
-  const use = t => { const st = s.steps[s.at]; if (st && needsText(st)) st.text = t; else s.steps.push({ do: 'tap', text: t }); s.at = null; testsPage(); };
-  return [s.taped && h('p', { className: 'soft' }, 'This is what you did. Give it a name and save it, and every phone can do it with its own login. End it with \u201cCheck it shows\u201d, so that it fails when the app doesn\u2019t get there.'),
+  const use = t => { const st = s.steps[s.at]; if (st && needsText(st)) st.text = t; else s.steps.push({ do: s.taped ? 'see' : 'tap', text: t }); s.at = null; testsPage(); };
+  return [s.taped && h('p', { className: 'soft' }, 'This is what you did. Give it a name and save it, and every phone can do it with its own login. Press a text below that should be there at the end, so that a phone fails when it doesn\u2019t get there.'),
     h('div', { className: 'card' },
       h('div', { className: 'row' }, h('input', { className: 'title script-name', value: s.name, placeholder: 'Name, such as clock-in', 'aria-label': 'Script name', oninput: e => { s.name = e.target.value; } }),
         s.was && button('Delete', deleteScript, { className: 'plain risk' }), button('Save script', saveScript, { className: 'main' })),
@@ -155,7 +160,7 @@ function editor() {
       button('Read its screen', async () => { texts = (await api('look', { phone: helper })).texts; testsPage(); }),
       button('Try the steps', async () => { await work('steps', [helper], { steps: s.steps }); toast(`${helper} is trying them. What comes of it is under Results.`); })]),
     h('p', { className: 'soft', style: 'margin:0' }, !on.length ? 'Start a phone to try the steps and to pick texts from its screen.' :
-      !texts ? 'Read the screen to pick the texts of buttons and fields instead of typing them.' : texts.length ? 'Press a text to use it in the step you were editing, or in a new Tap step.' : 'There is no readable text on the screen.'),
+      !texts ? 'Read the screen to pick the texts of buttons and fields instead of typing them.' : texts.length ? s.taped ? 'Press a text to end with a check that it shows.' : 'Press a text to use it in the step you were editing, or in a new Tap step.' : 'There is no readable text on the screen.'),
     texts?.length > 0 && h('div', { className: 'chips', style: 'margin-top:10px' }, texts.map(t => h('button', { className: 'small', onclick: () => use(t) }, t))))];
 }
 
@@ -167,7 +172,7 @@ const daysInWords = d => !d?.length || d.length === 7 ? 'Every day' : [...d].sor
 function timesPart() {
   const all = state.times;
   return [h('h1', {}, 'Set times'), h('p', { className: 'soft', style: 'margin:6px 0 18px' }, 'Phonecrew runs these by itself, and the results wait for you. Phones that are off are started first.'),
-    h('div', { className: 'card' }, h('label', { className: 'row' }, h('input', { type: 'checkbox', checked: state.by_itself, onchange: e => act(() => api('by-itself', { on: e.target.checked }))() }), h('span', {}, h('b', {}, 'Open Phonecrew when I sign in to this computer'), h('br'), h('span', { className: 'soft' }, 'Set times need Phonecrew to be open. While one is on, the computer stays awake as long as it has power. A closed laptop still sleeps.')))),
+    h('div', { className: 'card' }, h('label', { className: 'row', style: 'flex-wrap:nowrap' }, h('input', { type: 'checkbox', checked: state.by_itself, onchange: e => act(() => api('by-itself', { on: e.target.checked }))() }), h('span', {}, h('b', {}, 'Open Phonecrew when I sign in to this computer'), h('br'), h('span', { className: 'soft' }, 'Set times need Phonecrew to be open. While one is on, the computer stays awake as long as it has power. A closed laptop still sleeps.')))),
     all.map(t => h('div', { className: 'card' }, h('div', { className: 'row' },
       h('input', { type: 'checkbox', checked: t.on, 'aria-label': 'On', onchange: act(() => api('times', { ...t, on: !t.on })) }),
       h('b', { className: 'title' }, t.at), h('span', {}, t.routine ? 'Routine: ' + t.routine : scriptLabel(t.script)), h('span', { className: 'soft' }, [daysInWords(t.days), t.only?.length ? t.only.join(', ') : 'everyone', t.stop && 'then switched off'].filter(Boolean).join(', ')),

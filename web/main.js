@@ -28,11 +28,12 @@ let tab = 'phones';
 
 export function go(name, how) {
   tab = name;
+  if (name === 'results') $('#toast').hidden = true;
   $('main').className = '';
   $('main').scrollTop = 0;
   const pages = { phones: () => state.ready ? phonesPage(go) : welcomePage(), activity: activityPage, speed: speedPage, ai: connectPage, computers: computersPage,
     team: () => load().then(() => teamPage(how)), app: () => load().then(appPage), settings: () => load().catch(() => {}).then(settingsPage),
-    tests: () => load().then(() => how?.steps ? openScript(null, how.steps) : how?.add ? openScript() : how?.times ? openTimes() : testsPage()), results: () => how?.id ? showResult(how.id) : resultsPage() };
+    tests: () => load().then(() => how?.steps ? openScript(null, how.steps, how.from) : how?.add ? openScript() : how?.times ? openTimes() : testsPage()), results: () => how?.id ? showResult(how.id) : resultsPage() };
   Promise.resolve(pages[name]()).catch(e => $('main').replaceChildren(h('p', {}, e.message)));
   drawSide();
 }
@@ -60,7 +61,7 @@ function tellEnds() {
   const newest = Math.max(0, ...state.past.map(j => j.id)), fresh = lastEnd === null ? [] : state.past.filter(j => j.id > lastEnd && j.result !== 'stopped');
   lastEnd = Math.max(lastEnd ?? 0, newest);
   const j = fresh.find(j => j.result === 'failed') ?? fresh.find(j => j.run);
-  if (!j || tab === 'activity' || tab === 'speed') return;
+  if (!j || ['activity', 'results', 'speed'].includes(tab)) return;
   const why = j.news.replace(/^Problem: /, ''), see = () => j.run ? go('results', { id: j.run }) : go('activity');
   toast(j.result === 'failed' ? `${j.name}: ${why}` : `${j.name}: passed`, see, 'Show');
 }
