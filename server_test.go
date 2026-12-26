@@ -538,6 +538,7 @@ func TestAIApps(t *testing.T) {
 	want("list_phones", nil, "network offline", false)
 	want("set_network", map[string]any{"state": "wet"}, "normal, slow or offline", true)
 	want("set_place", map[string]any{"phones": []string{"guards"}, "latitude": 91, "longitude": 0}, "a place is a latitude", true)
+	want("open_app", map[string]any{"phones": []string{"bosses"}}, "Opening the app on bosses: done.", false)
 	want("open_link", map[string]any{"phones": []string{"bosses"}, "link": "example.com"}, "Opening a link on bosses: done.", false)
 
 	tools, err := ai.ListTools(ctx, nil)
@@ -929,7 +930,7 @@ func TestStepsToPlay(t *testing.T) {
 }
 
 func TestWordsInManyLanguages(t *testing.T) {
-	for _, text := range []string{"Sign in", " ANMELDEN ", "Se connecter", "Войти", "تسجيل الدخول", "登录", "Giriş yap"} {
+	for _, text := range []string{"Sign in", " ANMELDEN ", "Se connecter", "Войти", "تسجيل الدخول", "登录", "Giriş yap", "Jetzt anmelden", "Se connecter maintenant", "Log in to your account"} {
 		if !submitWords.in(text) || !enterWords.in(text) {
 			t.Errorf("%q is not taken for a way to sign in", text)
 		}
@@ -939,7 +940,12 @@ func TestWordsInManyLanguages(t *testing.T) {
 			t.Errorf("%q should only go on", text)
 		}
 	}
-	for _, text := range []string{"Delete", "Konto löschen", "Löschung", "Cerrar sesión", "Выйти", "حذف الحساب", "删除账号", "Sil", "Submit report"} {
+	for _, text := range []string{"Problème de connexion", "Entrar em contato", "Sign in with Google", "Nicht anmelden"} {
+		if submitWords.in(text) || enterWords.in(text) {
+			t.Errorf("%q is taken for a way to sign in", text)
+		}
+	}
+	for _, text := range []string{"Delete", "Konto löschen", "Löschung", "Cerrar sesión", "Выйти", "حذف الحساب", "删除账号", "Sil", "Submit report", "Удалить аккаунт", "Отменить", "Видалити", "Törlés", "Plătește", "Betalen", "Usuń konto", "Smazat účet"} {
 		if !carefulWords.in(text) {
 			t.Errorf("a walk would press %q", text)
 		}
@@ -949,7 +955,12 @@ func TestWordsInManyLanguages(t *testing.T) {
 			t.Errorf("a walk would not dare to press %q", text)
 		}
 	}
-	for text, wrong := range map[string]bool{"Falsches Passwort": true, "Неверный пароль": true, "Welcome": false, "密码错误": true, "Professor": false} {
+	for _, text := range []string{"Parolă", "Şifreniz", "Mot de passe", "Пароль", "パスワード"} {
+		if !passwordWords.in(text) {
+			t.Errorf("%q is not taken for a password", text)
+		}
+	}
+	for text, wrong := range map[string]bool{"Falsches Passwort": true, "Неверный пароль": true, "Welcome": false, "密码错误": true, "Professor": false, "Chybné heslo": true, "Błędne hasło": true} {
 		if wrongWords.in(text) != wrong {
 			t.Errorf("%q: %v", text, !wrong)
 		}
