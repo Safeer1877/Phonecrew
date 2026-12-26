@@ -8,7 +8,7 @@
 import { $, h, act, ask, button, counter, icon, many, menu, pick, pickone, toast } from './dom.js';
 import { state, api, work, isOn, phone, jobOf, playable, scriptLabel, left, to } from './store.js';
 import { look as style, setLook, kept, keep } from './look.js';
-import { opened, openPhone, together, copies, behind } from './panel.js';
+import { opened, openPhone, together, copies, behind, coming } from './panel.js';
 
 export const chosen = new Set();
 const tiles = new Map();
@@ -207,7 +207,7 @@ function look(p) {
   if (p.state === 'off') return job && /^Start|^Speed/.test(job.name) && !bad ? ['spin', p.note === 'starting' ? 'Starting' : 'Waiting'] : bad ? ['warn', job ? 'Failed' : 'Try again', bad] : ['play', 'Start'];
   if (bad) return ['', 'Failed', bad];
   if (behind(p.name)) return ['warn', 'Behind', behind(p.name)];
-  if (copies(p.name)) return ['', 'With you'];
+  if (copies(p.name)) return ['', coming(p.name) ? 'Moving' : 'With you'];
   if (p.recorded) return ['', ''];
   if (job?.run) return ['', 'Playing'];
   return ['', p.state === 'asleep' ? 'Asleep' : ''];
@@ -245,12 +245,39 @@ export function updatePhones(go) {
     }
   }
   $('.groups').classList.toggle('bare', !style('frames'));
+  movies();
   const on = state.phones.filter(isOn).length, asleep = state.phones.filter(p => p.state === 'asleep').length;
   $('#howmany').textContent = `${on} of ${state.phones.length} on` + (asleep ? `, ${asleep} asleep` : '');
   drawNotes(go);
   drawJobs();
   drawDesk();
 }
+
+// movies shows the browser phones that do the same as they move, not a moment
+// later like the other small pictures.
+let film = null;
+function movies() {
+  const want = !document.hidden && !left() && style('pictures') && state.phones.some(p => p.platform === 'web' && copies(p.name));
+  if (!want) { film?.close(); film = null; return; }
+  if (film) return;
+  const ws = film = new WebSocket(`ws://${location.host}/api/floor`);
+  ws.binaryType = 'arraybuffer';
+  ws.onmessage = async e => {
+    const data = new Uint8Array(e.data), end = data.indexOf(0), t = tiles.get(new TextDecoder().decode(data.subarray(0, end)));
+    if (!t || !t.img.isConnected || !style('pictures')) return;
+    const img = new Image(), url = URL.createObjectURL(new Blob([data.subarray(end + 1)], { type: 'image/jpeg' })), turn = t.turn = (t.turn ?? 0) + 1;
+    img.src = url;
+    await img.decode().catch(() => {});
+    if (turn < (t.shown ?? 0)) return URL.revokeObjectURL(url); // a newer one was faster
+    t.shown = turn;
+    t.img.src = url;
+    t.img.hidden = false;
+    URL.revokeObjectURL(t.url);
+    t.url = url;
+  };
+  ws.onclose = () => { if (film === ws) { film = null; setTimeout(movies, 1000); } };
+}
+document.addEventListener('visibilitychange', movies);
 
 /* ---------- Notes above the floor ---------- */
 

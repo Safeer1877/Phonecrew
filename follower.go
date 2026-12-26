@@ -23,7 +23,9 @@ import (
 type follower struct {
 	crew *crew
 	name string
+	web  bool // a browser phone
 	sess device.Session
+	tab  *tab // of a browser phone that follows another
 	stop context.CancelFunc
 	wake chan struct{}
 
@@ -31,6 +33,8 @@ type follower struct {
 	steps  []*step
 	cancel context.CancelFunc // of the step it is doing
 	note   string             // why it can't go on, empty when all is well
+	sure   int                // how much was done on the leader when this phone was last seen to show the same
+	doing  bool               // the first step has begun
 	anew   bool               // what is remembered from before doesn't count any more
 
 	// Only used by run:
@@ -39,6 +43,8 @@ type follower struct {
 	x, y    float64 // where it was last tapped
 	skipped bool    // the last tap was not needed here
 	went    float64 // which way the last drag went, 0 after anything else
+	turning *step   // the wheel it followed last, and how far
+	turned  float64
 	last    time.Time
 }
 
@@ -48,6 +54,28 @@ func (f *follower) add(s *step) {
 	// A comparison is old as soon as something else has to be done.
 	f.steps = append(slices.DeleteFunc(f.steps, func(s *step) bool { return s.spare }), s)
 	f.waken()
+}
+
+// addOnce adds a step that is still changing, unless it waits already.
+func (f *follower) addOnce(s *step) {
+	f.mu.Lock()
+	n := len(f.steps)
+	waits := n > 0 && f.steps[n-1] == s && (n > 1 || !f.doing)
+	f.mu.Unlock()
+	if !waits {
+		f.add(s)
+	}
+}
+
+// confirm takes note that this phone shows the same as the leader did.
+func (f *follower) confirm(number int) {
+	f.mu.Lock()
+	changed := f.sure != number
+	f.sure = number
+	f.mu.Unlock()
+	if changed {
+		f.crew.live.s.news.happened()
+	}
 }
 
 func (f *follower) waken() {
@@ -61,7 +89,7 @@ func (f *follower) waken() {
 func (f *follower) restart(steps []*step) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.steps, f.note, f.anew = steps, "", true
+	f.steps, f.note, f.anew, f.sure = steps, "", true, -1
 	if f.cancel != nil {
 		f.cancel()
 	}
@@ -94,6 +122,7 @@ func (f *follower) run(ctx context.Context) {
 	}
 	defer release()
 	f.sess = original(sess)
+	f.tab = tabIn(sess)
 	var before *step
 	for {
 		f.mu.Lock()
@@ -101,6 +130,7 @@ func (f *follower) run(ctx context.Context) {
 		if len(f.steps) > 0 {
 			s = f.steps[0]
 		}
+		f.doing = s != nil
 		busy, cancel := context.WithCancel(ctx)
 		f.cancel = cancel
 		if f.anew {
@@ -120,7 +150,11 @@ func (f *follower) run(ctx context.Context) {
 		if before != nil && !s.spare {
 			// A phone that is behind still needs its moment, for example until a
 			// field takes letters.
-			pause(busy, min(s.at.Sub(before.at), 600*time.Millisecond)-time.Since(f.last))
+			most := 600 * time.Millisecond
+			if f.tab != nil {
+				most = 100 * time.Millisecond // its page tells when something is there
+			}
+			pause(busy, min(s.at.Sub(before.at), most)-time.Since(f.last))
 		}
 		err := s.act(busy, f, s)
 		stopped := busy.Err() != nil
@@ -142,6 +176,7 @@ func (f *follower) run(ctx context.Context) {
 		if len(f.steps) > 0 && f.steps[0] == s {
 			f.steps = f.steps[1:]
 		}
+		f.doing = false
 		f.mu.Unlock()
 	}
 }
@@ -167,6 +202,12 @@ func tap(ctx context.Context, f *follower, s *step) error {
 			return nil
 		}
 		return f.press(ctx, f.x, f.y, s.long)
+	}
+	if f.tab != nil && s.spot != nil {
+		return f.webTap(ctx, s)
+	}
+	if s.seen == nil {
+		return f.press(ctx, s.x, s.y, s.long)
 	}
 	select {
 	case <-ctx.Done():
@@ -265,11 +306,19 @@ func (f *follower) caughtUp(v *view) bool {
 	f.crew.mu.Lock()
 	now := f.crew.now
 	f.crew.mu.Unlock()
-	if now == nil || v.pic == nil {
+	switch {
+	case now == nil:
 		return false
-	}
-	if _, share := now.pic.compare(v.pic); share < .85 {
+	case now.web != nil && v.web != nil:
+		if now.web.Page != v.web.Page || now.alike(v) < .85 {
+			return false
+		}
+	case now.pic == nil || v.pic == nil:
 		return false
+	default:
+		if _, share := now.pic.compare(v.pic); share < .85 {
+			return false
+		}
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -292,6 +341,11 @@ func drag(ctx context.Context, f *follower, s *step) error {
 	f.mu.Unlock()
 	if lost {
 		return nil // on another screen it would do something else
+	}
+	if f.crew.leads(f) {
+		if needed, err := f.webDrag(ctx, s); err != nil || !needed {
+			return err
+		}
 	}
 	began := time.Now()
 	for i := 0; ; {
@@ -321,6 +375,9 @@ func drag(ctx context.Context, f *follower, s *step) error {
 // shows something else is told apart after a moment, and looked at again and
 // again: a page may only have been slow.
 func compare(ctx context.Context, f *follower, s *step) error {
+	if f.tab != nil && s.seen.view.web != nil {
+		return f.webCompare(ctx, s)
+	}
 	began := time.Now()
 	for wait := time.Duration(0); ; wait = min(max(2*wait, time.Second), slowLook) {
 		if err := f.rest(ctx, wait); err != nil || f.busier(s) {
@@ -355,7 +412,13 @@ func compare(ctx context.Context, f *follower, s *step) error {
 		}
 		if want.same(v) {
 			f.say("")
-			return f.level(ctx, s, v)
+			if err := f.level(ctx, s, v); err != nil {
+				return err
+			}
+			if !f.busier(s) {
+				f.confirm(s.number)
+			}
+			return nil
 		}
 		if time.Since(began) > slowPage && !f.busier(s) {
 			f.lost(ctx, "Shows another screen")
@@ -462,7 +525,22 @@ func (f *follower) level(ctx context.Context, s *step, v *view) error {
 	still := 0
 	for range 8 {
 		moved, share := s.seen.view.pic.compare(v.pic)
-		if share < samePlace || abs(moved) < .003 || f.busier(s) {
+		if share < samePlace && !f.busier(s) { // too far apart to see it, but names may tell
+			by, ok := s.seen.view.shifted(v)
+			if !ok {
+				return nil
+			}
+			if err := f.scroll(ctx, -by); err != nil {
+				return err
+			}
+			next, err := f.look(ctx, true)
+			if err != nil {
+				return err
+			}
+			v = next
+			continue
+		}
+		if abs(moved) < .003 || f.busier(s) {
 			return nil
 		}
 		if err := f.scroll(ctx, -moved); err != nil {

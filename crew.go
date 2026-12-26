@@ -38,6 +38,14 @@ type crew struct {
 	shift     bool
 	story     []*step // see Live.stories
 	tape      *tape   // set while it is recorded
+	lastUse   time.Time
+	stir      bool // something was done, and nobody was told to compare since
+
+	// Of browser phones, see webpage.go:
+	tab     *tab
+	trail   *trail // of the last finger that moved
+	glide   *step  // the scrolling that is going on, nil after anything else
+	clicked time.Time
 }
 
 // finger is a touch that has not ended yet.
@@ -45,6 +53,7 @@ type finger struct {
 	device.Touch
 	began time.Time
 	seen  *sight
+	spot  *webSpot
 	moves *trail // set once it moves
 }
 
@@ -54,6 +63,7 @@ type trail struct {
 	mu    sync.Mutex
 	moves []move
 	ended bool
+	page  bool          // it scrolled the page of a browser phone
 	more  chan struct{} // closed and replaced with every move
 }
 
@@ -69,6 +79,20 @@ func (t *trail) add(m move) {
 	t.ended = m.Phase == device.Up
 	close(t.more)
 	t.more = make(chan struct{})
+}
+
+func (t *trail) scrolls() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.page = true
+}
+
+// sofar tells what a finger has done by now.
+func (t *trail) sofar() (scrolled, ended bool, far float64) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	first, last := t.moves[0], t.moves[len(t.moves)-1]
+	return t.page, t.ended, math.Hypot(last.X-first.X, last.Y-first.Y)
 }
 
 // from returns the moves from the i-th on, and waits for the next one.
@@ -107,17 +131,42 @@ type step struct {
 	x, y  float64
 	long  time.Duration
 	seen  *sight
+	spot  *webSpot // on a browser phone, what it hit
 	moves *trail
 	again bool // the second tap of a double tap
 	halts bool // may only have stopped a page that was still moving
 	late  bool // seen may show what came after the tap
 
+	places map[string]webPlace // of a page that scrolls, guarded by the crew's lock
+	turned *sum                // by the wheel, as parts of the screen
+
 	text string
 	is   Step // for recording, where that is clear
 }
 
+// sum is a number that several add to.
+type sum struct {
+	mu sync.Mutex
+	of float64
+}
+
+func (s *sum) add(n float64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.of += n
+}
+
+func (s *sum) get() float64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.of
+}
+
 // went is which way a drag moved the page: 1 for down, -1 for up.
 func (s *step) went() float64 {
+	if s.turned != nil {
+		return s.turned.get()
+	}
 	if s.moves == nil {
 		return 0
 	}
@@ -194,7 +243,7 @@ func (l *Live) follow(leader string, phones []string) {
 	})
 	for _, name := range phones {
 		if !slices.ContainsFunc(c.followers, func(f *follower) bool { return f.name == name }) {
-			f := &follower{crew: c, name: name, wake: make(chan struct{}, 1), slop: .012}
+			f := &follower{crew: c, name: name, web: l.isWeb(name), sure: -1, wake: make(chan struct{}, 1), slop: .012}
 			ctx, stop := context.WithCancel(c.ctx)
 			f.stop = stop
 			c.followers = append(c.followers, f)
@@ -242,6 +291,11 @@ func (l *Live) look(ctx context.Context, phone string, picture bool) (*view, err
 		v.things, _ = l.read(ctx, phone) // pictures do as well
 	})
 	var err error
+	if t := l.tabOf(ctx, phone); t != nil {
+		if v.web, err = t.state(ctx); err != nil {
+			v.web = nil
+		}
+	}
 	if picture {
 		v.pic, err = l.picture(ctx, phone)
 	}
@@ -263,7 +317,7 @@ func (l *Live) picture(ctx context.Context, phone string) (*picture, error) {
 // nothing was done since it was last looked at. Call it with the lock held.
 func (c *crew) sight() *sight {
 	s := &sight{ready: make(chan struct{})}
-	if c.now != nil && c.now.after == c.inputs {
+	if c.now != nil && c.now.pic != nil && c.now.after == c.inputs {
 		s.view = c.now
 		close(s.ready)
 		return s
@@ -284,10 +338,26 @@ func (c *crew) sight() *sight {
 func (c *crew) touch(t device.Touch) {
 	c.mu.Lock()
 	now := time.Now()
+	c.lastUse = now
 	f := c.finger
 	switch {
 	case t.Phase == device.Down:
-		c.finger = &finger{Touch: t, began: now, seen: c.sight()}
+		f = &finger{Touch: t, began: now}
+		tab := c.tab
+		if !c.direct() {
+			f.seen = c.sight()
+		}
+		c.mu.Unlock()
+		if tab != nil { // the page knows what is there, and says so within a few milliseconds
+			ctx, cancel := context.WithTimeout(c.ctx, 400*time.Millisecond)
+			f.spot, _ = tab.spot(ctx, t.X, t.Y)
+			cancel()
+		}
+		c.mu.Lock()
+		if f.spot == nil && f.seen == nil {
+			f.seen = c.sight()
+		}
+		c.finger = f
 		c.mu.Unlock()
 		return
 	case f == nil:
@@ -296,7 +366,9 @@ func (c *crew) touch(t device.Touch) {
 	}
 	if f.moves == nil && math.Hypot(t.X-f.X, t.Y-f.Y) > slip {
 		f.moves = &trail{moves: []move{{f.Touch, 0}}, more: make(chan struct{})}
+		c.trail = f.moves
 		c.pass(&step{what: "swipe", act: drag, x: f.X, y: f.Y, seen: f.seen, moves: f.moves})
+		c.stirred()
 	}
 	if f.moves != nil {
 		f.moves.add(move{t, now.Sub(f.began)})
@@ -312,12 +384,18 @@ func (c *crew) touch(t device.Touch) {
 		c.mu.Unlock()
 		return
 	}
-	s := &step{act: tap, x: f.X, y: f.Y, long: now.Sub(f.began), seen: f.seen, halts: now.Sub(c.lastDrag) < 2*time.Second}
+	s := &step{what: "a tap", act: tap, x: f.X, y: f.Y, long: now.Sub(f.began), seen: f.seen, spot: f.spot, halts: now.Sub(c.lastDrag) < 2*time.Second}
 	if last := c.lastTap; last != nil && now.Sub(last.at) < doubleTap && math.Hypot(last.x-f.X, last.y-f.Y) < .03 {
 		s.again = true
 	}
 	s.at = now
 	c.lastTap = s
+	if f.seen == nil {
+		c.pass(s)
+		c.done()
+		c.mu.Unlock()
+		return
+	}
 	c.mu.Unlock()
 
 	// The tap may change the screen, so it waits until the screen has been seen.
@@ -335,6 +413,7 @@ func (c *crew) touch(t device.Touch) {
 
 // pass gives a step to every phone of the crew. Call it with the lock held.
 func (c *crew) pass(s *step) {
+	c.glide = nil
 	s.number = c.inputs + 1
 	if s.at.IsZero() {
 		s.at = time.Now()
@@ -355,7 +434,18 @@ func (c *crew) pass(s *step) {
 // done counts what was done. Call it with the lock held.
 func (c *crew) done() {
 	c.inputs++
+	c.lastUse = time.Now()
+	c.stirred()
 	c.poked()
+}
+
+// stirred lets the page know that the others have something to do now. Call it
+// with the lock held.
+func (c *crew) stirred() {
+	if !c.stir {
+		c.stir = true
+		c.live.s.news.happened()
+	}
 }
 
 // typed passes on text, or a key that isn't text.
@@ -440,6 +530,13 @@ func (l *Live) fresh(phones []*Phone, what string, is Step, open func(ctx contex
 
 // watch looks at the leader when it comes to rest, and lets the others compare.
 func (c *crew) watch() {
+	if t := c.live.tabOf(c.ctx, c.name); t != nil {
+		c.mu.Lock()
+		c.tab = t
+		c.mu.Unlock()
+		t.hear(c.heard)
+		defer t.hear(nil)
+	}
 	for {
 		select {
 		case <-c.ctx.Done():
@@ -452,7 +549,7 @@ func (c *crew) watch() {
 		}
 		c.mu.Lock()
 		if v.after == c.inputs && c.finger == nil {
-			c.now, c.lastDrag = v, time.Time{}
+			c.now, c.lastDrag, c.stir, c.glide = v, time.Time{}, false, nil
 			for _, f := range c.followers {
 				f.add(&step{number: c.inputs, what: "comparing", act: compare, seen: seen(v), spare: true})
 			}
@@ -471,7 +568,10 @@ func (c *crew) again(ctx context.Context, number int) (*view, error) {
 	if !idle() {
 		return nil, nil
 	}
-	v, err := c.live.look(ctx, c.name, true)
+	c.mu.Lock()
+	direct := c.direct()
+	c.mu.Unlock()
+	v, err := c.live.look(ctx, c.name, !direct)
 	if err != nil || !idle() {
 		return nil, ctx.Err() // it may only be busy
 	}
@@ -488,6 +588,12 @@ func seen(v *view) *sight {
 // settle waits until the leader's screen stays the same. A page that never rests
 // is taken as it is after a while.
 func (c *crew) settle() (last *view) {
+	c.mu.Lock()
+	direct := c.direct()
+	c.mu.Unlock()
+	if direct {
+		return c.webSettle()
+	}
 	for range 8 {
 		select {
 		case <-c.ctx.Done():
@@ -528,6 +634,7 @@ type CrewState struct {
 	Leader  string            `json:"leader"`
 	Phones  []string          `json:"phones"`
 	Behind  map[string]string `json:"behind"`  // phone, and why
+	Coming  []string          `json:"coming"`  // still doing it, or not yet known to show the same
 	CanRedo bool              `json:"canRedo"` // there is a beginning to go back to
 }
 
@@ -537,12 +644,14 @@ func (l *Live) state() []CrewState {
 	out := []CrewState{}
 	for _, c := range l.crews {
 		c.mu.Lock()
-		st := CrewState{Leader: c.name, Phones: []string{}, Behind: map[string]string{}, CanRedo: len(c.story) > 0}
+		st := CrewState{Leader: c.name, Phones: []string{}, Behind: map[string]string{}, Coming: []string{}, CanRedo: len(c.story) > 0}
 		for _, f := range c.followers {
 			f.mu.Lock()
 			st.Phones = append(st.Phones, f.name)
 			if f.note != "" {
 				st.Behind[f.name] = f.note
+			} else if c.stir || f.sure < c.inputs || slices.ContainsFunc(f.steps, func(s *step) bool { return !s.spare }) {
+				st.Coming = append(st.Coming, f.name)
 			}
 			f.mu.Unlock()
 		}

@@ -468,3 +468,18 @@ func TestSlowPhoneComesBack(t *testing.T) {
 		t.Errorf("the next tap took %s", took)
 	}
 }
+
+// A mouse wheel moves a browser phone, and a finger does it on the others.
+func TestWheelMovesOtherPhones(t *testing.T) {
+	d, toys := newCrew(t, 3, nil)
+	c := d.s.live.crewOf("guards-1")
+	for range 10 {
+		toys[0].set(func() { toys[0].scrolled += .06 * toyH })
+		c.turned(.06)
+		time.Sleep(20 * time.Millisecond)
+	}
+	d.hand().until("all are at the same place", 15*time.Second, every(toys, func(p *toy) bool {
+		_, at, _ := p.get()
+		return math.Abs(at-.6*toyH) < 4
+	}))
+}

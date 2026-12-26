@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -33,8 +34,10 @@ type tab struct {
 	agent    string
 	place    *Place
 	shift    bool                 // held down
-	watchers map[chan []byte]bool // who gets moving pictures
+	watchers map[chan []byte]bool // who gets moving pictures, and whether small ones do
 	switched chan struct{}        // closed when another page came on the screen
+	worlds   map[string]int       // of each session, where the helper lives, see webHelper
+	hears    func(pageNews)       // who is told what happens on the page
 }
 
 type answer struct {
@@ -51,7 +54,7 @@ func openTab(ctx context.Context, endpoint, home string) (*tab, error) {
 		return nil, err
 	}
 	ws.SetReadLimit(64 << 20) // pictures come this way
-	t := &tab{ws: ws, home: home, ended: make(chan struct{}), waiting: map[int]chan answer{}, watchers: map[chan []byte]bool{}, switched: make(chan struct{})}
+	t := &tab{ws: ws, home: home, ended: make(chan struct{}), waiting: map[int]chan answer{}, watchers: map[chan []byte]bool{}, switched: make(chan struct{}), worlds: map[string]int{}}
 	go t.listen()
 	var v struct{ Product string }
 	err = t.browser(ctx, "Browser.getVersion", nil, &v)
@@ -231,10 +234,18 @@ func (t *tab) news(method, session string, params json.RawMessage) {
 			}
 			w <- f.Data
 		}
+		small := !t.large()
 		t.mu.Unlock()
 		background(func(ctx context.Context) {
+			if small { // the next one comes only after the answer
+				pause(ctx, smallEvery)
+			}
 			t.send(ctx, session, "Page.screencastFrameAck", fields{"sessionId": f.SessionID}, nil)
 		})
+	case "Runtime.bindingCalled":
+		t.told(session, params)
+	case "Page.frameNavigated":
+		background(func(ctx context.Context) { t.helpAgain(ctx, session, params) })
 	case "Page.javascriptDialogOpening": // a question of the page: nobody could press a button on it
 		background(func(ctx context.Context) {
 			t.send(ctx, session, "Page.handleJavaScriptDialog", fields{"accept": true}, nil)
@@ -292,6 +303,9 @@ func (t *tab) show(ctx context.Context, target string) error {
 			return err
 		}
 	}
+	if err := t.help(ctx, a.SessionID); err != nil {
+		return err
+	}
 	if place != nil {
 		if err := t.send(ctx, a.SessionID, "Emulation.setGeolocationOverride", place.args(), nil); err != nil {
 			return err
@@ -310,29 +324,55 @@ func (t *tab) show(ctx context.Context, target string) error {
 	return nil
 }
 
+// smallEvery is the least time between two small pictures of a phone. Ten of
+// them move together, so each one gets by with fewer.
+const smallEvery = 80 * time.Millisecond
+
+// large tells whether somebody wants to see every detail. Call it with the lock
+// held.
+func (t *tab) large() bool {
+	for _, small := range t.watchers {
+		if !small {
+			return true
+		}
+	}
+	return false
+}
+
+// film starts moving pictures, or starts them anew: then the first one comes at
+// once.
 func (t *tab) film(ctx context.Context) error {
-	return t.page(ctx, "Page.startScreencast", fields{"format": "jpeg", "quality": 80, "maxWidth": webWidth * webSharp, "maxHeight": webHeight * webSharp}, nil)
+	t.mu.Lock()
+	quality, wide := 60, thumbWidth
+	if t.large() {
+		quality, wide = 80, webWidth*webSharp
+	}
+	t.mu.Unlock()
+	t.page(ctx, "Page.stopScreencast", nil, nil)
+	return t.page(ctx, "Page.startScreencast", fields{"format": "jpeg", "quality": quality, "maxWidth": wide, "maxHeight": 3 * wide}, nil)
 }
 
 // watch gives moving pictures, as JPEG files, until stop is called. Pictures
 // come only when something moves.
-func (t *tab) watch(ctx context.Context) (pictures <-chan []byte, stop func(), err error) {
+func (t *tab) watch(ctx context.Context, small bool) (pictures <-chan []byte, stop func(), err error) {
 	w := make(chan []byte, 1)
 	t.mu.Lock()
-	t.watchers[w] = true
+	t.watchers[w] = small
 	t.mu.Unlock()
 	stop = sync.OnceFunc(func() {
 		t.mu.Lock()
+		before := t.large()
 		delete(t.watchers, w)
-		none := len(t.watchers) == 0
+		none, less := len(t.watchers) == 0, before && !t.large()
 		t.mu.Unlock()
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
 		if none {
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
 			t.page(ctx, "Page.stopScreencast", nil, nil)
+		} else if less {
+			t.film(ctx)
 		}
 	})
-	t.page(ctx, "Page.stopScreencast", nil, nil) // starting again sends the first picture at once
 	if err := t.film(ctx); err != nil {
 		stop()
 		return nil, nil, err
@@ -368,15 +408,25 @@ func (t *tab) loaded(ctx context.Context) error {
 
 // run lets the page work something out.
 func (t *tab) run(ctx context.Context, script string, out any) error {
+	t.mu.Lock()
+	session := t.session
+	t.mu.Unlock()
+	return t.evaluate(ctx, session, fields{"expression": script, "returnByValue": true}, out)
+}
+
+func (t *tab) evaluate(ctx context.Context, session string, params fields, out any) error {
 	var r struct {
 		Result           struct{ Value json.RawMessage }
-		ExceptionDetails *struct{ Text string }
+		ExceptionDetails *struct {
+			Text      string
+			Exception struct{ Description string }
+		}
 	}
-	if err := t.page(ctx, "Runtime.evaluate", fields{"expression": script, "returnByValue": true}, &r); err != nil {
+	if err := t.send(ctx, session, "Runtime.evaluate", params, &r); err != nil {
 		return err
 	}
 	if r.ExceptionDetails != nil {
-		return errors.New("the page says: " + r.ExceptionDetails.Text)
+		return errors.New("the page says: " + cmp.Or(r.ExceptionDetails.Exception.Description, r.ExceptionDetails.Text))
 	}
 	if out == nil || len(r.Result.Value) == 0 {
 		return nil
@@ -431,6 +481,12 @@ func (t *tab) touch(ctx context.Context, at device.Touch) error {
 	return t.page(ctx, "Input.dispatchTouchEvent", fields{"type": kind, "touchPoints": points}, nil)
 }
 
+// wheel turns the mouse wheel over a point. A finger would do as well, but it
+// also moves the slider it happens to start on.
+func (t *tab) wheel(ctx context.Context, at device.Touch, dx, dy float64) error {
+	return t.page(ctx, "Input.dispatchMouseEvent", fields{"type": "mouseWheel", "x": at.X * webWidth, "y": at.Y * webHeight, "deltaX": dx * webWidth, "deltaY": dy * webHeight}, nil)
+}
+
 // webKeys are the keys that do something other than writing a letter.
 var webKeys = map[string]int{"Backspace": 8, "Tab": 9, "Enter": 13, "Escape": 27, "Delete": 46,
 	"ArrowLeft": 37, "ArrowUp": 38, "ArrowRight": 39, "ArrowDown": 40, "Home": 36, "End": 35}
@@ -450,7 +506,7 @@ func (t *tab) key(ctx context.Context, k device.Key) error {
 		if text == "" || !k.Down {
 			return nil
 		}
-		return t.page(ctx, "Input.insertText", fields{"text": text}, nil)
+		return t.insert(ctx, text)
 	}
 	params := fields{"type": "keyUp", "key": k.Code, "code": k.Code, "windowsVirtualKeyCode": number}
 	if k.Down {
@@ -462,13 +518,33 @@ func (t *tab) key(ctx context.Context, k device.Key) error {
 	return t.page(ctx, "Input.dispatchKeyEvent", params, nil)
 }
 
+// insert puts text into the selected field. Dates and times are typed key by key,
+// as the browser wants it, unless they are complete, like 2026-12-31 or 07:30.
+func (t *tab) insert(ctx context.Context, text string) error {
+	var timely, done bool
+	if t.ask(ctx, "phonecrew.timely()", &timely) != nil || !timely {
+		return t.page(ctx, "Input.insertText", fields{"text": text}, nil)
+	}
+	if len(text) > 1 {
+		if err := t.ask(ctx, "phonecrew.fill("+inWords(text)+")", &done); err != nil || done {
+			return err
+		}
+	}
+	for _, r := range text {
+		if err := t.page(ctx, "Input.dispatchKeyEvent", fields{"type": "keyDown", "text": string(r), "key": string(r)}, nil); err != nil {
+			return err
+		}
+		if err := t.page(ctx, "Input.dispatchKeyEvent", fields{"type": "keyUp", "key": string(r)}, nil); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // webThings lists what a person sees on a page: things to press, fields and
 // texts, with their places as parts of the screen.
 const webThings = `(() => {
-	const W = innerWidth, H = innerHeight, out = [], skip = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'HEAD', 'svg']);
-	const words = s => (s || '').replace(/\s+/g, ' ').trim().slice(0, 200);
-	const label = e => words(e.getAttribute('aria-label') || (e.getAttribute('aria-labelledby') || '').split(' ').map(i => document.getElementById(i)?.textContent).join(' ') ||
-		(e.labels && e.labels[0]?.textContent) || e.getAttribute('placeholder') || (/^(submit|button|reset)$/.test(e.type) && e.tagName === 'INPUT' ? e.value : '') || e.innerText || e.getAttribute('alt') || e.title || e.name);
+	const W = innerWidth, H = innerHeight, out = [], skip = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'HEAD', 'svg']);` + webWords + `
 	const add = (type, e, r, text, more) => out.push({ type, label: text, id: e.id || e.getAttribute('data-testid') || '', value: '', enabled: !e.disabled && e.getAttribute('aria-disabled') !== 'true',
 		frame: { x: r.left / W, y: r.top / H, w: r.width / W, h: r.height / H }, ...more });
 	const walk = root => {
@@ -494,7 +570,8 @@ const webThings = `(() => {
 			if (e.shadowRoot) walk(e.shadowRoot);
 		}
 	};
-	if (document.body) walk(document.body);
+	const list = document.querySelector('phonecrew-list')?.shadowRoot; // it covers the rest
+	if (list ?? document.body) walk(list ?? document.body);
 	return out.slice(0, 600);
 })()`
 
@@ -547,7 +624,7 @@ func (w *webSession) Type(ctx context.Context, text string) error {
 			return err
 		}
 	}
-	return w.page(ctx, "Input.insertText", fields{"text": text}, nil)
+	return w.insert(ctx, text)
 }
 func (w *webSession) Key(ctx context.Context, k device.Key) error { return w.key(ctx, k) }
 func (w *webSession) Screenshot(ctx context.Context) ([]byte, error) {
