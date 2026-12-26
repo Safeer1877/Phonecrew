@@ -346,18 +346,18 @@ func (d *emulatorDevice) booted(ctx context.Context, name string, port int, exit
 	return waitFor(ctx, "starting Android", bootLimit, func() (bool, error) {
 		select {
 		case <-exited:
-			return false, &closedError{emulatorProblem(d.logFile(name)), d.logFile(name)}
+			return false, &closedError{"the emulator", emulatorProblem(d.logFile(name)), d.logFile(name)}
 		default:
 			return adbReady(ctx, emulatorSerial(port)), nil
 		}
 	})
 }
 
-// closedError tells that an emulator closed before Android had started.
-type closedError struct{ problem, log string }
+// closedError tells that an emulator or a browser closed while its phone started.
+type closedError struct{ who, problem, log string }
 
 func (e *closedError) Error() string {
-	return fmt.Sprintf("the emulator closed while starting: %s (more in %s)", e.problem, e.log)
+	return fmt.Sprintf("%s closed while starting: %s (more in %s)", e.who, e.problem, e.log)
 }
 
 // emulatorProblem finds the first complaint in an emulator's log, or its last line.

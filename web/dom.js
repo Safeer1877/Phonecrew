@@ -34,13 +34,14 @@ export function icon(name) {
 }
 
 let toastTimer;
-// toast says something for a moment. With undo, there is a button to take it back.
-export function toast(text, undo) {
+// toast says something for a moment. With undo, there is a button to take it back,
+// or to do something else that the word says.
+export function toast(text, undo, word = 'Undo') {
   const box = $('#toast');
-  box.replaceChildren(...[h('span', {}, text), undo && h('button', { type: 'button', onclick: () => { box.hidden = true; act(undo)(); } }, 'Undo')].filter(Boolean));
+  box.replaceChildren(...[h('span', {}, text), undo && h('button', { type: 'button', onclick: () => { box.hidden = true; act(undo)(); } }, word)].filter(Boolean));
   box.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { box.hidden = true; }, (undo ? 8000 : 3000) + text.length * 45);
+  toastTimer = setTimeout(() => { box.hidden = true; }, Math.min(10000, (undo ? 8000 : 3000) + text.length * 45));
 }
 
 // act runs something a button asked for and shows what went wrong, if anything.

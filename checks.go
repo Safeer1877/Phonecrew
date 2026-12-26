@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -95,15 +94,6 @@ func readable(things []device.Element) []device.Element {
 
 /* Signing in. */
 
-var (
-	passwordRE = regexp.MustCompile(`(?i)pass(word|code)?\b|\bpin\b|kennwort|contrase|mot de passe`)
-	searchRE   = regexp.MustCompile(`(?i)search|filter|find|look up`)
-	userRE     = regexp.MustCompile(`(?i)user|e-?mail|login|phone|mobile|account|employee|staff|\bid\b`)
-	submitRE   = regexp.MustCompile(`(?i)^(sign ?in|log ?in|continue|next|submit|enter|go|let'?s go|start|sign ?in with (email|password)|continue with email)$`)
-	enterRE    = regexp.MustCompile(`(?i)^(sign ?in|log ?in|i (already )?have an account|already have an account.*|sign ?in with (email|password)|continue with email)$`)
-	wrongRE    = regexp.MustCompile(`(?i)incorrect|invalid|wrong|not match|doesn'?t match|no account|not found|failed|error|locked|too many|try again|required|expired|denied`)
-)
-
 func isField(e device.Element) bool {
 	t := strings.ToLower(e.Type)
 	return e.Secure || strings.Contains(t, "field") || strings.Contains(t, "edittext")
@@ -114,19 +104,19 @@ func isField(e device.Element) bool {
 func loginFields(things []device.Element) (user, password *device.Element) {
 	var fields []*device.Element
 	for i, e := range things {
-		if isField(e) && e.Enabled && onScreen(e.Frame) && !searchRE.MatchString(e.Label) {
+		if isField(e) && e.Enabled && onScreen(e.Frame) && !searchWords.in(e.Label) {
 			fields = append(fields, &things[i])
 		}
 	}
 	name := func(e *device.Element) string { return e.Label + " " + e.ID }
 	for _, e := range fields {
-		if e.Secure || strings.Contains(strings.ToLower(e.Type), "secure") || passwordRE.MatchString(name(e)) {
+		if e.Secure || strings.Contains(strings.ToLower(e.Type), "secure") || passwordWords.in(name(e)) {
 			password = e
 			break
 		}
 	}
 	for _, e := range fields {
-		if e != password && userRE.MatchString(name(e)) {
+		if e != password && userWords.in(name(e)) {
 			return e, password
 		}
 	}
@@ -144,9 +134,9 @@ func pressable(e device.Element) bool {
 	return e.Enabled && onScreen(e.Frame) && !isField(e) && !strings.HasSuffix(e.Type, "StaticText") && e.Type != "Text" && e.Frame.W*e.Frame.H < .3
 }
 
-func matching(things []device.Element, re *regexp.Regexp) *device.Element {
+func matching(things []device.Element, w words) *device.Element {
 	for i, e := range things {
-		if pressable(e) && re.MatchString(strings.TrimSpace(e.Label)) {
+		if pressable(e) && w.in(e.Label) {
 			return &things[i]
 		}
 	}
@@ -170,17 +160,18 @@ func (h *tester) signIn(ctx context.Context) error {
 // enter signs in, and tells whether that was needed.
 func (h *tester) enter(ctx context.Context) (needed bool, err error) {
 	var user, password, door *device.Element
-	settled, before := 0, ""
+	settled, before, empty := 0, "", true
 	_, err = h.wait(ctx, 25*time.Second, func(t []device.Element) bool {
+		empty = len(readable(t)) == 0
 		user, password = loginFields(t)
-		door = matching(t, enterRE)
-		if password != nil || door != nil || user != nil && matching(t, submitRE) != nil {
+		door = matching(t, enterWords)
+		if password != nil || door != nil || user != nil && matching(t, submitWords) != nil {
 			return true
 		}
 		user = nil // a field for something else
 		// No sign-in to be seen, but it may still be loading.
 		now := key(t)
-		if now == before && len(readable(t)) > 0 {
+		if now == before && !empty {
 			settled++
 		} else {
 			settled = 0
@@ -193,6 +184,9 @@ func (h *tester) enter(ctx context.Context) (needed bool, err error) {
 	}
 	if user == nil && password == nil {
 		if door == nil {
+			if empty {
+				return false, errors.New("nothing readable came up")
+			}
 			return false, nil
 		}
 		// A welcome screen, with the sign-in behind a button. But many apps have a
@@ -245,7 +239,9 @@ func (h *tester) enter(ctx context.Context) (needed bool, err error) {
 	}
 	var said []string // what was there before is no answer to this login
 	if things, err := h.things(ctx); err == nil {
-		said = append(said, complaint(things))
+		for _, e := range readable(things) {
+			said = append(said, e.Label)
+		}
 	}
 	if err := h.submit(ctx, password); err != nil {
 		return true, err
@@ -267,7 +263,18 @@ func (h *tester) enter(ctx context.Context) (needed bool, err error) {
 		return true, err
 	}
 	if !gone || refusals >= 8 {
-		return true, h.do(ctx, "Check the login", func(func(x, y float64)) error { return h.refused(ctx, "still on the sign-in screen after 30 seconds") })
+		return true, h.do(ctx, "Check the login", func(func(x, y float64)) error {
+			still := "still on the sign-in screen after 30 seconds"
+			if things, err := h.things(ctx); err == nil {
+				for _, e := range readable(things) { // in the app's own language
+					if !isField(e) && !pressable(e) && !slices.Contains(said, e.Label) {
+						still += ", which now says: " + cut(h.p.hide(e.Label), 160)
+						break
+					}
+				}
+			}
+			return h.refused(ctx, still)
+		})
 	}
 	return true, nil
 }
@@ -345,7 +352,7 @@ func (h *tester) submit(ctx context.Context, field *device.Element) error {
 		_, err := h.wait(ctx, 3*time.Second, func(t []device.Element) bool {
 			button = nil
 			for i, e := range t {
-				if !pressable(e) || !submitRE.MatchString(strings.TrimSpace(e.Label)) {
+				if !pressable(e) || !submitWords.in(e.Label) {
 					continue
 				}
 				below := func(b *device.Element) float64 {
@@ -388,7 +395,7 @@ func (h *tester) refused(ctx context.Context, otherwise string) error {
 
 func complaint(things []device.Element) string {
 	for _, e := range readable(things) {
-		if !isField(e) && !(pressable(e) && strings.HasSuffix(e.Type, "Button")) && wrongRE.MatchString(e.Label) {
+		if !isField(e) && !(pressable(e) && strings.HasSuffix(e.Type, "Button")) && wrongWords.in(e.Label) {
 			return e.Label
 		}
 	}
@@ -427,10 +434,6 @@ var (
 	walkMinutes = 6 * time.Minute
 	fromScreen  = 6 // different things to press on one screen
 )
-
-// Words on buttons that a walk stays away from: what they do can't be taken back,
-// or reaches other people.
-var carefulRE = regexp.MustCompile(`(?i)\b(sign ?out|log ?out|log ?off|sign ?up|register|delete|remove|erase|reset|clear|deactivate|unsubscribe|cancel|pay|buy|order|purchase|checkout|subscribe|upgrade|donate|submit|send|post|publish|share|invite|call|dial|sms|email|approve|reject|decline|accept|confirm|book|apply|save|upload|sos|panic|alarm|emergency|report|clock|check ?in|check ?out|start|stop|end|call off|download|google|apple|facebook|install)\b`)
 
 // key tells one screen from another by the names on it. Numbers and times change
 // all by themselves, so they don't count.
@@ -522,7 +525,7 @@ func (h *tester) next(things []device.Element, pressed map[string]bool) *device.
 	var list []*device.Element
 	for i, e := range things {
 		name := plainWords(e.Label)
-		if name == "" || len([]rune(name)) > 60 || !pressable(e) || pressed[name] || carefulRE.MatchString(name) || name == "back" {
+		if name == "" || len([]rune(name)) > 60 || !pressable(e) || pressed[name] || carefulWords.in(name) || name == "back" {
 			continue
 		}
 		if e.Type == "Switch" || strings.HasSuffix(e.Type, "Switch") || strings.HasSuffix(e.Type, "CheckBox") || strings.HasSuffix(e.Type, "Image") {
@@ -548,7 +551,7 @@ func (h *tester) back(ctx context.Context, now []device.Element) error {
 	x, y, press := nowhere, nowhere, func() error { return h.sess.Press(ctx, device.Back) }
 	if h.p.Platform == "ios" { // no button for it: the arrow at the top left
 		i := slices.IndexFunc(now, func(e device.Element) bool {
-			return pressable(e) && e.Frame.Y < .14 && e.Frame.X < .15 && !carefulRE.MatchString(e.Label)
+			return pressable(e) && e.Frame.Y < .14 && e.Frame.X < .15 && !carefulWords.in(e.Label)
 		})
 		if i < 0 {
 			return device.ErrUnsupported

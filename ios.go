@@ -424,12 +424,13 @@ func (d *iosDevice) Stop(ctx context.Context, p *Phone) error {
 
 // Healthy makes sure that the app is still running.
 func (d *iosDevice) Healthy(ctx context.Context, p *Phone) error {
+	app := cmp.Or(p.App.ID, "com.apple.mobilesafari")
 	id, err := d.ID(ctx, p)
 	if err != nil {
 		return err
 	}
 	out, err := output(ctx, nil, "xcrun", "simctl", "spawn", id, "launchctl", "list")
-	if err == nil && strings.Contains(out, "UIKitApplication:") && !strings.Contains(out, "UIKitApplication:"+p.App.ID+"[") {
+	if err == nil && strings.Contains(out, "UIKitApplication:") && !strings.Contains(out, "UIKitApplication:"+app+"[") {
 		return errClosed
 	}
 	return ctx.Err() // when it can't be told, that is no fault of the app

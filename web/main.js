@@ -1,6 +1,6 @@
 // The frame around the pages: where to go, what is going on, and the keyboard.
 
-import { $, h, act, ask, button, icon, keys, many } from './dom.js';
+import { $, h, act, ask, button, icon, keys, many, toast } from './dom.js';
 import { state, api, here, lookHere, isOn, onNews, refresh, follow, leave } from './store.js';
 import { closePhone, checkPanel, onPanel, opened } from './panel.js';
 import { phonesPage, updatePhones, choose, chosen } from './phones.js';
@@ -29,11 +29,12 @@ let tab = 'phones';
 
 export function go(name, how) {
   tab = name;
+  if (name === 'results') $('#toast').hidden = true;
   $('main').className = '';
   $('main').scrollTop = 0;
   const pages = { phones: () => state.ready ? phonesPage(go) : welcomePage(), activity: activityPage, speed: speedPage, ai: connectPage, computers: computersPage,
     team: () => load().then(() => teamPage(how)), app: () => load().then(appPage), settings: () => load().catch(() => {}).then(settingsPage),
-    tests: () => load().then(() => how?.steps ? openScript(null, how.steps) : how?.add ? openScript() : how?.times ? openTimes() : testsPage()), results: () => how?.id ? showResult(how.id) : resultsPage() };
+    tests: () => load().then(() => how?.steps ? openScript(null, how.steps, how.from) : how?.add ? openScript() : how?.times ? openTimes() : testsPage()), results: () => how?.id ? showResult(how.id) : resultsPage() };
   Promise.resolve(pages[name]()).catch(e => $('main').replaceChildren(h('p', {}, e.message)));
   drawSide();
 }
@@ -55,8 +56,20 @@ function drawSide() {
   ]).filter(Boolean));
 }
 
+// tellEnds says how a job ended, wherever the person is by now.
+let lastEnd = null;
+function tellEnds() {
+  const newest = Math.max(0, ...state.past.map(j => j.id)), fresh = lastEnd === null ? [] : state.past.filter(j => j.id > lastEnd && j.result !== 'stopped');
+  lastEnd = Math.max(lastEnd ?? 0, newest);
+  const j = fresh.find(j => j.result === 'failed') ?? fresh.find(j => j.run);
+  if (!j || ['activity', 'results', 'speed'].includes(tab)) return;
+  const why = j.news.replace(/^Problem: /, ''), see = () => j.run ? go('results', { id: j.run }) : go('activity');
+  toast(j.result === 'failed' ? `${j.name}: ${why}` : `${j.name}: passed`, see, 'Show');
+}
+
 let wasReady = null, fetching = false;
 function update() {
+  tellEnds();
   if (wasReady !== null && wasReady !== state.ready && tab === 'phones') go('phones');
   wasReady = state.ready;
   $('#problem').hidden = !state.problem;
@@ -106,6 +119,9 @@ $('#quit').addEventListener('click', act(async () => {
   closePhone();
   document.body.replaceChildren(h('main', { style: 'grid-column:1/-1' }, h('div', { className: 'hello' }, h('h1', {}, 'Phonecrew is closed'), h('p', {}, here.far ? `You can close this tab. The phones on ${here.far.name} go on as they are.` : 'You can close this tab. Open Phonecrew again to go on.'))));
 }));
+
+// A file dropped beside its place would open instead of this page.
+for (const type of ['dragover', 'drop']) document.addEventListener(type, e => { if (!e.defaultPrevented) { e.preventDefault(); if (type === 'dragover') e.dataTransfer.dropEffect = 'none'; } });
 
 document.addEventListener('keydown', e => {
   const typing = e.target.closest?.('input:not([type=checkbox]), select, textarea, dialog');

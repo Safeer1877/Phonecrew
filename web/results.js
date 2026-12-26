@@ -54,7 +54,7 @@ function when(t) {
 }
 function counted(r) {
   const c = r.count, total = Object.values(c).reduce((a, b) => a + b, 0);
-  return r.result === 'running' ? `${(c.passed ?? 0) + (c.failed ?? 0)} of ${total} done` : c.failed ? `${c.failed} of ${total} failed` : r.result === 'stopped' ? 'Stopped' : total === 1 ? 'Passed' : `All ${total} passed`;
+  return r.result === 'running' ? `${(c.passed ?? 0) + (c.failed ?? 0)} of ${total} done` : c.failed ? `${c.failed} of ${total} failed` : r.result === 'failed' ? 'Failed' : r.result === 'stopped' ? 'Stopped' : total === 1 ? 'Passed' : `All ${total} passed`;
 }
 const took = s => s < 60 ? (s < 10 ? s.toFixed(1) : Math.round(s)) + ' s' : `${Math.floor(s / 60)} min ${Math.round(s % 60)} s`;
 const mark = r => r === 'running' ? h('i', { className: 'spin' }) : h('span', { className: r }, SIGN[r] ? icon(SIGN[r]) : '');

@@ -116,22 +116,11 @@ func (d *webDevice) tab(ctx context.Context, p *Phone) (*tab, error) {
 func (d *webDevice) start(p *Phone) string {
 	switch {
 	case p.App.ID != "":
-		return d.own(p, p.App.ID)
+		return d.c.own(p, p.App.ID)
 	case p.Port != 0:
 		return p.BackendURL() + "/"
 	}
 	return "about:blank"
-}
-
-// own turns the backend's address into the phone's own way to it.
-func (d *webDevice) own(p *Phone, link string) string {
-	if p.Port == 0 {
-		return link
-	}
-	if rest, same := strings.CutPrefix(link, strings.TrimSuffix(d.c.Backend, "/")); same && (rest == "" || strings.ContainsAny(rest[:1], "/?#")) {
-		return p.BackendURL() + rest
-	}
-	return link
 }
 
 func (d *webDevice) Up(ctx context.Context, p *Phone) error {
@@ -195,7 +184,7 @@ func (d *webDevice) Up(ctx context.Context, p *Phone) error {
 	err = waitFor(ctx, "starting the browser", 40*time.Second, func() (bool, error) {
 		select {
 		case <-gone:
-			return false, &closedError{emulatorProblem(logFile), logFile}
+			return false, &closedError{"the browser", browserProblem(logFile), logFile}
 		default:
 		}
 		t, err = webTab(ctx, dir, d.start(p))
@@ -215,6 +204,24 @@ func (d *webDevice) Up(ctx context.Context, p *Phone) error {
 		}
 	}
 	return t.single(ctx) // a page of last time may have come late
+}
+
+// browserProblem says why a browser closed, and what to do about what happens on
+// servers and fresh Linux computers.
+func browserProblem(logFile string) string {
+	data, _ := os.ReadFile(logFile)
+	said := string(data)
+	switch {
+	case strings.Contains(said, "no-sandbox is not supported"), strings.Contains(said, "--no-sandbox") && os.Geteuid() == 0:
+		return "browsers refuse to run for the user root. Start Phonecrew as an ordinary user"
+	case strings.Contains(said, "No usable sandbox"):
+		return "this Linux keeps programs outside its own packages from protecting themselves. Install Google Chrome or Chromium as a package, then try again"
+	case strings.Contains(said, "error while loading shared libraries"):
+		_, lib, _ := strings.Cut(said, "error while loading shared libraries: ")
+		lib, _, _ = strings.Cut(lib, ":")
+		return "the browser needs " + lib + ", which this computer lacks. Installing Google Chrome or Chromium as a package brings everything it needs"
+	}
+	return emulatorProblem(logFile)
 }
 
 // keepSessions tells the browser to go on where it was. Without that it forgets
@@ -271,7 +278,7 @@ func (d *webDevice) OpenURL(ctx context.Context, p *Phone, link string) error {
 	if err != nil {
 		return err
 	}
-	return t.open(ctx, d.own(p, link))
+	return t.open(ctx, d.c.own(p, link))
 }
 
 // Forget signs the phone out of everything.
