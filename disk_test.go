@@ -7,7 +7,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"testing"
 )
 
@@ -68,7 +67,7 @@ func TestAndroidPhonesKeepWhatIsOnThem(t *testing.T) {
 	// The computer stops without warning.
 	for _, p := range r.c.phones {
 		n, _ := d.note(r.c.deviceName(p))
-		syscall.Kill(n.pid, syscall.SIGKILL)
+		endNow(n.pid)
 		r.must(os.Remove(filepath.Join(r.state, "android", emulatorSerial(n.port))))
 	}
 	r.again(func(c *Config) { c.Android.MemoryMB = 2048 }) // and a new version wants more memory

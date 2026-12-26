@@ -36,13 +36,13 @@ func (l *Live) film(w http.ResponseWriter, r *http.Request) {
 	defer ws.CloseNow()
 	ctx, cancel := context.WithCancel(l.s.base)
 	defer cancel()
-	pictures, stop, err := web.watch(ctx, false)
+	pictures, look, stop, err := web.watch(ctx, 0)
 	if err != nil {
 		ws.Close(websocket.StatusInternalError, "no picture")
 		return
 	}
 	defer stop()
-	did := make(chan deed, 1000)
+	drawn, did := make(chan struct{}, mostOnTheWay), make(chan deed, 1000)
 	go func() {
 		defer cancel()
 		defer close(did)
@@ -50,6 +50,13 @@ func (l *Live) film(w http.ResponseWriter, r *http.Request) {
 			_, data, err := ws.Read(ctx)
 			if err != nil {
 				return
+			}
+			if string(data) == pictureDrawn {
+				select {
+				case drawn <- struct{}{}:
+				default: // more than were sent
+				}
+				continue
 			}
 			var d deed
 			if json.Unmarshal(data, &d) == nil {
@@ -64,15 +71,49 @@ func (l *Live) film(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}()
+	// While something moves, the pictures are as good as the network lets them
+	// be. Once it rests, one good picture follows, because now somebody may read.
+	// On this computer itself no network is in the way.
+	way, shown, moving := newPace(), 0, 0
+	afar := fromAfar(r.Context())
+	rest, again := time.NewTimer(time.Hour), time.NewTimer(time.Hour)
+	defer rest.Stop()
+	defer again.Stop()
+	var last time.Time
+	show := func(level int) {
+		if level != shown {
+			shown, moving = level, 0
+			look(level)
+		}
+	}
 	for {
+		next := pictures
+		if ok, wait := way.may(time.Now()); !ok {
+			next = nil // meanwhile only the newest one is kept
+			again.Reset(wait)
+		}
 		select {
 		case <-ctx.Done():
 			return
+		case <-again.C:
+		case <-drawn:
+			way.arrived(time.Now())
+			if afar && moving >= 4 {
+				show(way.level)
+			}
+		case <-rest.C:
+			show(0)
 		case <-web.ended: // it was switched off
 			ws.Close(websocket.StatusGoingAway, "off")
 			return
-		case picture := <-pictures:
-			// A page that can't keep up gets fewer pictures, not older ones.
+		case picture := <-next:
+			now := time.Now()
+			if moving++; now.Sub(last) > 200*time.Millisecond {
+				moving = 1 // a blinking cursor is no movement
+			}
+			last = now
+			way.went(now)
+			rest.Reset(400 * time.Millisecond)
 			late, done := context.WithTimeout(ctx, 10*time.Second)
 			err := ws.Write(late, websocket.MessageBinary, picture)
 			done()
@@ -82,6 +123,9 @@ func (l *Live) film(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 }
+
+// pictureDrawn is what the page says after each picture.
+const pictureDrawn = `{"drawn":true}`
 
 // A deed is one thing that the page says a hand did.
 type deed struct {
@@ -161,18 +205,41 @@ func (l *Live) floor(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer ws.CloseNow()
-	ctx, cancel := context.WithCancel(ws.CloseRead(l.s.base))
-	pictures, filming := make(chan []byte), map[string]context.CancelFunc{}
+	ctx, cancel := context.WithCancel(l.s.base)
+	pictures, drawn, filming := make(chan []byte), make(chan struct{}, mostOnTheWay), map[string]context.CancelFunc{}
 	var work sync.WaitGroup
 	defer work.Wait()
 	defer cancel()
-	work.Go(func() {
+	go func() {
 		defer cancel()
 		for {
+			if _, _, err := ws.Read(ctx); err != nil {
+				return
+			}
+			select { // all it ever says is that a picture is drawn
+			case drawn <- struct{}{}:
+			default:
+			}
+		}
+	}()
+	work.Go(func() {
+		defer cancel()
+		way, again := newPace(), time.NewTimer(time.Hour)
+		defer again.Stop()
+		for {
+			next := pictures
+			if ok, wait := way.may(time.Now()); !ok {
+				next = nil
+				again.Reset(wait)
+			}
 			select {
 			case <-ctx.Done():
 				return
-			case p := <-pictures:
+			case <-again.C:
+			case <-drawn:
+				way.arrived(time.Now())
+			case p := <-next:
+				way.went(time.Now())
 				late, done := context.WithTimeout(ctx, 10*time.Second)
 				err := ws.Write(late, websocket.MessageBinary, p)
 				done()
@@ -214,7 +281,7 @@ func (l *Live) small(ctx context.Context, name string, pictures chan<- []byte) {
 	if t == nil {
 		return
 	}
-	shots, stop, err := t.watch(ctx, true)
+	shots, _, stop, err := t.watch(ctx, thumbs)
 	if err != nil {
 		return
 	}

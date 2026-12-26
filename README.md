@@ -8,11 +8,12 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.2.2.dmg"><img src="docs/images/download.png" width="260" alt="Download for Mac"></a>
+  <a href="https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.3.0.dmg"><img src="docs/images/download.png" width="260" alt="Download for Mac"></a>
 </p>
 
 <p align="center">
-  <sub>Version 1.2.2, 82 MB. Needs a Mac with Apple silicon and macOS 15 or newer.</sub>
+  <sub>Version 1.3.0, 82 MB. Needs a Mac with Apple silicon and macOS 15 or newer.<br>
+  On a Windows or Linux laptop you can <a href="#use-it-from-another-computer">control the phones of your Mac</a>.</sub>
 </p>
 
 <p align="center">
@@ -80,7 +81,7 @@ Claude, ChatGPT and other AI apps can start, watch and use the phones.
 
 ## Get started
 
-1. **Install.** [Download Phonecrew](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.2.2.dmg), open the file, and drag Phonecrew onto
+1. **Install.** [Download Phonecrew](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.3.0.dmg), open the file, and drag Phonecrew onto
    the **Applications** folder.
 2. **Open.** Phonecrew appears in your browser.
 3. **Start.** Choose how many iPhones and Android phones you want, and press
@@ -175,6 +176,24 @@ White or black, or like your Mac. The side bar folds away with **⌘B**, **⌘K*
 any phone, script or page, and the **View** button sets the size of the phones and
 what stands under them.
 
+## Use it from another computer
+
+Let the Mac do the work, and use its phones from a Windows, Linux or Mac laptop in the
+same network or VPN. The laptop needs no Xcode and no Android Studio, only Phonecrew.
+
+1. On the Mac, go to **Computers**, switch it on, and press **Add a computer**.
+2. Open Phonecrew on the laptop, and type the code that the Mac shows.
+3. On the Mac, press **Allow**.
+
+**Get it for [Windows](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.3.0-windows.zip) or [Linux](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.3.0-linux.tar.gz)**, about 8 MB each. A Mac laptop uses the same app
+as the Mac. [Control your phones from another computer](docs/computers.md) tells what to
+expect, how it is protected, and what is not tried yet.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/computers-dark.png">
+  <img src="docs/images/computers-light.png" alt="The Computers page with the code for a laptop, and a laptop that is connected">
+</picture>
+
 ## Ask an AI to do it
 
 Connect Claude, Codex, ChatGPT or another AI app with the commands from the
@@ -198,6 +217,7 @@ The AI never sees the passwords. It can switch phones off, but not delete them.
 | **Staying signed in** | 🟡&nbsp;Partly | Browser phones: 30 were still signed in after being switched off and on. iPhones and Android phones keep their storage too, but this is not confirmed on a Mac yet. |
 | **Android** | 🟡&nbsp;Not&nbsp;yet | On that Mac, Google's emulator 37.1.11 freezes while starting. Google lists a fix for freezes at the start in 37.3.10, which has not been tried there yet. |
 | **10 to 15 phones** | 🟡&nbsp;Not&nbsp;yet | Never more than 5 real iPhones at once, and none with Android. |
+| **From another computer** | 🟡&nbsp;Not&nbsp;yet | Works between Phonecrews on one cloud computer, and the Windows program works in Wine, a stand-in for Windows. Not tried on a real Windows computer, over Wi-Fi, or with a real Mac. |
 | **Google sign-in, ChatGPT** | 🟡&nbsp;Not&nbsp;yet | Built, but nobody has tried them. |
 
 How many phones stay smooth depends on your Mac and your app. The **Speed test** tab
@@ -292,7 +312,8 @@ Your setup, logins, scripts and reports stay on your Mac, in the folder
 Phones keep their apps, accounts and data when you switch them off, quit, restart
 the Mac or update Phonecrew. Before a change that would make a phone new, Phonecrew
 asks you. The page
-works only on this Mac, and only with a secret key in its address. Nothing runs
+works only on this Mac, and only with a secret key in its address, unless you let
+another computer in on the **Computers** page. Nothing runs
 in the background after you press **Quit** with the phones switched off.
 
 **Settings** keeps the earlier setups, so you can go back to one.
@@ -324,6 +345,7 @@ an AI that you connect sees what is on the screens.
 | --- | --- |
 | [Prepare your app](docs/your-app.md) | Builds, separate IP addresses, signing in |
 | [Let an AI use the phones](docs/ai.md) | Claude, Codex and ChatGPT, and what an AI can do |
+| [Control your phones from another computer](docs/computers.md) | A Windows, Linux or Mac laptop as the control room of your Mac |
 | [Phonecrew in Terminal](docs/terminal.md) | Every command, and what scripts can use |
 | [All settings](fleet.example.yaml) | The setup file, with an explanation of each line |
 | [Android containers](docs/android-containers.md) | Android phones without Google services |
@@ -335,7 +357,8 @@ an AI that you connect sees what is on the screens.
 Download this repository (**Code, Download ZIP**), unpack it, and open
 **`Start Phonecrew.command`**. It downloads about 250 MB of tools, builds the
 program, and keeps everything, your setup too, inside that folder.
-`release/build.sh` makes the `.dmg` on a Linux computer.
+`release/build.sh` makes the `.dmg` on a Linux computer, and
+`release/build-laptops.sh` the programs for Windows and Linux laptops.
 
 </details>
 

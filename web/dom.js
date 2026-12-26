@@ -20,7 +20,7 @@ const SHAPES = {
   phones: 'M3 5.5h4v9H3zM13 5.5h4v9h-4zM7.5 2.5h5v15h-5z', scripts: 'M4 5h.01M4 10h.01M4 15h.01M8 5h9M8 10h9M8 15h6',
   activity: 'M2.5 10h3.2l2.3-6 4 12 2.3-6h3.2', team: 'M7.5 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM2 17c0-3 2.3-5 5.5-5s5.5 2 5.5 5M13.5 3.4a3 3 0 0 1 0 5.2M15.5 12.6c1.6.8 2.5 2.4 2.5 4.4',
   app: 'M3 3.5h6v6H3zM12 3.5h5v6h-5zM3 12.5h6v4H3zM12 12.5h5v4h-5z', speed: 'M3 15a7.5 7.5 0 1 1 14 0M10 12.5l3.2-4.2', ai: 'M4 4h12v9H9.5L6 16.5V13H4z',
-  quit: 'M10 3v6.5M6 5.2a6.5 6.5 0 1 0 8 0', find: 'M8.8 14.5a5.7 5.7 0 1 0 0-11.4 5.7 5.7 0 0 0 0 11.4zM13 13l4 4', tick: 'M4 10.5l4 4 8-9', play: 'M6 3.8v12.4l10-6.2z',
+  computers: 'M3.5 4h13v9h-13zM1.5 16h17', quit: 'M10 3v6.5M6 5.2a6.5 6.5 0 1 0 8 0', find: 'M8.8 14.5a5.7 5.7 0 1 0 0-11.4 5.7 5.7 0 0 0 0 11.4zM13 13l4 4', tick: 'M4 10.5l4 4 8-9', play: 'M6 3.8v12.4l10-6.2z',
   plus: 'M10 4v12M4 10h12', minus: 'M4 10h12', close: 'M5 5l10 10M15 5L5 15', up: 'M10 16V4M5 9l5-5 5 5', warn: 'M10 3L2 17h16zM10 8v4M10 14.5v.01', stop: 'M5 5h10v10H5z', hand: 'M4 2l12 8-5.2 1.2L8 16z',
 };
 export function icon(name) {
@@ -111,6 +111,9 @@ export function ask({ title, text, field, value = '', earlier = [], ok, risk }) 
     box.showModal();
   });
 }
+
+// keys names a keyboard shortcut the way this computer's keyboard does.
+export const keys = k => (/Mac|iPhone|iPad/.test(navigator.platform) ? '\u2318' : 'Ctrl ') + k;
 
 export const many = (n, one, more = one + 's') => `${n} ${n === 1 ? one : more}`;
 export const calm = matchMedia('(prefers-reduced-motion: reduce)');

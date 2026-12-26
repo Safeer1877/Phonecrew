@@ -264,10 +264,12 @@ function movies() {
   ws.binaryType = 'arraybuffer';
   ws.onmessage = async e => {
     const data = new Uint8Array(e.data), end = data.indexOf(0), t = tiles.get(new TextDecoder().decode(data.subarray(0, end)));
-    if (!t || !t.img.isConnected || !style('pictures')) return;
+    const drawn = () => ws.readyState === 1 && ws.send('drawn'); // the next one can come, see pace.go
+    if (!t || !t.img.isConnected || !style('pictures')) return drawn();
     const img = new Image(), url = URL.createObjectURL(new Blob([data.subarray(end + 1)], { type: 'image/jpeg' })), turn = t.turn = (t.turn ?? 0) + 1;
     img.src = url;
     await img.decode().catch(() => {});
+    drawn();
     if (turn < (t.shown ?? 0)) return URL.revokeObjectURL(url); // a newer one was faster
     t.shown = turn;
     t.img.src = url;

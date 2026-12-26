@@ -17,8 +17,12 @@ let wait = 300;
 function connect() {
   ws = new WebSocket(`ws://${location.host}/api/film/${encodeURIComponent(name)}`);
   ws.binaryType = 'blob';
+  let came = 0, shown = 0;
   ws.onmessage = async e => {
-    const img = await createImageBitmap(e.data);
+    const number = ++came, img = await createImageBitmap(e.data);
+    send({ drawn: true }); // the next one can come, see pace.go
+    if (number < shown) return img.close(); // a newer one was unpacked faster
+    shown = number;
     if (canvas.width !== img.width || canvas.height !== img.height) { canvas.width = img.width; canvas.height = img.height; shape = img.width / img.height; fit(); }
     pen.drawImage(img, 0, 0);
     img.close();

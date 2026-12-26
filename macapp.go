@@ -11,13 +11,15 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 )
 
 // Phonecrew.app is the same program in the shape Mac users expect. Opening it
 // starts the page in the background and shows it in the browser; opening it
-// again only shows the page. The helper tools travel inside the app.
+// again only shows the page. The helper tools travel inside the app. On Windows
+// it opens in the same way, without helpers.
 
 // appBundle is the Contents folder when the program runs from Phonecrew.app,
 // or "".
@@ -30,25 +32,25 @@ func appBundle(exe string) string {
 }
 
 // defaultFleetFile is where the setup lives when nobody says otherwise: in the
-// person's own Phonecrew folder with the app, or in the current folder.
+// person's own Phonecrew folder with an app, or in the current folder.
 func defaultFleetFile() string {
 	exe, err := program()
 	home, homeErr := os.UserHomeDir()
-	if err != nil || homeErr != nil || appBundle(exe) == "" {
+	if err != nil || homeErr != nil || !isApp(exe) {
 		return "fleet.yaml"
 	}
 	return filepath.Join(home, "Phonecrew", "fleet.yaml")
 }
+
+// isApp tells whether people open this program with a double-click.
+func isApp(exe string) bool { return runtime.GOOS == "windows" || appBundle(exe) != "" }
 
 // openApp is what a double-click does. Nobody sees a terminal, so problems are
 // shown in a window.
 func openApp(ctx context.Context, exe, file string, port int) error {
 	err := showPage(ctx, exe, file, port)
 	if err != nil {
-		const script = `on run words
-			display alert "Phonecrew did not open" message (item 1 of words) as critical
-		end run`
-		return errors.Join(err, run(ctx, "osascript", "-e", script, err.Error()))
+		return errors.Join(err, showProblem(ctx, err))
 	}
 	return nil
 }
@@ -72,7 +74,7 @@ func showPage(ctx context.Context, exe, file string, port int) error {
 	if err != nil {
 		return err
 	}
-	return run(ctx, "open", base+"/?key="+key)
+	return showLink(ctx, base+"/?key="+key)
 }
 
 // closeOther closes a page that an older version of the app left open. Phones

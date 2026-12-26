@@ -33,11 +33,11 @@ type tab struct {
 	session  string   // of that one
 	agent    string
 	place    *Place
-	shift    bool                 // held down
-	watchers map[chan []byte]bool // who gets moving pictures, and whether small ones do
-	switched chan struct{}        // closed when another page came on the screen
-	worlds   map[string]int       // of each session, where the helper lives, see webHelper
-	hears    func(pageNews)       // who is told what happens on the page
+	shift    bool                // held down
+	watchers map[chan []byte]int // who gets moving pictures, and how good ones, see looksOf
+	switched chan struct{}       // closed when another page came on the screen
+	worlds   map[string]int      // of each session, where the helper lives, see webHelper
+	hears    func(pageNews)      // who is told what happens on the page
 }
 
 type answer struct {
@@ -54,7 +54,7 @@ func openTab(ctx context.Context, endpoint, home string) (*tab, error) {
 		return nil, err
 	}
 	ws.SetReadLimit(64 << 20) // pictures come this way
-	t := &tab{ws: ws, home: home, ended: make(chan struct{}), waiting: map[int]chan answer{}, watchers: map[chan []byte]bool{}, switched: make(chan struct{}), worlds: map[string]int{}}
+	t := &tab{ws: ws, home: home, ended: make(chan struct{}), waiting: map[int]chan answer{}, watchers: map[chan []byte]int{}, switched: make(chan struct{}), worlds: map[string]int{}}
 	go t.listen()
 	var v struct{ Product string }
 	err = t.browser(ctx, "Browser.getVersion", nil, &v)
@@ -234,7 +234,7 @@ func (t *tab) news(method, session string, params json.RawMessage) {
 			}
 			w <- f.Data
 		}
-		small := !t.large()
+		small := t.look() == thumbs
 		t.mu.Unlock()
 		background(func(ctx context.Context) {
 			if small { // the next one comes only after the answer
@@ -328,56 +328,70 @@ func (t *tab) show(ctx context.Context, target string) error {
 // them move together, so each one gets by with fewer.
 const smallEvery = 80 * time.Millisecond
 
-// large tells whether somebody wants to see every detail. Call it with the lock
-// held.
-func (t *tab) large() bool {
-	for _, small := range t.watchers {
-		if !small {
-			return true
-		}
+// thumbs is the look of small pictures, for those who want no other.
+const thumbs = -1
+
+// look is how good the pictures are now: as the slowest watcher can take them,
+// not counting those that make do with small ones. Call it with the lock held.
+func (t *tab) look() int {
+	level := thumbs
+	for _, l := range t.watchers {
+		level = max(level, l)
 	}
-	return false
+	return level
 }
 
 // film starts moving pictures, or starts them anew: then the first one comes at
 // once.
 func (t *tab) film(ctx context.Context) error {
 	t.mu.Lock()
-	quality, wide := 60, thumbWidth
-	if t.large() {
-		quality, wide = 80, webWidth*webSharp
-	}
+	level := t.look()
 	t.mu.Unlock()
+	quality, wide := 60, thumbWidth
+	if level != thumbs {
+		k := looksOf[level]
+		quality, wide = k.quality, int(webWidth*webSharp*k.size)
+	}
 	t.page(ctx, "Page.stopScreencast", nil, nil)
 	return t.page(ctx, "Page.startScreencast", fields{"format": "jpeg", "quality": quality, "maxWidth": wide, "maxHeight": 3 * wide}, nil)
 }
 
 // watch gives moving pictures, as JPEG files, until stop is called. Pictures
-// come only when something moves.
-func (t *tab) watch(ctx context.Context, small bool) (pictures <-chan []byte, stop func(), err error) {
+// come only when something moves. level says how good they are, and look changes it.
+func (t *tab) watch(ctx context.Context, level int) (pictures <-chan []byte, look func(level int) error, stop func(), err error) {
 	w := make(chan []byte, 1)
 	t.mu.Lock()
-	t.watchers[w] = small
+	t.watchers[w] = level
 	t.mu.Unlock()
 	stop = sync.OnceFunc(func() {
 		t.mu.Lock()
-		before := t.large()
+		before := t.look()
 		delete(t.watchers, w)
-		none, less := len(t.watchers) == 0, before && !t.large()
+		none, other := len(t.watchers) == 0, before != t.look()
 		t.mu.Unlock()
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		if none {
 			t.page(ctx, "Page.stopScreencast", nil, nil)
-		} else if less {
+		} else if other {
 			t.film(ctx)
 		}
 	})
 	if err := t.film(ctx); err != nil {
 		stop()
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
-	return w, stop, nil
+	look = func(level int) error {
+		t.mu.Lock()
+		if _, watching := t.watchers[w]; !watching {
+			t.mu.Unlock()
+			return nil
+		}
+		t.watchers[w] = level
+		t.mu.Unlock()
+		return t.film(ctx)
+	}
+	return w, look, stop, nil
 }
 
 func (t *tab) open(ctx context.Context, link string) error {
