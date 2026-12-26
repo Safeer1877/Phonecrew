@@ -41,7 +41,7 @@ const usage = `phonecrew runs many light test phones at once.
   phonecrew get android|browser   fetch what phones need and this computer lacks
 
 Options, after the command:
-  -f file       fleet file (default fleet.yaml)
+  -f file       fleet file (default: fleet.yaml here, or else in the folder Phonecrew of your home folder)
   --only list   some groups or phones, for example --only guards,managers-1
   --flow file   with run: the same script on every chosen phone
   --port n      port of the page (default 8700)
@@ -245,10 +245,10 @@ func check(ctx context.Context, c *Config, phones []*Phone) error {
 		}
 	}
 	if uses["emulator"] || uses["redroid"] {
-		needs = append(needs, need{"adb", "in Android Studio, open SDK Manager and install Platform-Tools"})
+		needs = append(needs, need{"adb", "run: phonecrew get android"})
 	}
 	if uses["emulator"] {
-		needs = append(needs, need{"emulator", "in Android Studio, open SDK Manager and install Android Emulator"})
+		needs = append(needs, need{"emulator", "run: phonecrew get android"})
 	}
 	if uses["redroid"] {
 		needs = append(needs, need{"docker", "see docs/android-containers.md"})

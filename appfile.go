@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -111,9 +112,12 @@ func findTools() error {
 	}
 	tools := filepath.Dir(exe)
 	if bundle := appBundle(exe); bundle != "" {
-		if tools, err = unpackTools(bundle); err != nil {
-			return fmt.Errorf("unpacking the helper tools: %w", err)
-		}
+		tools, err = toolsInApp(bundle)
+	} else if len(toolsInside) > 0 {
+		tools, err = unpackTools(toolsID, bytes.NewReader(toolsInside))
+	}
+	if err != nil {
+		return fmt.Errorf("unpacking the helper tools: %w", err)
 	}
 	dirs = append(dirs, tools, filepath.Join(tools, "maestro-runner", "bin"), filepath.Join(tools, "idb"))
 	// What the person already has on their PATH wins.
