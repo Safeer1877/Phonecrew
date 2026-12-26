@@ -7,6 +7,8 @@ import (
 	"image/color"
 	"maps"
 	"math"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -438,4 +440,46 @@ func TestPhonesCatchUp(t *testing.T) {
 	if err := d.s.live.catchUp("guards-1", "guards-2"); err == nil {
 		t.Error("caught up with a phone that went its own way")
 	}
+}
+
+// A page that is slow on one phone makes it late, not lost.
+func TestSlowPhoneComesBack(t *testing.T) {
+	d, toys := newCrew(t, 2, func(i int, p *toy) {
+		if i == 1 {
+			p.loading = slowPage + 5*time.Second
+		}
+	})
+	h := d.hand()
+	h.tap(95)
+	h.until("a phone behind", 20*time.Second, func() bool { return d.behind()["guards-2"] != "" })
+	h.until("the phone back, without any help", 25*time.Second, func() bool { return len(d.behind()) == 0 && onPage("clock")(toys[1]) })
+	if _, err := os.Stat(filepath.Join(d.s.config().dir, ".phonecrew", "logs", "behind-guards-2.jpg")); err != nil {
+		t.Error(err)
+	}
+
+	// While a phone is waited for, what is done next must not wait too.
+	toys[1].set(func() { toys[1].page, toys[1].loading = "other", 0 })
+	h.swipe(290, 300, 100*time.Millisecond) // the page is at its top, so it stays
+	h.until("a phone behind", 20*time.Second, func() bool { return d.behind()["guards-2"] != "" })
+	began := time.Now()
+	h.tap(56)
+	h.until("home", 10*time.Second, every(toys, onPage("home")))
+	if took := time.Since(began); took > 3*time.Second {
+		t.Errorf("the next tap took %s", took)
+	}
+}
+
+// A mouse wheel moves a browser phone, and a finger does it on the others.
+func TestWheelMovesOtherPhones(t *testing.T) {
+	d, toys := newCrew(t, 3, nil)
+	c := d.s.live.crewOf("guards-1")
+	for range 10 {
+		toys[0].set(func() { toys[0].scrolled += .06 * toyH })
+		c.turned(.06)
+		time.Sleep(20 * time.Millisecond)
+	}
+	d.hand().until("all are at the same place", 15*time.Second, every(toys, func(p *toy) bool {
+		_, at, _ := p.get()
+		return math.Abs(at-.6*toyH) < 4
+	}))
 }

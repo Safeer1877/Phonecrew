@@ -14,7 +14,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 )
 
@@ -148,8 +147,8 @@ func (d *emulatorDevice) hold(ctx context.Context, name string) (*os.File, error
 		return nil, err
 	}
 	for {
-		err := syscall.Flock(int(f.Fd()), syscall.LOCK_SH|syscall.LOCK_NB)
-		if err == syscall.EWOULDBLOCK { // it is just falling asleep
+		err := lockFile(f, false)
+		if err == errLocked { // it is just falling asleep
 			err = pause(ctx, 20*time.Millisecond)
 			if err == nil {
 				continue
@@ -220,7 +219,7 @@ func (d *emulatorDevice) Sleep(ctx context.Context, p *Phone, unused time.Durati
 		return false, err
 	}
 	defer f.Close()
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+	if err := lockFile(f, true); err != nil {
 		return false, nil // in use
 	}
 	info, err := f.Stat()
@@ -377,13 +376,13 @@ func emulatorProblem(file string) string {
 
 var emulatorVersionRE = regexp.MustCompile(`Android emulator version (\d[\d.]*\d)`)
 
-// emulatorVersion reads the version from an emulator's log.
+// emulatorVersion reads the version from an emulator's log, if it says one.
 func emulatorVersion(file string) string {
 	data, _ := os.ReadFile(file)
 	if v := emulatorVersionRE.FindSubmatch(data); v != nil {
-		return "Android Emulator " + string(v[1])
+		return string(v[1])
 	}
-	return "The Android Emulator"
+	return ""
 }
 
 func (d *emulatorDevice) logFile(name string) string {
@@ -399,8 +398,11 @@ var emulatorFeatures = []string{"-feature", "-WiFiPacketStream", "-feature", "-B
 // A way is one of the ways to start the emulator. The master and its copies must
 // use the same one.
 type way struct {
-	args  []string
-	costs string // compared to the first way, for people
+	args   []string // which chip draws, and where the memory is kept
+	costs  string   // compared to the first way, for people
+	stock  bool     // leave Google's network services as they are
+	memory int      // at least this much, in MB
+	plain  bool     // like Android Studio does it, with a window and the original's settings
 }
 
 // ways lists them, lightest first. Which ones work depends on the version of the
@@ -416,19 +418,26 @@ func (d *emulatorDevice) ways() []way {
 	const processor = "swiftshader_indirect"
 	const sharedMemory = "QuickbootFileBacked"
 	const draws, own = "the processor draws the screens, which is slower", "every phone needs its own memory, so fewer fit"
+	const enough = 2560 // from here the emulator doesn't treat a phone as a small one
+	// A phone with its own disk starts from there, so no memory is saved or shared.
+	alone := []string{"-gpu", chip, "-feature", "-" + sharedMemory}
+	// Each way gives up one more thing that Phonecrew does differently from
+	// Android Studio. The last one gives up all of them.
 	ways := []way{
-		// A phone with its own disk starts from there, so no memory is saved or shared.
-		{[]string{"-gpu", chip, "-feature", "-" + sharedMemory}, ""},
-		{[]string{"-gpu", processor, "-feature", "-" + sharedMemory}, draws},
+		{args: alone},
+		{args: alone, stock: true, costs: "the emulator's own network services run too"},
+		{args: alone, stock: true, memory: enough, costs: "every Android phone takes about twice the memory, so fewer fit"},
+		{args: []string{"-gpu", processor, "-feature", "-" + sharedMemory}, costs: draws},
+		{args: []string{"-gpu", chip}, stock: true, memory: enough, plain: true, costs: "as Android Studio does it, with a window for every phone and twice the memory, so fewer fit"},
 	}
 	if !d.keeps() {
 		// Copies can share the memory of the saved master, and use more only for
 		// what they change. Google switches that off with the words "stability issues".
 		ways = []way{
-			{[]string{"-gpu", chip, "-feature", sharedMemory}, ""},
-			{[]string{"-gpu", processor, "-feature", sharedMemory}, draws},
-			{[]string{"-gpu", chip, "-feature", "-" + sharedMemory}, own},
-			{[]string{"-gpu", processor, "-feature", "-" + sharedMemory}, draws + ", and " + own},
+			{args: []string{"-gpu", chip, "-feature", sharedMemory}},
+			{args: []string{"-gpu", processor, "-feature", sharedMemory}, costs: draws},
+			{args: alone, costs: own},
+			{args: []string{"-gpu", processor, "-feature", "-" + sharedMemory}, costs: draws + ", and " + own},
 		}
 	}
 	// The setup may have chosen already.
@@ -480,12 +489,17 @@ func (d *emulatorDevice) start(name, avd string, slot int, w way, more ...string
 		return note{}, nil, err
 	}
 	a := d.c.Android
-	args := slices.Concat([]string{"-avd", avd, "-port", strconv.Itoa(port), "-no-audio", "-no-boot-anim", "-no-metrics"}, emulatorFeatures, w.args, more)
-	if a.MemoryMB < 2560 {
+	args := slices.Concat([]string{"-avd", avd, "-port", strconv.Itoa(port), "-no-audio", "-no-boot-anim", "-no-metrics"}, w.args, more)
+	if !w.stock {
+		args = append(args, emulatorFeatures...)
+	}
+	if w.memory > a.MemoryMB {
+		args = append(args, "-memory", strconv.Itoa(w.memory))
+	} else if a.MemoryMB < 2560 {
 		// Without this, the emulator quietly raises small sizes to 2560 MB.
 		args = append(args, "-lowram")
 	}
-	if !a.Show {
+	if !a.Show && !w.plain {
 		args = append(args, "-no-window")
 	}
 	for _, f := range []string{d.logFile(name), d.noteFile(name)} {
@@ -501,7 +515,7 @@ func (d *emulatorDevice) start(name, avd string, slot int, w way, more ...string
 	cmd := exec.Command("emulator", append(args, a.ExtraArgs...)...)
 	cmd.Env = append(os.Environ(), "ANDROID_AVD_HOME="+d.avdHome())
 	cmd.Stdout, cmd.Stderr = logf, logf
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true} // keeps running after phonecrew ends
+	cmd.SysProcAttr = outliving() // keeps running after phonecrew ends
 	if err := cmd.Start(); err != nil {
 		return note{}, nil, err
 	}
@@ -573,7 +587,7 @@ func (d *emulatorDevice) stop(ctx context.Context, name string) error {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			if err := syscall.Kill(n.pid, syscall.SIGKILL); err != nil && err != syscall.ESRCH {
+			if err := endNow(n.pid); err != nil {
 				return err
 			}
 			if err := d.gone(ctx, name); err != nil {

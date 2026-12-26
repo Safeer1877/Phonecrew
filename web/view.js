@@ -17,8 +17,12 @@ let wait = 300;
 function connect() {
   ws = new WebSocket(`ws://${location.host}/api/film/${encodeURIComponent(name)}`);
   ws.binaryType = 'blob';
+  let came = 0, shown = 0;
   ws.onmessage = async e => {
-    const img = await createImageBitmap(e.data);
+    const number = ++came, img = await createImageBitmap(e.data);
+    send({ drawn: true }); // the next one can come, see pace.go
+    if (number < shown) return img.close(); // a newer one was unpacked faster
+    shown = number;
     if (canvas.width !== img.width || canvas.height !== img.height) { canvas.width = img.width; canvas.height = img.height; shape = img.width / img.height; fit(); }
     pen.drawImage(img, 0, 0);
     img.close();
@@ -65,19 +69,14 @@ const lift = e => {
 canvas.addEventListener('pointerup', lift);
 canvas.addEventListener('pointercancel', lift);
 
-// The wheel is a finger that drags. It lets go when the wheel rests.
-let wheel = null;
+// The wheel goes to the page as it is, at most once a frame.
+let turn = null;
 canvas.addEventListener('wheel', e => {
   e.preventDefault();
   if (finger) return;
-  const r = canvas.getBoundingClientRect(), up = () => { if (wheel) { send({ touch: 'up', x: wheel.x, y: wheel.y }); clearTimeout(wheel.rest); wheel = null; } };
-  if (!wheel) { wheel = spot(e); send({ touch: 'down', x: wheel.x, y: wheel.y }); }
-  wheel.y -= e.deltaY / r.height;
-  wheel.x -= e.deltaX / r.width;
-  if (wheel.y < .02 || wheel.y > .98 || wheel.x < .02 || wheel.x > .98) return up(); // the finger is at the edge, the next turn starts over
-  send({ touch: 'move', x: wheel.x, y: wheel.y });
-  clearTimeout(wheel.rest);
-  wheel.rest = setTimeout(up, 120);
+  const r = canvas.getBoundingClientRect(), unit = [1, 24, r.height][e.deltaMode];
+  if (!turn) { turn = { wheel: true, dx: 0, dy: 0 }; requestAnimationFrame(() => { send(turn); turn = null; }); }
+  Object.assign(turn, spot(e), { dx: turn.dx + e.deltaX * unit / r.width, dy: turn.dy + e.deltaY * unit / r.height });
 }, { passive: false });
 
 /* ---------- The keyboard ---------- */

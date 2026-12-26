@@ -2,7 +2,7 @@
 // logins can wait until there is a phone to look at.
 
 import { $, h, act, button, counter } from './dom.js';
-import { api, work, refresh } from './store.js';
+import { api, work, refresh, here, theMac } from './store.js';
 
 const KINDS = { ios: 'iPhones', android: 'Android', web: 'Browser phones' };
 const NAMES = { ios: 'iphones', android: 'androids', web: 'browsers' };
@@ -15,7 +15,8 @@ export async function welcomePage() {
   ready = null;
   const stage = h('div', { className: 'stage', 'aria-hidden': 'true' }), kinds = h('div', { className: 'kinds' }), bar = h('div', { className: 'row' }), note = h('p', { className: 'last' });
   $('main').className = '';
-  $('main').replaceChildren(h('div', { className: 'hello' }, h('h1', {}, 'A whole crew of phones, on this Mac'), h('p', {}, 'Say how many you want. You can add more at any time.'), stage, kinds, bar, note));
+  $('main').replaceChildren(h('div', { className: 'hello' }, h('h1', {}, `A whole crew of phones, on ${theMac()}`), h('p', {}, 'Say how many you want. You can add more at any time.'), stage, kinds, bar, note,
+    !here.far && h('p', { className: 'last' }, 'Are your phones on another computer? ', h('a', { href: '/here/join.html' }, 'Control them from here'))));
   draw();
   requestAnimationFrame(() => requestAnimationFrame(() => line(stage))); // from one phone to all of them
   ready = await api('welcome');
@@ -29,7 +30,7 @@ export async function welcomePage() {
       return h('div', { className: 'kind' }, h('h2', {}, KINDS[k]),
         r?.ok ? counter(wanted[k], { min: 0, max: { ios: 20, android: 16, web: 30 }[k], what: KINDS[k], change: n => { wanted[k] = n; start.disabled = !total(); start.textContent = say(); line(stage); if (k === 'web') draw(); } }) :
           r?.link ? h('a', { href: r.link, target: '_blank', rel: 'noreferrer' }, GET[k]) : h('span', {}),
-        h('p', { className: 'soft' }, !r ? 'Checking this Mac\u2026' : r.ok ? ({ ios: r.device, android: 'Light copies of \u201c' + r.device + '\u201d from Android Studio', web: 'Your website in small ' + r.device + ' windows. Not real phones, but the lightest.' })[k] : r.do),
+        h('p', { className: 'soft' }, !r ? `Checking ${theMac()}\u2026` : r.ok ? ({ ios: r.device, android: 'Light copies of \u201c' + r.device + '\u201d from Android Studio', web: 'Your website in small ' + r.device + ' windows. Not real phones, but the lightest.' })[k] : r.do),
         k === 'web' && r?.ok && wanted.web > 0 && h('input', { value: website, placeholder: 'https://staging.example.com', 'aria-label': 'Address of your website', oninput: e => { website = e.target.value; } }));
     }));
     const say = () => total() === 1 ? 'Start 1 phone' : total() ? `Start ${total()} phones` : 'Start phones';

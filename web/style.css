@@ -24,6 +24,8 @@ h2 { font-size: 16.5px; font-weight: 600; margin: 0; }
 p { margin: 0 0 12px; max-width: 68ch; }
 .soft { color: var(--soft); }
 .gap { flex: 1; }
+.wrong { color: var(--bad); margin: 8px 0; }
+[aria-invalid=true] { border-color: var(--bad) !important; }
 .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; min-width: 0; }
 a { color: inherit; text-underline-offset: 3px; }
 pre { font: 12.5px/1.6 ui-monospace, "SF Mono", Menlo, monospace; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -117,7 +119,10 @@ main.floor { display: flex; flex-direction: column; overflow: hidden; padding: 0
 .top p { margin: 0; flex: 1 1 320px; }
 .narrow { max-width: 860px; margin-inline: auto; }
 .wide { max-width: 1180px; margin-inline: auto; }
-#unsaved { display: flex; align-items: center; gap: 8px; padding: 10px 26px; background: var(--vis-wash); border-top: 1px solid var(--vis); animation: rise .18s ease-out; }
+#page { position: relative; }
+#unsaved { position: absolute; top: 14px; left: 50%; translate: -50% 0; z-index: 25; display: flex; align-items: center; gap: 8px; padding: 7px 8px 7px 16px; background: var(--ink); color: var(--ground); border-radius: 12px; box-shadow: 0 8px 28px #0004; animation: drop .18s ease-out; }
+#unsaved button.plain { color: inherit; }
+@keyframes drop { from { opacity: 0; transform: translateY(-10px); } }
 #toast { position: fixed; left: 50%; bottom: 96px; translate: -50% 0; display: flex; align-items: center; gap: 14px; background: var(--ink); color: var(--ground); padding: 11px 17px; border-radius: 11px; max-width: min(640px, 90vw); z-index: 30; white-space: pre-wrap; animation: rise .18s ease-out; }
 #toast button { min-height: 28px; padding: 2px 10px; background: none; border-color: currentColor; }
 @keyframes rise { from { opacity: 0; transform: translateY(8px); } }
@@ -214,6 +219,9 @@ main.floor { display: flex; flex-direction: column; overflow: hidden; padding: 0
 #panel .bar label { flex: 1; min-width: 0; }
 #panel .bar label select { flex: 1; max-width: 210px; }
 #panel .with { display: inline-flex; align-items: center; gap: 5px; color: var(--good); font-size: 13px; }
+#panel .with { min-width: 112px; }
+#panel .with.soft { color: var(--soft); }
+#panel .with .spin { width: 13px; height: 13px; margin: 1px; border-width: 2px; }
 #panel .with svg { width: 15px; height: 15px; }
 #panel .late, #panel .taping { background: var(--bad-bg); padding: 8px 14px; margin: 4px 0; font-size: 13.5px; }
 #panel .late div, #panel .late li, #panel .taping { display: flex; align-items: center; gap: 8px; }
@@ -355,6 +363,40 @@ dialog.finder { width: min(560px, 92vw); padding: 8px; margin-top: 14vh; }
 .go { min-height: 50px; padding: 8px 32px; font-size: 17px; border-radius: 13px; }
 .hello > * { animation: rise .5s ease-out backwards; }
 .hello .kinds { animation-delay: .55s; } .hello .row { justify-content: center; animation-delay: .7s; } .hello .last { animation-delay: .8s; margin-top: 14px; }
+
+/* ---------- Other computers ---------- */
+#far { justify-content: flex-start; gap: 11px; min-height: 46px; padding: 5px 10px; text-align: left; line-height: 1.3; }
+#far i { flex: none; width: 9px; height: 9px; margin: 0 4px; border-radius: 50%; background: var(--bad); }
+#far.on i { background: var(--good); }
+#far span { min-width: 0; }
+#far b, #far small { display: block; overflow: hidden; text-overflow: ellipsis; }
+#far b { font-weight: 600; font-size: 13.5px; }
+#far small { font-size: 12.5px; color: var(--soft); font-variant-numeric: tabular-nums; }
+:root[data-side=narrow] #far span { display: none; }
+#knocks { padding: 0 26px; background: var(--vis-wash); border-bottom: 1px solid var(--vis); }
+#knocks > div { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; padding: 11px 0; }
+#knocks > div > span:not(.gap) { flex: 1 1 280px; overflow-wrap: anywhere; }
+.computers { list-style: none; padding: 0; margin: 0 0 14px; }
+.computers li { display: flex; gap: 13px; align-items: center; padding: 11px 0; border-top: 1px solid var(--line); color: var(--soft); }
+.computers li > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.computers b { color: var(--ink); font-weight: 600; }
+.computers small { display: block; font-size: 13px; }
+.computers li.on svg { color: var(--good); }
+#computers details ul { margin: 10px 0 0; padding-left: 20px; display: grid; gap: 6px; }
+#computers .card > .row:first-child { margin-bottom: 8px; }
+.invite { padding: 18px 20px; }
+.invite ol { margin: 0; padding-left: 20px; }
+.invite .big { display: block; margin: 12px 0; font: 600 clamp(20px, 5cqw, 34px)/1.2 ui-monospace, "SF Mono", "Cascadia Mono", Menlo, monospace; letter-spacing: .02em; user-select: all; -webkit-user-select: all; }
+.invite label { margin-bottom: 12px; flex-wrap: wrap; }
+.facts { display: grid; grid-template-columns: auto 1fr; gap: 7px 22px; margin: 0 0 16px; }
+body.alone { display: block; }
+.alone main { height: 100%; }
+.join { max-width: 700px; align-items: center; }
+.join h1 { margin: 18px 0 10px; font-size: 34px; }
+.join p.bad { color: var(--bad); }
+.join .how { display: inline-block; margin: 12px auto 18px; padding-left: 22px; text-align: left; line-height: 1.75; }
+.join form { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-bottom: 12px; }
+.join input { width: 330px; max-width: 100%; min-height: 50px; text-align: center; font: 600 19px/1.2 ui-monospace, "SF Mono", "Cascadia Mono", Menlo, monospace; text-transform: uppercase; border-radius: 13px; }
 
 /* A short look around, once. */
 #tour { position: fixed; inset: 0; z-index: 20; }

@@ -2,7 +2,7 @@
 // they are saved, also while the person looks at another page.
 
 import { $, h, act, button, counter, icon, pick, pickone, toast } from './dom.js';
-import { state, api, isOn, playable } from './store.js';
+import { state, api, here, theMac, isOn, playable, to } from './store.js';
 
 export let draft = null;
 let saved = '', built = [], redraw = null;
@@ -26,13 +26,14 @@ export function watch() {
   if (!box.hidden === show) return;
   box.hidden = !show;
   if (!show) return;
-  box.replaceChildren(h('b', {}, 'Not saved yet'), h('span', { className: 'gap' }),
-    h('button', { className: 'plain', onclick: act(async () => { forget(); await load(); redraw?.(); }) }, 'Undo changes'),
-    button('Save', save, { className: 'main' }));
+  box.replaceChildren(h('span', {}, 'Not saved yet'),
+    h('button', { className: 'plain', onclick: act(async () => { forget(); await load(); redraw?.(); }) }, 'Undo'),
+    button('Save', save, { className: 'main', title: '\u2318S' }));
 }
 for (const type of ['input', 'change', 'click']) document.addEventListener(type, () => { if (draft) setTimeout(watch); });
 
 export async function save() {
+  if (draft.groups.some(wrong)) { to('team', { check: true }); return; }
   const s = structuredClone(draft);
   for (const g of s.groups) {
     if (!s.apps.some(a => a.name === g.app)) g.app = s.apps[0].name;
@@ -52,6 +53,15 @@ export const page = (width, ...parts) => { const m = $('main'), y = m.scrollTop;
 
 /* ---------- Team ---------- */
 
+// A new group has a name from the start, so it can be saved as it is. It goes with
+// the kind of phone until somebody types another.
+const USUAL = { ios: 'iphones', android: 'androids', web: 'browsers' };
+const taken = (name, but) => draft.groups.some(g => g !== but && g.name === name);
+function usual(g) {
+  let name = USUAL[g.platform];
+  for (let i = 2; taken(name, g); i++) name = `${USUAL[g.platform]}-${i}`;
+  return name;
+}
 const newGroup = () => ({ name: '', was: '', platform: draft.groups.at(-1)?.platform ?? 'ios', count: 2, google: true, push: false, complete: false, app: draft.apps[0]?.name ?? '', script: '', accounts: [], shareAccount: false });
 
 // Phones are called after their group, so its name has to be simple. Routines
@@ -61,21 +71,32 @@ function rename(g, typed) {
   if (name !== g.name) for (const step of draft.routines.flatMap(r => r.steps)) if (g.name in step) { step[name] = step[g.name]; delete step[g.name]; }
   g.name = name;
 }
+// wrong tells what is the matter with the name of a group, or nothing.
+const wrong = g => !g.name ? 'Give this group a name, such as guards. Its phones are called after it: guards-1, guards-2.' : taken(g.name, g) ? `Another group is called ${g.name} already.` : '';
 
-export function teamPage({ add } = {}) {
+export function teamPage({ add, check } = {}) {
   redraw = teamPage;
-  if (add) draft.groups.push(newGroup());
+  if (add) {
+    const g = newGroup();
+    g.name = usual(g);
+    hide(g, 'unnamed', true);
+    draft.groups.push(g);
+    watch();
+  }
+  for (const g of draft.groups) hide(g, 'wrong', check || g.wrong ? wrong(g) : '');
   page('narrow', h('div', { className: 'top' }, h('h1', {}, 'Team'), h('p', { className: 'soft' }, 'One group for each role. Every phone in it can sign in as someone else.'),
     h('button', { onclick: () => teamPage({ add: true }) }, icon('plus'), 'Add a group')),
   draft.groups.map(groupCard));
-  if (add) { const name = [...document.querySelectorAll('.group-name')].at(-1); name.scrollIntoView({ block: 'center' }); name.focus(); }
+  if (add) { const name = [...document.querySelectorAll('.group-name')].at(-1); name.scrollIntoView({ block: 'center' }); name.select(); }
+  if (check) { const name = $('.group-name[aria-invalid=true]'); name?.scrollIntoView({ block: 'center' }); name?.focus(); }
 }
 
 function groupCard(g) {
   const s = draft;
   return h('div', { className: 'card' },
-    h('div', { className: 'row' }, bind(g, 'name', { className: 'group-name title', placeholder: 'Name of the role, such as guards', 'aria-label': 'Name of the group', oninput: null, onchange: e => { rename(g, e.target.value); teamPage(); } }),
-      pickone(g.platform, [['ios', 'iPhone'], ['android', 'Android'], ['web', 'Browser']], v => { g.platform = v; teamPage(); }, 'Kind of phone'),
+    h('div', { className: 'row' }, bind(g, 'name', { className: 'group-name title', placeholder: 'Name of the role, such as guards', 'aria-label': 'Name of the group', 'aria-invalid': String(!!g.wrong),
+      oninput: e => { hide(g, 'unnamed', false); rename(g, e.target.value); }, onchange: () => { hide(g, 'wrong', wrong(g)); teamPage(); } }),
+      pickone(g.platform, [['ios', 'iPhone'], ['android', 'Android'], ['web', 'Browser']], v => { g.platform = v; if (g.unnamed) rename(g, usual(g)); teamPage(); }, 'Kind of phone'),
       counter(g.count, { what: 'phones', change: n => { g.count = n; teamPage(); } }),
       h('button', { className: 'plain risk', onclick: () => {
         const at = s.groups.indexOf(g);
@@ -83,6 +104,7 @@ function groupCard(g) {
         teamPage();
         toast(`Removed ${g.name || 'the group'}`, () => { s.groups.splice(at, 0, g); redraw?.(); watch(); });
       } }, 'Remove')),
+    g.wrong && h('p', { className: 'wrong', role: 'alert' }, g.wrong),
     g.platform === 'web' && h('p', { className: 'soft' }, 'Not real phones: your website in small browser windows. The lightest kind, for web apps and many logins at once.'),
     h('div', { className: 'fields' },
       s.apps.length > 1 && [h('span', {}, 'App'), pick(g.app, s.apps.map(a => [a.name, a.name]), v => { g.app = v; })],
@@ -136,9 +158,10 @@ export function appPage() {
     const look = async p => take(await api('inspect', { platform, path: p }));
     return [h('span', {}, title), h('div', { className: 'row' },
       bind(a, path, { placeholder: platform === 'ios' ? 'MyApp.app, built for a simulator' : 'my-app.apk', 'aria-label': title, onchange: act(async () => { if (a[path]) await look(a[path]); else a[id] = ''; }) }),
-      button('Choose', async () => take(await api('choose', { platform })))),
+      !here.far && button('Choose', async () => take(await api('choose', { platform })))),
+    here.far && !a[path] && h('p', { className: 'help' }, `Type where the file is on ${theMac()}. A file on this computer has to be copied there first.`),
     a[id] && h('p', { className: 'help' }, a[id]),
-    platform === 'ios' && !a[path] && built.length > 0 && h('div', { className: 'help chips' }, h('span', {}, 'Built in Xcode on this Mac:'), built.map(f => button(f.name, () => look(f.path), { title: f.path, className: 'small' })))];
+    platform === 'ios' && !a[path] && built.length > 0 && h('div', { className: 'help chips' }, h('span', {}, `Built in Xcode on ${theMac()}:`), built.map(f => button(f.name, () => look(f.path), { title: f.path, className: 'small' })))];
   };
   page('narrow', h('div', { className: 'top' }, h('h1', {}, 'App'), h('p', { className: 'soft' }, 'What to install on the phones, and where it connects.')),
     h('div', { className: 'card' }, s.apps.map(a => h('div', { className: 'fields' },
@@ -147,7 +170,7 @@ export function appPage() {
       h('span', {}, 'Website'), bind(a, 'web', { placeholder: 'https://staging.example.com', 'aria-label': 'Website' }), h('p', { className: 'help' }, 'Only for browser phones: the address where your web app opens.')))),
     h('p', {}, h('button', { onclick: () => { s.apps.push(newApp()); appPage(); } }, icon('plus'), 'Add another app')),
     h('div', { className: 'card' }, h('div', { className: 'fields' }, h('span', {}, 'Test backend'), bind(s, 'backend', { placeholder: 'https://staging.example.com', 'aria-label': 'Test backend' }),
-      h('p', { className: 'help' }, 'Optional. Online, or on this Mac such as http://localhost:3000. Every phone then reaches it through its own IP address.'))),
+      h('p', { className: 'help' }, `Optional. Online, or on ${theMac()} such as http://localhost:3000. Every phone then reaches it through its own IP address.`))),
     h('p', { className: 'soft', style: 'margin:0' }, 'Fill in only what you have. The iPhone app has to be built for a simulator: apps from the App Store don\u2019t run there, which is Apple\u2019s rule.'));
 }
 

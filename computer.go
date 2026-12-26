@@ -28,6 +28,7 @@ const (
 )
 
 var (
+	errLocked   = errors.New("somebody else has this file")
 	errNoCPU    = errors.New("could not read how busy the processor is")
 	errNoMemory = errors.New("could not read this computer's memory")
 

@@ -1,8 +1,8 @@
 // The Settings page: how Phonecrew looks to you, what is kept, and how the
 // phones are made.
 
-import { $, h, ask, button, pickone, toast } from './dom.js';
-import { state, api, work, refresh } from './store.js';
+import { $, h, ask, button, keys, pickone, toast } from './dom.js';
+import { state, api, here, work, refresh, theMac } from './store.js';
 import { draft, bind, page, forget, load, later } from './setup.js';
 import { look, setLook } from './look.js';
 
@@ -15,7 +15,7 @@ export async function settingsPage() {
   const s = draft, flip = (key, on = true, off = false) => h('input', { type: 'checkbox', checked: s[key] === on, onchange: e => { s[key] = e.target.checked ? on : off; } });
   const card = (title, ...parts) => h('div', { className: 'card' }, h('h2', { style: 'margin-bottom:14px' }, title), parts);
   page('narrow', h('div', { className: 'top' }, h('h1', {}, 'Settings')),
-    card('How it looks', h('div', { className: 'fields' }, h('span', {}, 'Theme'), h('div', {}, pickone(look('theme'), [['light', 'White'], ['dark', 'Black'], ['system', 'As the Mac']], v => setLook('theme', v), 'Theme')),
+    card('How it looks', h('div', { className: 'fields' }, h('span', {}, 'Theme'), h('div', {}, pickone(look('theme'), [['light', 'White'], ['dark', 'Black'], ['system', 'Like this computer']], v => setLook('theme', v), 'Theme')),
       h('p', { className: 'help' }, 'What stands under the phones, their size and their frames are under View, on the Phones page.'))),
     s && [card('Android phones', h('div', { className: 'fields' },
       h('span', {}, 'At switching off'), h('label', {}, flip('fresh', false, true), 'Keep apps and accounts'),
@@ -28,7 +28,7 @@ export async function settingsPage() {
       h('p', { className: 'help' }, 'Only for apps that lock an account to one device. Phones then start slower and use more memory.'))),
     card('iPhones', h('div', { className: 'fields' }, h('span', {}, 'Model'), bind(s, 'device', { placeholder: 'iPhone 17', list: 'models', 'aria-label': 'iPhone model' }), h('datalist', { id: 'models' }, (models ?? []).map(m => h('option', { value: m }))),
       h('p', { className: 'help' }, 'An iPhone SE has the smallest screen, so it is the lightest to show. A new model counts for new phones: the ones you have stay as they are.')))],
-    card('Your setup', h('p', { className: 'soft' }, 'It is saved in fleet.yaml, in the Phonecrew folder on this Mac, together with your scripts. Phonecrew also keeps a copy from before each change.'),
+    card('Your setup', h('p', { className: 'soft' }, `It is saved in fleet.yaml, in the Phonecrew folder on ${theMac()}, together with your scripts. Phonecrew also keeps a copy from before each change.`),
       earlier.length > 0 && h('details', {}, h('summary', {}, 'Go back to an earlier setup'), h('div', { className: 'earlier' }, earlier.map(e => h('div', { className: 'row' }, h('span', {}, 'Until ' + new Date(e.until).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })), h('span', { className: 'soft' }, e.about), h('span', { className: 'gap' }),
         button('Go back to it', async () => {
           if (!await ask({ title: 'Go back to this setup?', text: 'The setup of now is kept in this list too, so you can change your mind. The phones themselves and their accounts are not touched.', ok: 'Go back' })) return;
@@ -40,6 +40,6 @@ export async function settingsPage() {
         }, { className: 'small' })))))),
     state.ready && card('Free disk space', h('div', { className: 'row' }, h('span', { className: 'soft', style: 'flex:1 1 300px' }, 'Deletes every phone that Phonecrew made, with the apps and accounts on it. Your own simulators, your setup and your scripts stay.'),
       button('Delete all phones', async () => { if (await ask({ title: 'Delete all phones?', text: 'All apps, accounts and sign-ins on them are gone for good. The next start makes new phones, which takes a few minutes.', ok: 'Delete all phones', risk: true })) await work('erase'); }, { className: 'risk' }))),
-    card('Keyboard', h('div', { className: 'keys' }, [['\u2318K', 'Find anything: phones, scripts, pages'], ['\u2318B', 'Fold the side bar'], ['\u2318A', 'Choose all phones'], ['Esc', 'Let go of the chosen phones, then close the open one'], ['Shift', 'With a click on a phone: choose it too'], ['\u2190 \u2192', 'In a result: the picture before and after']].flatMap(([k, text]) => [h('kbd', {}, k), h('span', {}, text)]))),
-    h('p', { className: 'soft' }, `Phonecrew ${version}. `, h('a', { href: 'https://github.com/Safeer1877/Phonecrew', target: '_blank', rel: 'noreferrer' }, 'Help and new versions')));
+    card('Keyboard', h('div', { className: 'keys' }, [[keys('K'), 'Find anything: phones, scripts, pages'], [keys('B'), 'Fold the side bar'], [keys('A'), 'Choose all phones'], ['Esc', 'Let go of the chosen phones, then close the open one'], ['Shift', 'With a click on a phone: choose it too'], ['\u2190 \u2192', 'In a result: the picture before and after']].flatMap(([k, text]) => [h('kbd', {}, k), h('span', {}, text)]))),
+    h('p', { className: 'soft' }, `Phonecrew ${here.far?.version ?? version}. `, h('a', { href: 'https://github.com/Safeer1877/Phonecrew', target: '_blank', rel: 'noreferrer' }, 'Help and new versions')));
 }

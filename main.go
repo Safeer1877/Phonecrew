@@ -19,7 +19,7 @@ import (
 	"syscall"
 )
 
-const version = "1.2.0"
+const version = "1.3.0"
 
 const usage = `phonecrew runs many light test phones at once.
 
@@ -50,6 +50,7 @@ var helpWords = []string{"help", "-h", "-help", "--help"}
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	useTerminal()
 	if err := cli(ctx, os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, "phonecrew:", err)
 		os.Exit(1)
@@ -57,7 +58,7 @@ func main() {
 }
 
 func cli(ctx context.Context, args []string) error {
-	if exe, err := program(); err == nil && appBundle(exe) != "" && len(args) == 0 {
+	if exe, err := program(); err == nil && isApp(exe) && len(args) == 0 {
 		return openApp(ctx, exe, defaultFleetFile(), defaultPagePort)
 	}
 	if err := findTools(); err != nil {
@@ -286,7 +287,7 @@ func openPage(ctx context.Context, file string, port int, browser bool) error {
 	}
 	link := s.url() + "/?key=" + s.key
 	show := func() {
-		if browser && run(ctx, "open", link) == nil {
+		if browser && showLink(ctx, link) == nil {
 			return
 		}
 		fmt.Println("Open this address in your browser:", link)
@@ -322,7 +323,7 @@ func startPage(exe, file string, port int) (<-chan error, error) {
 	defer out.Close()
 	cmd := exec.Command(exe, "page", "--no-browser", "--port", strconv.Itoa(port), "-f", file)
 	cmd.Stdout, cmd.Stderr = out, out
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true} // keeps running after the program that started it
+	cmd.SysProcAttr = outliving() // keeps running after the program that started it
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}

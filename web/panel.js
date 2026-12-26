@@ -91,13 +91,27 @@ const crew = () => state.crews.find(c => c.leader === opened);
 export const copies = name => copying.includes(name);
 export const behind = name => copies(name) && crew()?.behind[name] || '';
 
+// coming tells whether a phone is still doing what was done, or was not yet seen
+// to show the same. Most need less than a blink, and that is not worth a word.
+const since = new Map(), BLINK = 300;
+let blink;
+export function coming(name) {
+  if (!copies(name) || behind(name) || crew() && !crew().coming.includes(name)) { since.delete(name); return false; }
+  if (!since.has(name)) {
+    since.set(name, Date.now());
+    clearTimeout(blink);
+    blink = setTimeout(changed, BLINK + 20);
+  }
+  return Date.now() - since.get(name) >= BLINK;
+}
+
 let shape = '';
 function drawCrew() {
   drawTape();
   const box = $('#together');
   if (!box) return;
   const rest = state.phones.filter(q => q.name !== opened && isOn(q)), groups = [...new Set(rest.map(q => q.group))];
-  const late = copying.filter(behind), next = JSON.stringify([opened, copying, rest.map(q => q.name), late.map(behind), crew()?.canRedo, back]);
+  const late = copying.filter(behind), slow = copying.filter(coming), next = JSON.stringify([opened, copying, rest.map(q => q.name), late.map(behind), slow.length, crew()?.canRedo, back]);
   if (next === shape) return;
   shape = next;
   const of = { '': [], all: rest.map(q => q.name) };
@@ -107,7 +121,8 @@ function drawCrew() {
     ...(rest.length ? [['all', rest.length === 1 ? rest[0].name : `All ${rest.length} others`]] : []), ...(groups.length > 1 ? groups.map(g => ['g:' + g, 'All ' + g]) : [])];
   box.replaceChildren(...[
     rest.length > 0 && h('div', { className: 'bar' }, h('label', {}, 'Does the same', pick(now, who, v => { together(of[v] ?? copying); })),
-      copying.length > 0 && !late.length && h('span', { className: 'with' }, icon('tick'), copying.length === 1 ? 'With you' : `All ${copying.length} with you`)),
+      copying.length > 0 && !late.length && (slow.length ? h('span', { className: 'with soft' }, h('i', { className: 'spin' }), copying.length === 1 ? 'Moving' : `${copying.length - slow.length} of ${copying.length} with you`) :
+        h('span', { className: 'with' }, icon('tick'), copying.length === 1 ? 'With you' : `All ${copying.length} with you`))),
     back && h('div', { className: 'bar' }, button(`Back to all ${back.length + 1} together`, () => openPhone(back[0], [...back.slice(1), opened]), { className: 'main' }), h('span', { className: 'soft' }, 'Now only this phone moves.')),
     late.length > 0 && h('div', { className: 'late', role: 'status' },
       h('div', {}, h('b', {}, late.length === 1 ? '1 phone is behind' : `${late.length} phones are behind`), h('span', { className: 'gap' }),

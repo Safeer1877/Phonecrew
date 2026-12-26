@@ -23,6 +23,7 @@ type screens struct {
 	shots  map[string]*shot
 	wanted time.Time // until when a page wants pictures
 	active bool
+	poke   chan struct{} // something moved
 }
 
 type shot struct {
@@ -31,13 +32,16 @@ type shot struct {
 	seen    uint64 // hash of the screen it was made from
 	gap     time.Duration
 	next    time.Time
+	filmed  bool // its pictures come by themselves, see Live.floor
 }
 
 // How often a phone's screen is looked at: often while it changes, and less and
 // less while it doesn't.
 const shortGap, longGap = 4 * time.Second, 16 * time.Second
 
-func newScreens(s *Server) *screens { return &screens{s: s, shots: map[string]*shot{}} }
+func newScreens(s *Server) *screens {
+	return &screens{s: s, shots: map[string]*shot{}, poke: make(chan struct{}, 1)}
+}
 
 // shot returns the entry of a phone. Call it with the lock held.
 func (sc *screens) shot(phone string) *shot {
@@ -64,9 +68,27 @@ func (sc *screens) moved(phone string) {
 	defer sc.mu.Unlock()
 	sh := sc.shot(phone)
 	sh.gap = shortGap
-	if soon := time.Now().Add(shortGap / 4); sh.next.After(soon) {
+	if soon := time.Now().Add(shortGap / 10); sh.next.After(soon) {
 		sh.next = soon
 	}
+	select {
+	case sc.poke <- struct{}{}:
+	default:
+	}
+}
+
+// filmed takes in a picture that came by itself. Without one, the phone is
+// looked at again like the others.
+func (sc *screens) filmed(phone string, picture []byte) {
+	sc.mu.Lock()
+	defer sc.mu.Unlock()
+	sh := sc.shot(phone)
+	if sh.filmed = picture != nil; !sh.filmed {
+		sh.next = time.Now()
+		return
+	}
+	sh.picture = picture
+	sh.count = max(1, sh.count)
 }
 
 // setLive is called again and again by an open page. Pictures stop shortly
@@ -92,8 +114,12 @@ func (sc *screens) loop() {
 		began := time.Now()
 		sc.round()
 		// Never spend more than about a quarter of the time on pictures.
-		if pause(sc.s.base, max(time.Second, 3*time.Since(began))) != nil {
+		if pause(sc.s.base, max(shortGap/10, 3*time.Since(began))) != nil {
 			return
+		}
+		select { // a phone that is being used is not kept waiting
+		case <-sc.poke:
+		case <-time.After(time.Second):
 		}
 		sc.mu.Lock()
 		if time.Now().After(sc.wanted) {
@@ -112,7 +138,7 @@ func (sc *screens) round() {
 	var wg sync.WaitGroup
 	for _, p := range phones {
 		sc.mu.Lock()
-		due := !sc.shot(p.Name).next.After(time.Now())
+		due := !sc.shot(p.Name).filmed && !sc.shot(p.Name).next.After(time.Now())
 		sc.mu.Unlock()
 		if !due {
 			continue
@@ -137,6 +163,10 @@ func (sc *screens) look(f *Fleet, p *Phone) {
 	seen := maphash.Bytes(hashSeed, data)
 	sc.mu.Lock()
 	sh := sc.shot(p.Name)
+	if sh.filmed { // meanwhile, and those pictures are newer
+		sc.mu.Unlock()
+		return
+	}
 	if err != nil || sh.count > 0 && sh.seen == seen {
 		sh.gap = min(sh.gap*2, longGap)
 		sh.next = time.Now().Add(sh.gap)

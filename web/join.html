@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Phonecrew</title>
+<link rel="icon" href="logo.svg">
+<script>
+{
+  const theme = localStorage.getItem('theme');
+  document.documentElement.dataset.theme = theme === 'light' || theme === 'dark' ? theme : matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+}
+</script>
+<link rel="stylesheet" href="style.css">
+<script type="module" src="join.js"></script>
+</head>
+<body class="alone">
+<main></main>
+<div id="toast" role="status" hidden></div>
+</body>
+</html>

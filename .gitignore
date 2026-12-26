@@ -1,5 +1,6 @@
 /phonecrew
 /dist/
+/*.syso
 /e2e/build/
 .phonecrew/
 # Your own fleet file and logins stay on your computer.

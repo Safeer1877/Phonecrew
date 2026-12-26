@@ -159,7 +159,7 @@ func TestBrowserPhones(t *testing.T) {
 
 	// Pictures move, dialogs don't block, and a new window leads there and back.
 	s := hand(first)
-	pictures, stop, err := s.watch(ctx)
+	pictures, _, stop, err := s.watch(ctx, 0)
 	r.must(err)
 	press(s, "My shifts")
 	select {
