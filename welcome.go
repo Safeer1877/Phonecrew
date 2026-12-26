@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -38,6 +39,9 @@ func readiness(ctx context.Context) Welcome {
 func iPhoneReady(ctx context.Context) Ready {
 	const store = "https://apps.apple.com/app/xcode/id497799835"
 	if _, err := exec.LookPath("xcrun"); err != nil {
+		if runtime.GOOS != "darwin" {
+			return Ready{Do: "They run on a Mac only. If you have one, control its phones from here."}
+		}
 		return Ready{Do: "Install Xcode from the App Store and open it once.", Link: store}
 	}
 	out, err := output(ctx, nil, "xcrun", "simctl", "list", "runtimes", "available", "-j")

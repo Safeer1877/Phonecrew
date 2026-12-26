@@ -1,0 +1,45 @@
+# The team in the pictures of the README: 12 browser phones with the made-up
+# app in demo/app. One password is wrong on purpose, to show a check that fails.
+fleet: harbour
+backend: http://localhost:3000
+apps:
+  harbour:
+    web: http://localhost:3000
+groups:
+  - name: guards
+    platform: web
+    count: 4
+    app: harbour
+    accounts:
+      - {username: amina@example.com, password: harbour-amina}
+      - {username: tom@example.com, password: harbour-tom}
+      - {username: lena@example.com, password: harbour-lena}
+      - {username: omar@example.com, password: wrong-on-purpose}
+  - name: cleaners
+    platform: web
+    count: 3
+    app: harbour
+    accounts:
+      - {username: rosa@example.com, password: harbour-rosa}
+      - {username: jin@example.com, password: harbour-jin}
+      - {username: maya@example.com, password: harbour-maya}
+  - name: supervisors
+    platform: web
+    count: 2
+    app: harbour
+    accounts:
+      - {username: ines@example.com, password: harbour-ines}
+      - {username: karim@example.com, password: harbour-karim}
+  - name: managers
+    platform: web
+    count: 2
+    app: harbour
+    accounts:
+      - {username: grace@example.com, password: harbour-grace}
+      - {username: daniel@example.com, password: harbour-daniel}
+  - name: cameras
+    platform: web
+    count: 1
+    app: harbour
+    accounts:
+      - {username: noah@example.com, password: harbour-noah}

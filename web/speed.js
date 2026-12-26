@@ -14,8 +14,8 @@ export function updateSpeed() {
   shape = next;
   $('main').replaceChildren(h('div', { className: rows.length ? 'wide' : 'narrow' },
     h('div', { className: 'top' }, h('h1', {}, `How many phones stay smooth on ${theMac()}?`)),
-    h('p', { className: 'soft' }, 'Phonecrew starts your phones one at a time. After each one it drags a finger over the first phone, and measures how fast the picture follows. It stops before the Mac runs out of memory. Android phones that wait are asleep, as in daily use. At the end, all phones are used at once.'),
-    h('p', { className: 'soft' }, 'Close other heavy programs first, and keep the Mac on its charger. It takes about a minute for each phone.'),
+    h('p', { className: 'soft' }, 'Phonecrew starts your phones one at a time. After each one it drags a finger over the first phone, and measures how fast the picture follows. It stops before the memory runs out. Android phones that wait are asleep, as in daily use. At the end, all phones are used at once.'),
+    h('p', { className: 'soft' }, 'Close other heavy programs first, and keep a laptop on its charger. It takes about a minute for each phone.'),
     h('p', {}, running ? h('span', { className: 'row' }, h('i', { className: 'spin' }), h('b', {}, 'Measuring'), h('span', { className: 'soft' }, state.jobs.find(j => j.name === 'Speed test').news)) :
       button(rows.length ? 'Test again' : 'Start the speed test', () => work('speed'), { className: 'main', disabled: !state.phones.length })),
     why && h('p', { className: 'bad', role: 'status' }, 'The last test stopped. ' + why),

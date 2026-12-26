@@ -156,7 +156,7 @@ func (s *Server) tick(now time.Time) {
 		}
 		note := ""
 		if late := now.Sub(due); late > latest {
-			note = "Missed at " + one.At + ": Phonecrew was closed, the Mac was asleep, or the phones were busy"
+			note = "Missed at " + one.At + ": Phonecrew was closed, the computer was asleep, or the phones were busy"
 			s.log.add(note)
 		} else if _, err := s.start(one.request()); errors.Is(err, errBusy) || errors.Is(err, errChanging) {
 			continue // in a moment

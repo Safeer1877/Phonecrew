@@ -6,7 +6,7 @@ export let state = { version: 0, phones: [], scripts: [], routines: [], jobs: []
 export let here = { far: null, connect: {} };
 export const lookHere = async () => { here = await api('here'); return here; };
 // theMac is what to call the computer that runs the phones.
-export const theMac = () => here.far?.name ?? 'this Mac';
+export const theMac = () => here.far?.name ?? (here.system === 'Mac' ? 'this Mac' : 'this computer');
 
 export async function api(path, body, method, signal) {
   const r = await fetch('/api/' + path, body === undefined && !method ? { signal } :

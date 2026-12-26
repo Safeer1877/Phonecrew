@@ -166,7 +166,7 @@ const daysInWords = d => !d?.length || d.length === 7 ? 'Every day' : [...d].sor
 
 function timesPart() {
   const all = state.times;
-  return [h('h1', {}, 'Set times'), h('p', { className: 'soft', style: 'margin:6px 0 18px' }, 'Phonecrew runs these by itself, and the results wait for you. Phones that are off are started first. This works while Phonecrew is open and the Mac is awake.'),
+  return [h('h1', {}, 'Set times'), h('p', { className: 'soft', style: 'margin:6px 0 18px' }, 'Phonecrew runs these by itself, and the results wait for you. Phones that are off are started first. This works while Phonecrew is open and the computer is awake.'),
     all.map(t => h('div', { className: 'card' }, h('div', { className: 'row' },
       h('input', { type: 'checkbox', checked: t.on, 'aria-label': 'On', onchange: act(() => api('times', { ...t, on: !t.on })) }),
       h('b', { className: 'title' }, t.at), h('span', {}, t.routine ? 'Routine: ' + t.routine : scriptLabel(t.script)), h('span', { className: 'soft' }, [daysInWords(t.days), t.only?.length ? t.only.join(', ') : 'everyone', t.stop && 'then switched off'].filter(Boolean).join(', ')),
