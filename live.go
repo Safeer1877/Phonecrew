@@ -312,6 +312,19 @@ func (p *phoneSession) Touch(ctx context.Context, t device.Touch) error {
 	return p.Session.Touch(ctx, t)
 }
 
+// Wheel turns a mouse wheel over a browser phone.
+func (p *phoneSession) Wheel(ctx context.Context, at device.Touch, dx, dy float64) error {
+	w, ok := p.Session.(*webSession)
+	if !ok {
+		return device.ErrUnsupported
+	}
+	p.live.s.screens.moved(p.info.ID)
+	if c := p.live.used(p.info.ID); c != nil {
+		c.turned(dy)
+	}
+	return w.wheel(ctx, at, dx, dy)
+}
+
 func (p *phoneSession) Press(ctx context.Context, b device.Button) error {
 	if c := p.live.used(p.info.ID); c != nil {
 		is := Step{}

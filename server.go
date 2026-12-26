@@ -307,6 +307,7 @@ func (s *Server) phones(files fs.FS) http.Handler {
 		reply(w, v, err)
 	})
 	mux.HandleFunc("GET /api/screen/{phone}", s.screens.serve)
+	mux.HandleFunc("GET /api/floor", s.live.floor)
 	mux.HandleFunc("GET /api/scripts/{name}", func(w http.ResponseWriter, r *http.Request) {
 		v, err := s.readScript(r.PathValue("name"))
 		reply(w, v, err)

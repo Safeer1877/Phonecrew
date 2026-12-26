@@ -13,7 +13,8 @@ import (
 type view struct {
 	things []device.Element // with names, as far as the phone tells them
 	pic    *picture
-	after  int // how much had been done on the leader by then
+	web    *webState // of browser phones
+	after  int       // how much had been done on the leader by then
 }
 
 // thingAt is the smallest thing with a name at a point, or nil. Large ones, such
@@ -99,6 +100,38 @@ func within(at, from, size, to, newSize float64) float64 { return to + (at-from)
 
 func away(a, b *device.Element) float64 {
 	return math.Hypot(a.Frame.X-b.Frame.X, a.Frame.Y-b.Frame.Y)
+}
+
+// shifted is how much lower things are on another phone that shows the same page
+// scrolled otherwise. Bars that never move don't count.
+func (v *view) shifted(on *view) (by float64, ok bool) {
+	var all []float64
+	for i := range v.things {
+		e := &v.things[i]
+		if e.Label == "" || !onScreen(e.Frame) || e.Frame.W*e.Frame.H > .4 {
+			continue
+		}
+		at, count := 0., 0
+		for j := range on.things {
+			if o := &on.things[j]; named(e, o) && onScreen(o.Frame) && abs(o.Frame.X-e.Frame.X) < .02 {
+				at, count = o.Frame.Y-e.Frame.Y, count+1
+			}
+		}
+		if count == 1 && abs(at) > .003 {
+			all = append(all, at)
+		}
+	}
+	if len(all) < 3 {
+		return 0, false
+	}
+	slices.Sort(all)
+	by, agree := all[len(all)/2], 0
+	for _, at := range all {
+		if abs(at-by) < .01 {
+			agree++
+		}
+	}
+	return by, agree*3 >= len(all)*2
 }
 
 // same tells whether another phone shows the same screen, possibly scrolled, and

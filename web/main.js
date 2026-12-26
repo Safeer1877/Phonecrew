@@ -107,6 +107,7 @@ document.addEventListener('keydown', e => {
   const typing = e.target.closest?.('input:not([type=checkbox]), select, textarea, dialog');
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); if (state.ready) find(go, TABS); return; }
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'b') { e.preventDefault(); foldSide(); return; }
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's' && !$('#unsaved').hidden) { e.preventDefault(); document.activeElement.blur(); $('#unsaved .main').click(); return; }
   if (typing || document.querySelector('dialog[open], #tour') || tab !== 'phones') return;
   if (e.key === 'Escape') { if (chosen.size) choose([]); else if (opened) closePhone(); }
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'a') { e.preventDefault(); choose(state.phones.map(p => p.name)); }
