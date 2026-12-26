@@ -186,23 +186,39 @@ func cpuTimes() (idle, all int64, err error) {
 	return count(i), count(k) + count(u), nil // the time of the kernel has the idle time in it
 }
 
-// commandLine is what a process was started with, each word followed by a zero
-// byte. It is empty when there is no such process.
+// commandLine is what a process of this person was started with, each word
+// followed by a zero byte. It is empty when there is no such process.
+//
+// Windows keeps the line in the memory of the process itself: one record leads
+// to the next, as described in winternl.h.
 func commandLine(pid int) string {
-	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
+	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION|windows.PROCESS_VM_READ|windows.SYNCHRONIZE, false, uint32(pid))
 	if err != nil {
 		return ""
 	}
 	defer windows.CloseHandle(h)
-	if state, err := windows.WaitForSingleObject(h, 0); err == nil && state == windows.WAIT_OBJECT_0 {
+	if state, err := windows.WaitForSingleObject(h, 0); err != nil || state == windows.WAIT_OBJECT_0 {
 		return "" // it has ended, and somebody still holds on to it
 	}
-	buf := make([]uint64, 8<<10) // starts where a pointer may, and holds the longest line there is
-	var used uint32
-	if err := windows.NtQueryInformationProcess(h, windows.ProcessCommandLineInformation, unsafe.Pointer(&buf[0]), uint32(len(buf)*8), &used); err != nil {
+	var about windows.PROCESS_BASIC_INFORMATION
+	if err := windows.NtQueryInformationProcess(h, windows.ProcessBasicInformation, unsafe.Pointer(&about), uint32(unsafe.Sizeof(about)), nil); err != nil {
 		return ""
 	}
-	words, err := windows.DecomposeCommandLine((*windows.NTUnicodeString)(unsafe.Pointer(&buf[0])).String())
+	read := func(from unsafe.Pointer, to unsafe.Pointer, size uintptr) bool {
+		var got uintptr
+		return windows.ReadProcessMemory(h, uintptr(from), (*byte)(to), size, &got) == nil && got == size
+	}
+	var process windows.PEB
+	var started windows.RTL_USER_PROCESS_PARAMETERS
+	if !read(unsafe.Pointer(about.PebBaseAddress), unsafe.Pointer(&process), unsafe.Sizeof(process)) ||
+		!read(unsafe.Pointer(process.ProcessParameters), unsafe.Pointer(&started), unsafe.Sizeof(started)) || started.CommandLine.Length == 0 {
+		return ""
+	}
+	line := make([]uint16, started.CommandLine.Length/2)
+	if !read(unsafe.Pointer(started.CommandLine.Buffer), unsafe.Pointer(&line[0]), uintptr(len(line)*2)) {
+		return ""
+	}
+	words, err := windows.DecomposeCommandLine(windows.UTF16ToString(line))
 	if err != nil || len(words) == 0 {
 		return ""
 	}
@@ -370,6 +386,32 @@ func switchOnVirtual() error {
 // somebody still has it open, which matters on Windows only.
 func movesLate(err error) bool {
 	return errors.Is(err, windows.ERROR_SHARING_VIOLATION) || errors.Is(err, windows.ERROR_ACCESS_DENIED)
+}
+
+// portTaken tells whether another program has the port.
+func portTaken(err error) bool { return errors.Is(err, windows.WSAEADDRINUSE) }
+
+// onlyMine keeps other people who use this computer away from a file, or from a
+// folder and all that will be in it. The modes of files say nothing on Windows.
+func onlyMine(path string) error {
+	who, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		return err
+	}
+	const all = "(A;OICI;FA;;;%s)"                                    // everything, also inside
+	rules := "D:P"                                                    // and nothing from the folder above
+	for _, one := range []string{who.User.Sid.String(), "SY", "BA"} { // this person, Windows, and administrators
+		rules += strings.Replace(all, "%s", one, 1)
+	}
+	parsed, err := windows.SecurityDescriptorFromString(rules)
+	if err != nil {
+		return err
+	}
+	list, _, err := parsed.DACL()
+	if err != nil {
+		return err
+	}
+	return windows.SetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, list, nil)
 }
 
 // hideWindows starts a program that must not show itself.

@@ -49,6 +49,7 @@ func writeTools(t *testing.T, bundle, id string, files map[string]string) {
 }
 
 func TestUnpackTools(t *testing.T) {
+	notOnWindows(t, "this is about programs for a Mac")
 	home, bundle := t.TempDir(), t.TempDir()
 	t.Setenv("HOME", home)
 	writeTools(t, bundle, "one", map[string]string{"simslim": "v1"})

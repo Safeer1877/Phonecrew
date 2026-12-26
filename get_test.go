@@ -130,6 +130,7 @@ func pack(files ...packed) []byte {
 }
 
 func TestUnzip(t *testing.T) {
+	notOnWindows(t, "Google's files for Windows have no links in them, which most people may not make there")
 	file := filepath.Join(t.TempDir(), "x.zip")
 	disk := strings.Repeat("\x00", 3<<20) + "end"
 	os.WriteFile(file, pack(packed{"tool/", "", fs.ModeDir | 0o755}, packed{"tool/bin/run", "#!", 0o755}, packed{"tool/lib/a.so.1", "a", 0},

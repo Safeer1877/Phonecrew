@@ -291,6 +291,9 @@ func writeFile(path string, data []byte, mode os.FileMode) error {
 	if err == nil {
 		err = tmp.Chmod(mode)
 	}
+	if err == nil && mode&0o077 == 0 {
+		err = onlyMine(tmp.Name())
+	}
 	if err == nil {
 		err = tmp.Sync() // else a power cut could leave an empty file under the good name
 	}

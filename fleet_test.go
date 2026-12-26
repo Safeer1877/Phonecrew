@@ -39,7 +39,7 @@ func newRig(t *testing.T, rest string) *rig {
 	t.Helper()
 	r := &rig{t: t, state: t.TempDir(), out: &printed{}}
 	bin, _ := filepath.Abs("testdata/bin")
-	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("FAKE", r.state)
 	for _, d := range []string{"ios", "android"} {
 		os.Mkdir(filepath.Join(r.state, d), 0o755)
@@ -376,9 +376,9 @@ func TestContainers(t *testing.T) {
 
 func TestStuckScriptIsStopped(t *testing.T) {
 	r := newRig(t, "groups: [{name: a, platform: ios, count: 1, app: crew, flow: hang.yaml}]")
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	r.must(r.Up(t.Context(), r.c.phones, false))
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
-	r.must(r.Up(ctx, r.c.phones, false))
 	start := time.Now()
 	if err := r.Run(ctx, r.c.phones, "", ""); err == nil {
 		t.Error("a script that never ends passed")
@@ -523,8 +523,7 @@ func TestMasterFollowsTheSettings(t *testing.T) {
 }
 
 func TestSourcePhone(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home) // with nothing that Phonecrew fetched
+	home := bareComputer(t)
 	t.Setenv("ANDROID_AVD_HOME", home)
 	if _, err := sourceAVD(""); err == nil || !strings.Contains(err.Error(), "What phones need") {
 		t.Errorf("without any virtual device: %v", err)
@@ -696,6 +695,7 @@ func TestOlder(t *testing.T) {
 
 // An emulator that answered and then went silent is looked at while it hangs.
 func TestHangIsExplained(t *testing.T) {
+	notOnWindows(t, "this is about programs for a Mac")
 	const sample = `Analysis of sampling qemu-system-aarch64-headless (pid 1) every 1 millisecond
 Call graph:
     801 Thread_11   DispatchQueue_1: com.apple.main-thread  (serial)
@@ -714,7 +714,7 @@ Call graph:
 	if err := os.WriteFile(filepath.Join(bin, "sample"), []byte("#!/bin/sh\ncat > \"$5\" <<'END'\n"+sample+"END\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	every, patience := hangEvery, consolePatience
 	hangEvery, consolePatience = 20*time.Millisecond, 100*time.Millisecond
 	defer func() { hangEvery, consolePatience = every, patience }()

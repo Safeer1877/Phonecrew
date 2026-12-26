@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -27,7 +28,11 @@ func needBrowser(t *testing.T) {
 	if found == "" {
 		t.Skip("no browser here")
 	}
-	wrapper := filepath.Join(t.TempDir(), "browser")
+	if runtime.GOOS == "windows" {
+		t.Setenv("PHONECREW_BROWSER", found)
+		return
+	}
+	wrapper := filepath.Join(t.TempDir(), "browser") // for servers, where tests run as root
 	if err := os.WriteFile(wrapper, fmt.Appendf(nil, "#!/bin/sh\nexec '%s' --no-sandbox \"$@\"\n", found), 0o755); err != nil {
 		t.Fatal(err)
 	}

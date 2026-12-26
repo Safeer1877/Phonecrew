@@ -51,7 +51,7 @@ func manifest(utf8 bool, element string, attrs ...string) []byte {
 	}
 	pool = piece(chunkTexts, 28, append(append(pool, offsets...), data...))
 
-	tag := make([]byte, 8)             // the line, and no comment
+	tag := make([]byte, 8)              // the line, and no comment
 	tag = le.AppendUint32(tag, 1<<32-1) // no namespace
 	tag = le.AppendUint32(tag, 0)
 	for _, n := range []int{20, 20, len(attrs) / 2, 0, 0, 0} {

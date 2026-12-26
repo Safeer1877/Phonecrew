@@ -20,7 +20,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 )
 
@@ -128,11 +127,13 @@ func loadKey(path string) (string, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return "", err
 	}
+	if err := onlyMine(filepath.Dir(path)); err != nil { // logins and what phones remember will be in it too
+		return "", err
+	}
 	key := hex.EncodeToString(raw)
 	return key, writeFile(path, []byte(key), 0o600)
 }
 
-// reload reads the fleet file again, for example after it was edited by hand.
 // repaired reads a setup again that could not be read, once somebody changed it.
 func (s *Server) repaired() {
 	info, err := os.Stat(s.file)
@@ -181,7 +182,7 @@ func (s *Server) use(c *Config, problem error) {
 	if problem != nil {
 		s.problem = problem.Error()
 	}
-	if s.noRelay = errors.Is(problem, syscall.EADDRINUSE); s.noRelay {
+	if s.noRelay = errors.Is(problem, errPortTaken); s.noRelay {
 		time.AfterFunc(2*time.Second, s.retryRelay)
 	}
 	s.mu.Unlock()

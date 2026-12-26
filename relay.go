@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"net"
@@ -27,6 +28,8 @@ func StartRelay(c *Config, phones []*Phone) (*Relay, error) {
 	return openRelay(c, phones, &network{state: map[string]string{}})
 }
 
+var errPortTaken = errors.New("another program has it, maybe a second Phonecrew. Close that, or change relay.first_port in the setup")
+
 func openRelay(c *Config, phones []*Phone, n *network) (*Relay, error) {
 	r := &Relay{counts: map[string]*atomic.Int64{}, network: n}
 	if err := c.keepPorts(); err != nil {
@@ -39,7 +42,10 @@ func openRelay(c *Config, phones []*Phone, n *network) (*Relay, error) {
 		ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", p.Port))
 		if err != nil {
 			r.Close()
-			return nil, fmt.Errorf("relay for %s: %w (is another phonecrew running? otherwise change relay.first_port)", p.Name, err)
+			if portTaken(err) {
+				err = errPortTaken
+			}
+			return nil, fmt.Errorf("%s can't reach your backend, because port %d can't be used: %w", p.Name, p.Port, err)
 		}
 		count := &atomic.Int64{}
 		r.counts[p.Name] = count

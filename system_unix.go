@@ -56,6 +56,12 @@ func freeDiskMB(dir string) (int, error) {
 // interrupt asks a program that Phonecrew started to stop, and to clean up first.
 func interrupt(p *os.Process) error { return p.Signal(syscall.SIGINT) }
 
+// portTaken tells whether another program has the port.
+func portTaken(err error) bool { return errors.Is(err, syscall.EADDRINUSE) }
+
+// The mode of a file says all there is to say about who may read it.
+func onlyMine(string) error { return nil }
+
 // useTerminal, movesLate and hideWindows are needed on Windows only.
 func useTerminal()              {}
 func movesLate(error) bool      { return false }
