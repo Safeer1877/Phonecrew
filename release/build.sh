@@ -11,6 +11,7 @@ eval "$(grep -E '^(runner|idb|simslim)_(version|sum)=[0-9a-f.]+$' "Start Phonecr
 rcodesign_version=0.29.0 # signs Mac apps
 rcodesign_sum=dbe85cedd8ee4217b64e9a0e4c2aef92ab8bcaaa41f20bde99781ff02e600002
 image_commit=c3ea1b21ecd874021081ff1205351bde2db22a06 # makes disk images; Mozilla uses it for Firefox
+agent_device_version=v0.15.2 # only for its license; maestro-runner has code of the 0.15 series
 ds_store_version=1.3.4 # places the icons in the window
 macos=15.0             # idb needs it
 
@@ -56,24 +57,63 @@ modules="$(go env GOMODCACHE)"
 GOBIN= GOPATH="$work/go" GOMODCACHE="$modules" go install "github.com/mobai-app/simslim/cmd/simslim@v$simslim_version"
 install -m 755 "$work/go/bin/darwin_arm64/simslim" "$tools/simslim"
 
-# The licenses of everything that travels along.
-curl -fsSL --retry 3 -o "$inside/Resources/licenses/idb.txt" "https://raw.githubusercontent.com/facebook/idb/v$idb_version/LICENSE"
-cp "$tools/maestro-runner/LICENSE" "$inside/Resources/licenses/maestro-runner.txt"
-{
-	echo "Go $(go env GOROOT)"
-	go version -m "$inside/MacOS/phonecrew" "$tools/simslim" |
-		awk '$1 == "dep" || ($1 == "mod" && $3 != "(devel)" && $2 !~ /phone-simulators$/) { print $2 "@" $3 }' | sort -u |
-		xargs go mod download -json | python3 -c '
+# The licenses of everything that travels along, one file for each project.
+licenses="$inside/Resources/licenses"
+
+# keep <name> <folder> [find options]: every license and notice in the folder,
+# also those of code from others that the project includes.
+keep() {
+	local name="$1" dir="$2" file found=
+	shift 2
+	while IFS= read -r file; do
+		found=yes
+		printf '===== %s =====\n\n' "${file#"$dir"/}"
+		cat "$file"
+		echo
+	done < <(find "$dir" "$@" -type f \( -iname 'license*' -o -iname 'copying*' -o -iname 'notice*' -o -iname 'patents*' \) \
+		! -name '*.go' ! -name '*.h' ! -name '*.sh' | sort) > "$licenses/$name.txt"
+	[ -n "$found" ] || { echo "$name has no license file"; exit 1; }
+}
+
+# source_of <name> <repository> <commit or tag>: the source code of a project.
+source_of() {
+	git init -q "$work/source/$1"
+	git -C "$work/source/$1" fetch -q --depth 1 "https://github.com/$2" "$3"
+	git -C "$work/source/$1" checkout -q FETCH_HEAD
+}
+
+keep Phonecrew "$PWD" -maxdepth 1
+cp THIRD_PARTY_NOTICES.md "$licenses/"
+keep Go "$(go env GOROOT)" -maxdepth 1
+# maestro-runner's own list of licenses is empty, so its modules are read from
+# the program, like those of the others.
+go version -m "$inside/MacOS/phonecrew" "$tools/simslim" "$tools/maestro-runner/bin/maestro-runner" |
+	awk '$1 == "dep" || ($1 == "mod" && $3 != "(devel)" && $2 !~ /phone-simulators$/) { print $2 "@" $3 }' | sort -u |
+	xargs go mod download -json | python3 -c '
 import json, sys
 text, at, read = sys.stdin.read(), 0, json.JSONDecoder()
 while text[at:].strip():
     module, at = read.raw_decode(text, at + len(text[at:]) - len(text[at:].lstrip()))
-    print(module["Path"], module["Dir"])'
-} | while read -r name dir; do
-	found="$(find "$dir" -maxdepth 1 -iname 'license*' -o -maxdepth 1 -iname 'copying*' | head -1)"
-	[ -n "$found" ] || { echo "$name has no license file"; exit 1; }
-	install -m 644 "$found" "$inside/Resources/licenses/$(echo "$name" | tr / -).txt"
+    print(module["Path"] + "@" + module["Version"], module["Dir"])' |
+	while read -r name dir; do keep "$(echo "$name" | tr / -)" "$dir"; done
+keep maestro-runner "$tools/maestro-runner"
+source_of idb facebook/idb "v$idb_version"
+keep idb "$work/source/idb"
+# The Swift packages inside idb.
+python3 -c '
+import json, sys
+for package in json.load(open(sys.argv[1]))["pins"]:
+    print(package["location"].removeprefix("https://github.com/").removesuffix(".git"), package["state"]["revision"])
+' "$work/source/idb/Package.resolved" | while read -r repository commit; do
+	name="$(basename "$repository")"
+	source_of "$name" "$repository" "$commit"
+	keep "$name" "$work/source/$name"
 done
+# Two projects whose code is inside others without its license file.
+text() { curl -fsSL --retry 3 -o "$licenses/$1.txt" "https://raw.githubusercontent.com/$2/LICENSE"; }
+text agent-device "callstackincubator/agent-device/$agent_device_version" # in maestro-runner
+boringssl="$(grep -oE '[0-9a-f]{40}' "$work/source/swift-crypto/Sources/CCryptoBoringSSL/hash.txt")"
+text boringssl "google/boringssl/$boringssl" # in swift-crypto and swift-nio-ssl
 
 # The same tools always give the same file, so an update unpacks them again
 # only when they changed.

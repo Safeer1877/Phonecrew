@@ -396,6 +396,18 @@ slimmed by [SimSlim](https://github.com/MobAI-App/simslim), Google's emulator,
 [idb](https://github.com/facebook/idb) for live screens, and
 [maestro-runner](https://github.com/devicelab-dev/maestro-runner) for scripts.
 
+## License
+
+Phonecrew is under the [Apache License 2.0](LICENSE). You may use, change, share and
+sell it, also as part of your own product, as long as you keep the license and the
+[notice](NOTICE). The license doesn't cover the Phonecrew name and logo as a brand for
+your own version.
+
+The tools it builds on keep their own licenses, which are in
+[Third-party software](THIRD_PARTY_NOTICES.md). One part that comes with the download is
+free but not open source: the helper apps by DeviceLab that play scripts on the phones.
+They may be passed on only unchanged and together with maestro-runner.
+
 <p align="center">
   <br>
   <img src="docs/images/logo.png" width="56" alt="The Phonecrew logo">
