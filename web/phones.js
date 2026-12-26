@@ -144,7 +144,7 @@ function fit() {
   if (!floor) return;
   const set = w => floor.style.setProperty('--w', w);
   if (style('size') !== 'fit') return set(SIZES[style('size')]);
-  let small = 84, large = 236;
+  let small = 62, large = 236;
   while (large - small > 2) {
     const w = (small + large) >> 1;
     set(w);

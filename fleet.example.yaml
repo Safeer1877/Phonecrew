@@ -26,11 +26,13 @@ android:
   memory_mb: 1152             # raise it, for example to 2048, if a heavy app gets slow or closes
   sleep_after_minutes: 3      # an unused phone sleeps and wakes when it is used; 0 = never
   own_ids: false              # true: each phone gets its own ANDROID_ID, but starts slower
+  fresh: false                # true: phones start clean every time, instead of keeping apps and accounts
 
 apps:
   workforce:
     ios:     {id: com.example.workforce, path: builds/Workforce.app}
     android: {id: com.example.workforce, path: builds/workforce.apk}
+    web: https://app.staging.example.com   # what browser phones open
 
 groups:
   - name: guards
@@ -44,12 +46,18 @@ groups:
 
   - name: supervisors
     platform: ios
+    complete: true                       # an iPhone with all of Apple's services; takes more memory
     count: 2
     app: workforce
     flow: flows/approve.yaml
     accounts:
       - {username: supervisor1@example.com, password: "${SUPERVISOR_PASSWORD}"}
       - {username: supervisor2@example.com, password: "${SUPERVISOR_PASSWORD}"}
+
+  - name: visitors
+    platform: web                        # browser phones: Chrome in the size of a phone, not a real phone
+    count: 3
+    app: workforce
 
   - name: managers
     role: manager

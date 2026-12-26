@@ -3,6 +3,9 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"image"
+	"image/color"
+	"image/draw"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -141,6 +144,10 @@ func TestExplore(t *testing.T) {
 	did := run.did(0)
 	if !strings.Contains(did, "Tap “My shifts”") || strings.Contains(did, "Sign out") || strings.Contains(did, "Clock in") {
 		t.Errorf("walked %s", did)
+	}
+	// Every move is a step of its own, else the map would show ways that aren't there.
+	if !strings.Contains(did, "Go back") || strings.Count(did, "Open the app") < 2 {
+		t.Errorf("moves are missing: %s", did)
 	}
 	if _, err := d.fleetTab("guards-1"); err != nil {
 		t.Error(err)
@@ -296,5 +303,77 @@ func TestScriptsWantTheWholeText(t *testing.T) {
 	}
 	if e := findElement(things, "shifts"); e == nil {
 		t.Error("an AI can't point at a part of a text any more")
+	}
+}
+
+// What was tested before a crash is not lost, and says that it is not all.
+func TestResultsSurviveACrash(t *testing.T) {
+	before := &runs{dir: t.TempDir(), changed: func() {}, open: map[string]*recorder{}}
+	rec, err := before.begin("Sign in", "you", request{}, []*Phone{{Name: "a"}, {Name: "b"}, {Name: "c"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec.begins("a")
+	rec.ends("a", time.Second, nil)
+	rec.saved = time.Time{} // two seconds later
+	rec.begins("b")
+
+	after := &runs{dir: before.dir, changed: func() {}, open: map[string]*recorder{}}
+	list := after.list()
+	if len(list) != 1 || list[0].Result != stopped || list[0].Why == "" || list[0].Ended.IsZero() || list[0].Count[passed] != 1 || list[0].Count[stopped] != 1 || list[0].Count[skipped] != 1 {
+		t.Errorf("%+v", list)
+	}
+}
+
+func TestSetupRepairedByHand(t *testing.T) {
+	d := newDesk(t, webGroups)
+	file := filepath.Join(d.c.dir, "fleet.yaml")
+	good, err := os.ReadFile(file)
+	d.must(err)
+	d.must(os.WriteFile(file, []byte("groups: [{"), 0o600))
+	d.s.reload()
+	d.s.repaired()
+	if d.s.config() != nil {
+		t.Fatal("a broken setup was taken")
+	}
+	d.must(os.WriteFile(file, good, 0o600))
+	d.must(os.Chtimes(file, time.Now(), time.Now().Add(time.Second)))
+	d.s.repaired()
+	if d.s.config() == nil {
+		t.Error("the repaired setup was not read")
+	}
+}
+
+// Two pages with one layout and another colour at the top are two screens. The
+// same page with other words, or in the colours of another role, is one.
+func TestScreensToldApart(t *testing.T) {
+	page := func(top color.RGBA, rows ...int) image.Image {
+		img := image.NewRGBA(image.Rect(0, 0, 300, 650))
+		fill := func(r image.Rectangle, c color.Color) {
+			draw.Draw(img, r, image.NewUniform(c), image.Point{}, draw.Src)
+		}
+		fill(img.Bounds(), color.White)
+		fill(image.Rect(0, 40, 300, 180), top)
+		for i, wide := range rows {
+			fill(image.Rect(20, 220+i*70, 20+wide, 250+i*70), color.Black)
+		}
+		return img
+	}
+	green, blue := color.RGBA{20, 110, 70, 255}, color.RGBA{30, 90, 190, 255}
+	r := &recorder{run: &Run{}}
+	home := r.screenOf("a", newLook(page(green, 200, 180, 220, 120, 90)))
+	for name, c := range map[string]struct {
+		picture image.Image
+		same    bool
+	}{
+		"with a changed word":         {page(green, 200, 180, 220, 150, 90), true},
+		"in the colours of a role":    {page(blue, 200, 180, 220, 120, 90), true},
+		"another page laid out alike": {page(blue, 200, 180, 240, 200, 200), false},
+		"another page":                {page(green, 60, 250), false},
+	} {
+		if got := (&recorder{run: r.run, screens: r.screens[:1:1]}).screenOf("a", newLook(c.picture)); (got == home) != c.same {
+			like, _ := newLook(c.picture).same(r.screens[0])
+			t.Errorf("%s: the same is %v, %d%% alike", name, got == home, like)
+		}
 	}
 }

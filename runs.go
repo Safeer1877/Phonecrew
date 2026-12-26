@@ -78,8 +78,9 @@ type recorder struct {
 
 	mu      sync.Mutex
 	run     *Run
-	number  int        // of pictures
-	screens []*outline // the different ones
+	number  int       // of pictures
+	screens []*look   // the different ones
+	saved   time.Time // when it was last written down
 }
 
 // runs keeps the runs of one setup.
@@ -113,6 +114,7 @@ func (r *runs) begin(name, by string, again request, phones []*Phone) (*recorder
 		}
 	}
 	rec := &recorder{dir: filepath.Join(r.dir, run.ID), pictures: again.Pictures != "end", changed: r.changed, run: run}
+	rec.save()
 	r.open[run.ID] = rec
 	return rec, nil
 }
@@ -121,19 +123,7 @@ func (r *runs) begin(name, by string, again request, phones []*Phone) (*recorder
 func (r *runs) end(rec *recorder, err error) error {
 	rec.mu.Lock()
 	run := rec.run
-	run.Ended = time.Now()
-	run.Result = passed
-	for _, p := range run.Phones {
-		switch p.Result {
-		case waiting:
-			p.Result = skipped
-		case running:
-			p.Result = stopped
-		}
-		if p.Result == failed {
-			run.Result = failed
-		}
-	}
+	run.close(time.Now())
 	switch {
 	case errors.Is(err, context.Canceled):
 		run.Result = stopped
@@ -154,6 +144,22 @@ func (r *runs) end(rec *recorder, err error) error {
 	r.tidy()
 	r.changed()
 	return err
+}
+
+// close gives everything that was still going on its result.
+func (run *Run) close(at time.Time) {
+	run.Ended, run.Result = at, passed
+	for _, p := range run.Phones {
+		switch p.Result {
+		case waiting:
+			p.Result = skipped
+		case running:
+			p.Result = stopped
+		}
+		if p.Result == failed {
+			run.Result = failed
+		}
+	}
 }
 
 func (r *runs) ids() []string {
@@ -199,7 +205,18 @@ func (r *runs) get(id string) (*Run, error) {
 		return nil, err
 	}
 	run := &Run{}
-	return run, json.Unmarshal(data, run)
+	if err := json.Unmarshal(data, run); err != nil {
+		return nil, err
+	}
+	if rec == nil && run.Result == running { // Phonecrew ended in the middle of it
+		at := run.Began
+		if info, err := os.Stat(filepath.Join(r.dir, id, "run.json")); err == nil {
+			at = info.ModTime()
+		}
+		run.close(at)
+		run.Result, run.Why = stopped, "Phonecrew was closed before this was done"
+	}
+	return run, nil
 }
 
 // RunLine is a run in the list.
@@ -219,7 +236,7 @@ func (r *runs) list() []RunLine {
 	for _, id := range r.ids() {
 		run, err := r.get(id)
 		if err != nil {
-			continue // Phonecrew was stopped in the middle of it
+			continue // it can't be read
 		}
 		out = append(out, *run.line())
 	}
@@ -267,8 +284,20 @@ func (r *recorder) on(phone string, change func(*RunPhone)) {
 	if i := slices.IndexFunc(r.run.Phones, func(p *RunPhone) bool { return p.Name == phone }); i >= 0 {
 		change(r.run.Phones[i])
 	}
+	if time.Since(r.saved) > 2*time.Second {
+		r.save()
+	}
 	r.mu.Unlock()
 	r.changed()
+}
+
+// save writes down what there is so far, so that it is not lost if Phonecrew or
+// the Mac goes off. The end is written for sure, see runs.end.
+func (r *recorder) save() {
+	r.saved = time.Now()
+	if data, err := json.Marshal(r.run); err == nil {
+		writeFile(filepath.Join(r.dir, "run.json"), data, 0o600)
+	}
 }
 
 func (r *recorder) begins(phone string) { r.on(phone, func(p *RunPhone) { p.Result = running }) }
@@ -314,9 +343,9 @@ func (r *recorder) picture(phone string, screen []byte) (name string, number int
 	width := min(runWidth, b.Dx())
 	small := image.NewRGBA(image.Rect(0, 0, width, b.Dy()*width/b.Dx()))
 	draw.ApproxBiLinear.Scale(small, small.Bounds(), full, b, draw.Src, nil)
-	shape := newOutline(small)
+	seen := newLook(small)
 	r.mu.Lock()
-	number = r.screenOf(phone, shape)
+	number = r.screenOf(phone, seen)
 	r.number++
 	name = fmt.Sprintf("%s-%03d.jpg", phone, r.number)
 	r.mu.Unlock()
@@ -331,34 +360,42 @@ func (r *recorder) picture(phone string, screen []byte) (name string, number int
 	return name, number
 }
 
-// outline is what is left of a screen when only its shapes count: where it gets
-// darker or lighter. Colours, themes of a role and a changed word hardly matter.
-type outline [outlineW * outlineH]bool
+// look is what tells one screen of an app from another: its outlines, which are
+// where it gets darker or lighter, and roughly its colours. A changed word or
+// number hardly matters to either.
+type look struct {
+	outline [outlineW * outlineH]bool
+	colours [6 * 12 * 4]uint8
+}
 
 const outlineW, outlineH = 48, 104
 
-func newOutline(img image.Image) *outline {
+func newLook(img image.Image) *look {
+	l := &look{}
 	g := image.NewGray(image.Rect(0, 0, outlineW, outlineH))
 	draw.BiLinear.Scale(g, g.Bounds(), img, img.Bounds(), draw.Src, nil)
-	o := &outline{}
 	const statusBar = 5 // the clock is always different
 	for y := statusBar; y < outlineH-1; y++ {
 		for x := range outlineW - 1 {
 			at := int(g.Pix[y*outlineW+x])
-			o[y*outlineW+x] = abs(float64(at-int(g.Pix[y*outlineW+x+1]))) > 10 || abs(float64(at-int(g.Pix[(y+1)*outlineW+x]))) > 10
+			l.outline[y*outlineW+x] = abs(float64(at-int(g.Pix[y*outlineW+x+1]))) > 10 || abs(float64(at-int(g.Pix[(y+1)*outlineW+x]))) > 10
 		}
 	}
-	return o
+	c := image.NewRGBA(image.Rect(0, 0, 6, 12))
+	draw.BiLinear.Scale(c, c.Bounds(), img, img.Bounds(), draw.Src, nil)
+	copy(l.colours[:], c.Pix)
+	return l
 }
 
-// like tells how much of two pictures is the same, in percent.
-func (o *outline) like(on *outline) int {
+// like tells how much of the outlines of two pictures is the same, in percent.
+func (l *look) like(other *look) int {
 	both, either := 0, 0
-	for i := range o {
-		if o[i] && on[i] {
+	for i, a := range l.outline {
+		b := other.outline[i]
+		if a && b {
 			both++
 		}
-		if o[i] || on[i] {
+		if a || b {
 			either++
 		}
 	}
@@ -368,27 +405,38 @@ func (o *outline) like(on *outline) int {
 	return both * 100 / either
 }
 
+// same tells whether two pictures show the same screen, and how alike they are.
+// Pages of one app are often laid out alike, up to 75% in the apps this was tried
+// with, and the same page for another person is alike to 95% or more.
+func (l *look) same(other *look) (int, bool) {
+	like, apart := l.like(other), 0
+	for i, c := range l.colours {
+		apart = max(apart, int(c)-int(other.colours[i]), int(other.colours[i])-int(c))
+	}
+	return like, like >= 90 || like >= 80 && apart < 40
+}
+
 // typingRE finds the steps that fill in a screen and don't leave it.
 var typingRE = regexp.MustCompile(`^(Type |Clear the field|Hide the keyboard|inputText|eraseText|hideKeyboard)`)
 
 // screenOf gives a picture the number of the screen it shows, maybe with other
 // words on it. A form that was just filled in is still the same screen, although
 // there may be a keyboard over it now.
-func (r *recorder) screenOf(phone string, shape *outline) int {
+func (r *recorder) screenOf(phone string, seen *look) int {
 	if i := slices.IndexFunc(r.run.Phones, func(p *RunPhone) bool { return p.Name == phone }); i >= 0 {
 		steps := r.run.Phones[i].Steps
-		if n := len(steps); n > 0 && steps[n-1].Screen > 0 && typingRE.MatchString(steps[n-1].What) && shape.like(r.screens[steps[n-1].Screen-1]) >= 20 {
+		if n := len(steps); n > 0 && steps[n-1].Screen > 0 && typingRE.MatchString(steps[n-1].What) && seen.like(r.screens[steps[n-1].Screen-1]) >= 20 {
 			return steps[n-1].Screen
 		}
 	}
-	best, number := 60, 0
-	for i, o := range r.screens {
-		if like := shape.like(o); like >= best && (number == 0 || like > best) {
+	best, number := 0, 0
+	for i, other := range r.screens {
+		if like, same := seen.same(other); same && (number == 0 || like > best) {
 			best, number = like, i+1
 		}
 	}
 	if number == 0 {
-		r.screens = append(r.screens, shape)
+		r.screens = append(r.screens, seen)
 		number = len(r.screens)
 	}
 	return number

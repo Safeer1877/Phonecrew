@@ -162,8 +162,9 @@ function chart(r) {
       n.shots.push(s);
       n.phones.add(p.name);
       if (s.result === 'failed') n.bad = true;
+      if (/^Open the app/.test(s.text)) from = null; // not a way through the app
       if (!from) starts.add(s.screen);
-      else if (from.screen !== s.screen) {
+      else if (from.screen !== s.screen && from.text !== 'Go back') { // back says nothing about what leads where
         const key = from.screen + '-' + s.screen;
         if (!ways.has(key)) ways.set(key, { from: from.screen, to: s.screen, x: from.x, y: from.y, text: from.text, phones: new Set() });
         ways.get(key).phones.add(p.name);
@@ -204,7 +205,8 @@ function map(r) {
       n.y = tops[n.column] ??= EDGE;
       tops[n.column] += n.high + 52 + DOWN;
     }
-    const width = Math.max(...nodes.map(n => n.x)) + WIDE + EDGE, height = Math.max(...tops) - DOWN + EDGE, at = new Map(nodes.map(n => [n.id, n]));
+    // Ways back bend out to the right of the last screens.
+    const width = Math.max(...nodes.map(n => n.x)) + WIDE + EDGE + 40, height = Math.max(...tops) - DOWN + EDGE, at = new Map(nodes.map(n => [n.id, n]));
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     svg.setAttribute('class', 'ways');
     svg.setAttribute('width', width);
@@ -222,5 +224,5 @@ function map(r) {
         shot(r, one, () => large(r, n.shots, 0)), h('b', { title: text }, text), h('span', { title: [...n.phones].join(', ') }, n.phones.size === r.phones.length && r.phones.length > 1 ? `All ${r.phones.length} phones` : n.phones.size < 3 ? [...n.phones].join(', ') : `${n.phones.size} of ${r.phones.length} phones`));
     }));
   });
-  return [h('div', { className: 'row', style: 'margin-bottom:12px' }, h('span', { className: 'soft' }, `${many(nodes.length, 'screen')}. An arrow leads from the spot that was pressed to what came next.`), h('span', { className: 'gap' }), h('label', {}, 'Show', pick(who, whose, v => { who = v; draw(); }, { 'aria-label': 'Whose way' })), h('span', { className: 'row' }, nearer(-1, 'minus', 'Smaller'), nearer(1, 'plus', 'Larger'))), box];
+  return [h('div', { className: 'row', style: 'margin-bottom:12px' }, h('span', { className: 'soft' }, `${many(nodes.length, 'screen')}. Arrows start where it was pressed.`), h('span', { className: 'gap' }), h('label', {}, 'Show', pick(who, whose, v => { who = v; draw(); }, { 'aria-label': 'Whose way' })), h('span', { className: 'row' }, nearer(-1, 'minus', 'Smaller'), nearer(1, 'plus', 'Larger'))), box];
 }

@@ -1,7 +1,7 @@
 # Let an AI use the phones
 
 Claude, ChatGPT and other AI apps can start your phones, look at their screens,
-tap, type, and make and run scripts. They use
+tap, type, make and run scripts, and read what went wrong. They use
 [MCP](https://modelcontextprotocol.io), a common way for AI apps to use tools.
 
 An AI can't see the passwords: `type_login` types them on the phone. It can
@@ -21,7 +21,8 @@ These run on your Mac, so one step is enough:
   text from the page, and restart Claude.
 
 Then ask, for example: *"Start the guards, sign all of them in and clock in.
-Then check that the supervisor sees six open shifts."*
+Then check that the supervisor sees six open shifts."* Or: *"Run the check Explore the
+app on everyone, and tell me what failed and why."*
 
 ## ChatGPT
 
@@ -55,10 +56,16 @@ connects the two without opening your Mac to the internet.
 
 | Tool | What it does |
 | --- | --- |
-| `list_phones` | who is who, and which phones are on, off or asleep. A phone that is asleep wakes when it is used |
+| `list_phones` | who is who, which phones are on, off or asleep, and the scripts and routines. A phone that is asleep wakes when it is used |
 | `start_phones`, `stop_phones` | switch some or all phones on or off |
 | `see_screen`, `read_screen` | a picture of a screen, or its texts and buttons |
+| `wait_for` | wait until a text comes up on a screen |
 | `tap`, `swipe`, `press`, `type_text` | use a phone |
 | `type_login` | type the phone's own username or password |
-| `read_script`, `save_script`, `run_script` | make and play scripts |
+| `open_link` | open a web address or a link of your app |
+| `read_script`, `save_script` | make scripts |
+| `run_script` | play a script, a ready-made check or a routine, and tell how it went on each phone |
+| `get_result` | what each phone did in a run, step by step, and why some failed |
+| `set_network` | make the way to your backend slow, or cut it off, to see how the app copes |
+| `set_place` | tell phones where they are on the map |
 | `get_progress`, `cancel_work` | follow the work that was started last, or stop all work |

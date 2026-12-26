@@ -824,3 +824,29 @@ func TestOpenPhoneStaysAwake(t *testing.T) {
 		t.Error("a closed phone stays awake")
 	}
 }
+
+// What the page saves comes back the same, for every kind of phone.
+func TestSettingsOfEveryKind(t *testing.T) {
+	d := newDesk(t, webGroups)
+	read := func() (s Settings) {
+		_, body := d.call("GET", "/api/settings", nil, nil)
+		d.must(json.Unmarshal([]byte(body), &s))
+		return s
+	}
+	s := read()
+	s.Fresh, s.Apps = true, []AppSetting{{Name: "staff", IOSID: "com.example.staff", AndroidID: "com.example.staff", Web: "https://staff.example.com"}}
+	s.Groups = []GroupSetting{
+		{Name: "light", Platform: "ios", Count: 1, App: "staff", Push: true},
+		{Name: "whole", Platform: "ios", Count: 2, App: "staff", Complete: true},
+		{Name: "droids", Platform: "android", Google: true, Count: 1, App: "staff"},
+		{Name: "web", Platform: "web", Count: 3, App: "staff"},
+	}
+	d.ask("/api/settings", s)
+	got := read()
+	if !got.Fresh || got.Apps[0].Web != "https://staff.example.com" || len(got.Groups) != 4 {
+		t.Fatalf("%+v", got)
+	}
+	if g := got.Groups; !g[0].Push || g[0].Complete || !g[1].Complete || g[2].Platform != "android" || !g[2].Google || g[3].Platform != "web" || g[3].Count != 3 {
+		t.Errorf("%+v", got.Groups)
+	}
+}

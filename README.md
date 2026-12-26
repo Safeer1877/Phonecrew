@@ -8,11 +8,11 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.1.0.dmg"><img src="docs/images/download.png" width="260" alt="Download for Mac"></a>
+  <a href="https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.2.0.dmg"><img src="docs/images/download.png" width="260" alt="Download for Mac"></a>
 </p>
 
 <p align="center">
-  <sub>Version 1.1.0, 82 MB. Needs a Mac with Apple silicon and macOS 15 or newer.</sub>
+  <sub>Version 1.2.0, 82 MB. Needs a Mac with Apple silicon and macOS 15 or newer.</sub>
 </p>
 
 <p align="center">
@@ -27,12 +27,12 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/demo-dark.gif">
-  <img src="docs/images/demo-light.gif" alt="Demo: four guards are chosen with one drag, one phone is used by hand while the other three do the same, then all 15 phones play their own script">
+  <img src="docs/images/demo-light.gif" alt="Demo: some guards are chosen, one phone is used by hand while the others do the same, and then a check runs on all 12 phones and shows its result">
 </picture>
 
 <p align="center">
-  <sub>The real Phonecrew page with a made-up staff app, on stand-ins for phones and not on real simulators.
-  It shows how Phonecrew works, not how fast it is.</sub>
+  <sub>The real Phonecrew page with a made-up staff app on 12 browser phones. Browser phones are real
+  browsers in the size of a phone, not simulators. The demo doesn't show how fast simulators are.</sub>
 </p>
 
 ## Why Phonecrew
@@ -50,13 +50,13 @@ Tap on one phone, and the others press the same button on their own screens. Eac
 </td>
 <td width="33%" valign="top">
 <img src="docs/images/icon-script.svg" width="46" alt=""><br><br>
-<b>Scripts without code</b><br>
-Put steps such as <i>tap</i> and <i>type the password</i> in order, and play them on any phone.
+<b>Tests without code</b><br>
+Four checks are ready to run. For your own, do it once on a phone and press <b>Save</b>, or put steps in order.
 </td>
 <td width="33%" valign="top">
 <img src="docs/images/icon-groups.svg" width="46" alt=""><br><br>
 <b>Every role at once</b><br>
-Guards, cleaners and managers each do their own job at the same time.
+Guards, cleaners and managers each do their own job at the same time, by hand or every day at a set time.
 </td>
 </tr>
 <tr>
@@ -80,7 +80,7 @@ Claude, ChatGPT and other AI apps can start, watch and use the phones.
 
 ## Get started
 
-1. **Install.** [Download Phonecrew](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.1.0.dmg), open the file, and drag Phonecrew onto
+1. **Install.** [Download Phonecrew](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.2.0.dmg), open the file, and drag Phonecrew onto
    the **Applications** folder.
 2. **Open.** Phonecrew appears in your browser.
 3. **Start.** Choose how many iPhones and Android phones you want, and press
@@ -97,6 +97,7 @@ Claude, ChatGPT and other AI apps can start, watch and use the phones.
 | Phones | Where they come from |
 | --- | --- |
 | iPhones | Apple's Xcode, free in the App Store. |
+| Browser phones | Google Chrome, which most Macs have. They are for web apps only: a browser in the size of a phone, light and quick to start. **They are not real phones**, so test on the other kinds too. |
 | Android phones | One phone from Android Studio, also free. Make it once in its **Device Manager**, with a **Google APIs** system image. Phonecrew makes light copies and leaves the original as it is. |
 
 Your app needs a small change to use separate IP addresses, and iPhones need a
@@ -113,22 +114,53 @@ why. **Catch up** repeats on it what you did since the app or link was opened.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/phones-dark.png">
-  <img src="docs/images/phones-light.png" alt="The Phones page. One guard's phone is open, two guards do the same, and a manager's phone is marked as behind">
+  <img src="docs/images/phones-light.png" alt="The Phones page. One guard is used by hand, and two other guards do the same">
 </picture>
 
-### Build a script once, play it everywhere
+### Test without writing code
 
-Pick the steps, try them on one phone, and play them on all of them.
+- **Ready-made checks:** does the app open, can everyone sign in, are they still
+  signed in, and a walk through the whole app that leaves alone what sounds like
+  sending, paying, deleting or signing out.
+- **Record:** press **Record a script** on an open phone, use it, and save. Every
+  other phone can then do the same with its own login.
+- **Build:** put steps in order, and try them on one phone first.
+- **Routines** play scripts in order: supervisors confirm the team, everyone starts
+  work, then managers approve the hours.
+- **Set times** run a check, script or routine by itself on the days you choose,
+  while Phonecrew is open and your Mac is awake.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/scripts-dark.png">
-  <img src="docs/images/scripts-light.png" alt="The script builder, with seven steps that sign in and clock in">
+  <img src="docs/images/scripts-light.png" alt="The Tests page with the ready-made checks and a recorded script of three steps">
+</picture>
+
+### See what happened on every phone
+
+Each run says which phones passed, which failed and why, with a picture of every
+step. The last 100 runs are kept, and a run can be saved as one file to send to
+your team.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/results-dark.png">
+  <img src="docs/images/results-light.png" alt="The result of a check on 12 phones. 11 passed, and one failed because its password is wrong">
+</picture>
+
+### A map of your app
+
+The same run as a map: every screen that was found, and what was pressed to get from
+one to the next. Look at everyone's way, or at that of one role or phone.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/map-dark.png">
+  <img src="docs/images/map-light.png" alt="The map of the app, with eight screens and arrows between them">
 </picture>
 
 ### Set up your team
 
-Make a group for each role on the **Team** page, choose the kind of phone and the
-script, and paste its logins from a list. The **+** and **−** next to a group on
+Make a group for each role on the **Team** page, choose the kind of phone, and paste
+its logins from a list. iPhones run **light**, with only what one app needs, or
+**complete**, with all of Apple's services. The **+** and **−** next to a group on
 the Phones page add and remove phones.
 
 <picture>
@@ -136,15 +168,11 @@ the Phones page add and remove phones.
   <img src="docs/images/setup-light.png" alt="The setup of a group of four guards, each with a login">
 </picture>
 
-### Play a whole shift
+### Make it yours
 
-A routine plays scripts in order: supervisors confirm the team, then everyone
-starts work, then managers approve the hours.
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/routine-dark.png">
-  <img src="docs/images/routine-light.png" alt="A routine with three steps for five groups">
-</picture>
+White or black, or like your Mac. The side bar folds away with **⌘B**, **⌘K** finds
+any phone, script or page, and the **View** button sets the size of the phones and
+what stands under them.
 
 ## Ask an AI to do it
 
@@ -163,9 +191,12 @@ The AI never sees the passwords. It can switch phones off, but not delete them.
 | --- | --- | --- |
 | **Install on a Mac** | ✅&nbsp;Works | Installed and opened on a 2021 MacBook Pro. |
 | **iPhones** | ✅&nbsp;Works | Five run together on that Mac, each new one ready in 18 seconds. With all five in use at the same moment, the picture follows a finger in 79 ms, at 45 pictures a second. That took 64% of the processor, and 53% of the memory stayed free. |
-| **One phone moves them all** | 🟡&nbsp;Not&nbsp;yet | Tried with 15 real web pages in browsers that stood in for phones: all ended with exactly the same taps. The new way is not confirmed on real iPhones yet. |
+| **One phone moves them all** | 🟡&nbsp;Not&nbsp;yet | Works on browser phones: 15 ended with exactly the same taps. Not confirmed on real iPhones since it was rebuilt in version 1.1.0. |
+| **Browser phones** | ✅&nbsp;Works | 30 at the same time on a cloud computer with 4 cores and 16 GB of memory: started in 21 seconds, all signed in within 5 seconds after that. Not measured on a Mac. |
+| **Checks, recording, results, map** | 🟡&nbsp;Partly | Work on 12 browser phones with a made-up staff app. Not tried on real iPhones or Android phones yet. |
+| **Staying signed in** | 🟡&nbsp;Partly | Browser phones: 30 were still signed in after being switched off and on. iPhones and Android phones keep their storage too, but this is not confirmed on a Mac yet. |
 | **Android** | 🟡&nbsp;Not&nbsp;yet | On that Mac, Google's emulator froze while starting. Version 1.0.3 then tries other ways to start it, which is not confirmed on a Mac yet. |
-| **10 to 15 phones** | 🟡&nbsp;Not&nbsp;yet | Tried only with stand-ins. Never more than 5 real phones at once. |
+| **10 to 15 phones** | 🟡&nbsp;Not&nbsp;yet | Never more than 5 real iPhones at once, and none with Android. |
 | **Google sign-in, ChatGPT** | 🟡&nbsp;Not&nbsp;yet | Built, but nobody has tried them. |
 
 How many phones stay smooth depends on your Mac and your app. The **Speed test** tab
@@ -182,7 +213,7 @@ work at the same moment share one processor.
 - **Waiting costs little.** Android keeps the processor busy even when nobody uses
   it, so an Android phone with Google services falls asleep after 3 minutes
   without use, and wakes when you open it or run something on it. While it sleeps
-  it gets no push messages. Change this under **App, More options**.
+  it gets no push messages. Change this in **Settings**.
 - **It protects your Mac.** Phones start a few at a time. Before each one it
   checks the memory, and it adds none when less than 20% is free or macOS says it
   is about to run out.
@@ -241,11 +272,16 @@ turned off.
 <br>
 
 Your setup, logins, scripts and reports stay on your Mac, in the folder
-**Phonecrew** in your home folder. The logins are readable only by you. The page
+**Phonecrew** in your home folder. The logins are readable only by you.
+Phones keep their apps, accounts and data when you switch them off, quit, restart
+the Mac or update Phonecrew. Before a change that would make a phone new, Phonecrew
+asks you. The page
 works only on this Mac, and only with a secret key in its address. Nothing runs
 in the background after you press **Quit** with the phones switched off.
 
-Use test accounts. Reports can contain what was typed, passwords included, and
+**Settings** keeps the earlier setups, so you can go back to one.
+
+Use test accounts. Reports and pictures can contain what was typed, passwords included, and
 an AI that you connect sees what is on the screens.
 
 </details>
@@ -256,9 +292,10 @@ an AI that you connect sees what is on the screens.
 
 - **To update,** drag the newer Phonecrew onto Applications and open it. Your setup
   is kept.
-- **To free disk space,** press **Delete all phones** at the end of the
-  **App** tab. Your own simulators and Android Studio phones are never touched.
-  Reports of old runs are in `Phonecrew/.phonecrew/reports`; delete them when you like.
+- **To free disk space,** press **Delete all phones** at the end of
+  **Settings**. Your own simulators and Android Studio phones are never touched.
+  Logs of old runs are in `Phonecrew/.phonecrew/reports`; delete them when you
+  like. Of the results with pictures, in `runs` next to it, only the last 100 stay.
 - **To remove it,** delete all phones as above, press **Quit**, and delete Phonecrew,
   the **Phonecrew** folder in your home folder, and
   `~/Library/Application Support/Phonecrew`.

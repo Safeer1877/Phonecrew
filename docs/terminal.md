@@ -21,5 +21,11 @@ The page and Terminal share one file, `fleet.yaml`.
 `${PASSWORD}`, `${ROLE}`, `${GROUP}`, `${PHONE}`, `${PHONE_INDEX}`, `${PHONE_IP}`,
 `${APP_ID}`, `${BACKEND_URL}`, and anything under a group's `env`.
 
+A text in a script means the whole text of a button or field, in capitals or not. For
+a part of it, write `.*part.*`.
+
+Results with pictures and the map are made for runs from the page or by an AI, not
+for `phonecrew run`, which prints how each phone did and keeps the logs.
+
 Android phones without Google services can also run as
 [containers](android-containers.md).

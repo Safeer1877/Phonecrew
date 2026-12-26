@@ -2,22 +2,29 @@
 
 - **iPhone:** a simulator build, the `.app` from Xcode. Simulators can't run App
   Store downloads or `.ipa` files.
-- **Android:** any APK that supports ARM phones, also a downloaded one. Android
-  phones with Google services start fresh each time.
+- **Android:** any APK that supports ARM phones, also a downloaded one.
+- **Web app:** its address, for browser phones. They are real browsers in the size
+  of a phone, not real phones, and each has its own storage and login.
 
-- **Widgets** on iPhones show as white boxes, because the service that draws them
-  is off to save memory. If your app has a widget or a Live Activity, set
-  `ios: {keep: [web, widgets]}` in `fleet.yaml`.
+Phones keep their apps, accounts and data when they are switched off. If you would
+rather have Android phones start clean every time, set `android: {fresh: true}` in
+`fleet.yaml`.
+
+**Light or complete iPhones.** A light iPhone leaves out Apple services that one app
+under test rarely needs, so more phones fit on your Mac. Widgets show as white boxes
+on it, and Siri, Photos, Health and iCloud don't work. If your app needs one of
+these, choose **Complete iPhone** for its group on the **Team** page. For widgets
+alone, `ios: {keep: [web, widgets]}` in `fleet.yaml` is enough.
 
 ## Separate IPs
 
-Each phone talks to its own port on your Mac. phonecrew passes the request to
+Each phone talks to its own port on your Mac. Phonecrew passes the request to
 your backend, online or on the Mac, with that phone's IP in the `X-Phone-IP`
 header, and also in the usual `X-Forwarded-For` and `X-Real-IP`. Prefer
 `X-Phone-IP` for an online backend, because hosting services often rewrite the
 other two.
 
-**1. Your app's test build must use the address it is given.** phonecrew passes
+**1. Your app's test build must use the address it is given.** Phonecrew passes
 `BACKEND_URL` when the app starts:
 
 ```swift
@@ -57,7 +64,12 @@ proxies: [http://user:pass@proxy1.example:8080, http://user:pass@proxy2.example:
 ## Signing in
 
 Use test accounts, one per phone. For Google sign-in, use phones with Google
-services. Google may block scripted sign-ins, so do the first sign-in by hand.
+services. Google may block scripted sign-ins, and sign-ins on browser phones, so do
+the first sign-in by hand. It stays after that.
+
+Permissions, such as the one for the camera, are given to your app when it is
+installed, and common questions in English are answered. Anything else that pops up
+on a phone waits for you.
 
 The logins are stored in `fleet.yaml` on your Mac, readable only by you. Reports
-can contain what was typed, passwords included. Git ignores both.
+and pictures can contain what was typed, passwords included. Git ignores both.

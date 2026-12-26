@@ -489,10 +489,15 @@ func (h *tester) explore(ctx context.Context) error {
 			continue
 		}
 		// Nothing new here, so back, and from the start when that leads nowhere.
-		if barren++; barren <= 3 && h.back(ctx, now) == nil {
-			if after, err := h.settle(ctx); err != nil {
+		if barren++; barren <= 3 {
+			err := h.back(ctx, now)
+			if err == nil {
+				now, err = h.settle(ctx)
+			}
+			if err != nil && !errors.Is(err, device.ErrUnsupported) {
 				return err
-			} else if key(after) != here {
+			}
+			if err == nil && key(now) != here {
 				continue
 			}
 		}
@@ -500,7 +505,7 @@ func (h *tester) explore(ctx context.Context) error {
 			break
 		}
 		barren = 0
-		if err := h.open(ctx, false); err != nil {
+		if err := h.start(ctx); err != nil {
 			return err
 		}
 		if _, err := h.wait(ctx, waitLong, func(t []device.Element) bool { return len(readable(t)) > 0 }); err != nil {
@@ -540,15 +545,21 @@ func (h *tester) next(things []device.Element, pressed map[string]bool) *device.
 }
 
 func (h *tester) back(ctx context.Context, now []device.Element) error {
+	x, y, press := nowhere, nowhere, func() error { return h.sess.Press(ctx, device.Back) }
 	if h.p.Platform == "ios" { // no button for it: the arrow at the top left
-		for i, e := range now {
-			if pressable(e) && e.Frame.Y < .14 && e.Frame.X < .15 && !carefulRE.MatchString(e.Label) {
-				return h.pressOn(ctx, &now[i])
-			}
+		i := slices.IndexFunc(now, func(e device.Element) bool {
+			return pressable(e) && e.Frame.Y < .14 && e.Frame.X < .15 && !carefulRE.MatchString(e.Label)
+		})
+		if i < 0 {
+			return device.ErrUnsupported
 		}
-		return device.ErrUnsupported
+		x, y = now[i].Frame.X+now[i].Frame.W/2, now[i].Frame.Y+now[i].Frame.H/2
+		press = func() error { return h.pressOn(ctx, &now[i]) }
 	}
-	return h.sess.Press(ctx, device.Back)
+	return h.do(ctx, "Go back", func(spot func(x, y float64)) error {
+		spot(x, y)
+		return press()
+	})
 }
 
 // where is the website a browser phone is on, and empty for apps.

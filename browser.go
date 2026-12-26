@@ -417,7 +417,8 @@ func (t *tab) back(ctx context.Context) error {
 	if extra != "" {
 		return t.browser(ctx, "Target.closeTarget", fields{"targetId": extra}, nil)
 	}
-	return t.run(ctx, "history.back()", nil)
+	// Only after the answer, which would be lost with the page it comes from.
+	return t.run(ctx, "void setTimeout(() => history.back())", nil)
 }
 
 /* What a hand does. */

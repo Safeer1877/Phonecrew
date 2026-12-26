@@ -205,6 +205,8 @@ func (h *tester) steps(ctx context.Context, steps []Step) error {
 	return nil
 }
 
+const nowhere = -1.0 // the spot of a step that leaves a screen without pressing on it
+
 // do does one step and writes it down, with the screen as it was before.
 func (h *tester) do(ctx context.Context, what string, act func(spot func(x, y float64)) error) error {
 	s := RunStep{Script: h.script, What: h.p.hide(what), Result: passed}
@@ -219,7 +221,9 @@ func (h *tester) do(ctx context.Context, what string, act func(spot func(x, y fl
 	// A tap is shown on the screen that has the button, so its picture is taken
 	// once the button is there.
 	err := act(func(x, y float64) {
-		s.X, s.Y = &x, &y
+		if x != nowhere {
+			s.X, s.Y = &x, &y
+		}
 		picture()
 	})
 	picture()

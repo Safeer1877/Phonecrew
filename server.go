@@ -57,6 +57,7 @@ type Server struct {
 	relay     *Relay
 	changing  bool      // another setup is being put in place
 	problem   string    // why there is no usable setup, or no relay
+	brokenAt  time.Time // the setup that was last tried in vain
 	noRelay   bool      // another program has its ports, maybe an older version that is still closing
 	trouble   string    // why the phones' states can't be read
 	jobs      []*job    // going on now
@@ -118,6 +119,20 @@ func loadKey(path string) (string, error) {
 }
 
 // reload reads the fleet file again, for example after it was edited by hand.
+// repaired reads a setup again that could not be read, once somebody changed it.
+func (s *Server) repaired() {
+	info, err := os.Stat(s.file)
+	s.mu.Lock()
+	again := err == nil && s.c == nil && s.problem != "" && !info.ModTime().Equal(s.brokenAt)
+	if again {
+		s.brokenAt = info.ModTime()
+	}
+	s.mu.Unlock()
+	if again {
+		s.reload()
+	}
+}
+
 func (s *Server) reload() {
 	c, err := LoadConfig(s.file)
 	if err != nil {

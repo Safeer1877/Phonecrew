@@ -175,6 +175,7 @@ func (s *Server) tick(now time.Time) {
 // clock looks at the set times as long as Phonecrew is open.
 func (s *Server) clock() {
 	for pause(s.base, 10*time.Second) == nil {
+		s.repaired()
 		s.tick(time.Now())
 	}
 }
