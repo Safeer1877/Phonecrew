@@ -35,6 +35,7 @@ type follower struct {
 	note   string             // why it can't go on, empty when all is well
 	sure   int                // how much was done on the leader when this phone was last seen to show the same
 	doing  bool               // the first step has begun
+	closed bool               // the phone was switched off, or closed by itself
 	anew   bool               // what is remembered from before doesn't count any more
 	own    bool               // it did the same, and shows the screen of its own role
 	asks   *view              // a question that nobody has answered yet, see dialogs.go
@@ -115,22 +116,60 @@ func (f *follower) say(note string) {
 	f.crew.live.s.news.happened()
 }
 
-// run does the steps.
+// reconnect lets go of a phone that is no longer there.
+func (f *follower) reconnect() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.closed = true
+	if f.cancel != nil {
+		f.cancel()
+	}
+	f.waken()
+}
+
+// run does the steps. A phone that goes away meanwhile takes part again as soon as
+// it is back.
 func (f *follower) run(ctx context.Context) {
 	defer f.stop()
-	sess, release, err := f.crew.live.open(ctx, f.name)
-	if err != nil {
-		if ctx.Err() == nil {
-			f.say("Can't be used: " + err.Error())
+	for {
+		sess, release, err := f.crew.live.open(ctx, f.name)
+		if err == nil {
+			f.mu.Lock()
+			f.closed = false
+			f.mu.Unlock()
+			f.say("")
+			f.sess, f.tab = original(sess), tabIn(sess)
+			f.follow(ctx)
+			release()
+			f.restart(nil) // it can't do what it missed out of the blue, see catchUp
 		}
-		return
+		if ctx.Err() != nil {
+			return
+		}
+		for off := true; off; {
+			_, on := f.crew.live.s.phonesIn(On, Asleep)
+			if off = !slices.ContainsFunc(on, func(p *Phone) bool { return p.Name == f.name }); off {
+				f.say("It is off. Press Start, and it goes on")
+			} else if err != nil {
+				f.say("Can't be used: " + err.Error())
+			}
+			if pause(ctx, time.Second) != nil {
+				return
+			}
+		}
+		f.crew.poked() // then it is compared
 	}
-	defer release()
-	f.sess = original(sess)
-	f.tab = tabIn(sess)
+}
+
+// follow does the steps until the phone is gone.
+func (f *follower) follow(ctx context.Context) {
 	var before *step
 	for {
 		f.mu.Lock()
+		if f.closed {
+			f.mu.Unlock()
+			return
+		}
 		var s *step
 		if len(f.steps) > 0 {
 			s = f.steps[0]
@@ -357,33 +396,52 @@ func (c *crew) stood(ctx context.Context, s *step) bool {
 }
 
 // caughtUp drops the steps whose result this phone shows already, for example
-// because a dialog came up only on the leader.
+// because a dialog came up only on the leader. The leader may be further by now.
 func (f *follower) caughtUp(v *view) bool {
 	f.crew.mu.Lock()
-	now := f.crew.now
+	rests := slices.Clone(f.crew.rests)
 	f.crew.mu.Unlock()
-	switch {
-	case now == nil:
-		return false
-	case now.web != nil && v.web != nil:
-		if now.web.Page != v.web.Page || now.alike(v) < .85 {
-			return false
-		}
-	case now.pic == nil || v.pic == nil:
-		return false
-	default:
-		if _, share := now.pic.compare(v.pic); share < .85 {
-			return false
-		}
-	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if len(f.steps) == 0 || f.steps[0].number > now.after {
+	if len(f.steps) == 0 {
 		return false
 	}
 	head := f.steps[0]
-	f.steps = append([]*step{head}, slices.DeleteFunc(f.steps[1:], func(s *step) bool { return s.number <= now.after && !s.spare })...)
+	for _, s := range f.steps[1:] { // what it showed when the next thing was done
+		if s.spare || s.late || s.seen == nil {
+			continue
+		}
+		select {
+		case <-s.seen.ready:
+			if then := s.seen.view; then != nil {
+				rests = append(rests, &view{things: then.things, pic: then.pic, web: then.web, after: s.number - 1})
+			}
+		default:
+		}
+	}
+	done := -1
+	for _, then := range rests {
+		if then.after >= head.number && then.after > done && then.matches(v) {
+			done = then.after
+		}
+	}
+	if done < 0 {
+		return false
+	}
+	f.steps = append([]*step{head}, slices.DeleteFunc(f.steps[1:], func(s *step) bool { return s.number <= done && !s.spare })...)
 	return true
+}
+
+// matches tells whether two phones show nearly the same.
+func (v *view) matches(on *view) bool {
+	switch {
+	case v.web != nil && on.web != nil:
+		return v.web.Page == on.web.Page && v.alike(on) >= .85
+	case v.pic == nil || on.pic == nil:
+		return false
+	}
+	_, share := v.pic.compare(on.pic)
+	return share >= .85
 }
 
 // drag makes the same movement at the same speed. The end is made equal when the

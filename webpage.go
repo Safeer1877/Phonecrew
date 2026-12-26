@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"math"
 	"slices"
 	"strings"
@@ -543,6 +544,21 @@ func (f *follower) webTap(ctx context.Context, s *step) error {
 				return err
 			}
 			continue
+		}
+		if at.Covered && time.Since(began) > 300*time.Millisecond {
+			if v, err := f.look(ctx, false); err == nil {
+				if b := cookieButton(v.things); b != nil {
+					f.crew.live.s.log.add(fmt.Sprintf("%s: closed the notice about cookies with %s", f.name, describe(b)))
+					if err := f.press(ctx, b.Frame.X+b.Frame.W/2, b.Frame.Y+b.Frame.H/2, 0); err != nil {
+						return err
+					}
+					f.skipped = true
+					if err := pause(ctx, 300*time.Millisecond); err != nil {
+						return err
+					}
+					continue
+				}
+			}
 		}
 		if time.Since(began) > time.Second {
 			if v, err := f.look(ctx, false); err == nil && f.caughtUp(v) {
