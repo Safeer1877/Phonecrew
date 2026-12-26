@@ -421,11 +421,15 @@ func (d *emulatorDevice) ways() []way {
 	const enough = 2560 // from here the emulator doesn't treat a phone as a small one
 	// A phone with its own disk starts from there, so no memory is saved or shared.
 	alone := []string{"-gpu", chip, "-feature", "-" + sharedMemory}
+	// Vulkan runs through one more layer on a Mac. Google names doing without it as
+	// a way around trouble with graphics.
+	const noVulkan = "phones draw without Vulkan, which a few games need"
 	// Each way gives up one more thing that Phonecrew does differently from
 	// Android Studio. The last one gives up all of them.
 	ways := []way{
 		{args: alone},
 		{args: alone, stock: true, costs: "the emulator's own network services run too"},
+		{args: slices.Concat(alone, []string{"-feature", "-Vulkan"}), stock: true, costs: noVulkan},
 		{args: alone, stock: true, memory: enough, costs: "every Android phone takes about twice the memory, so fewer fit"},
 		{args: []string{"-gpu", processor, "-feature", "-" + sharedMemory}, costs: draws},
 		{args: []string{"-gpu", chip}, stock: true, memory: enough, plain: true, costs: "as Android Studio does it, with a window for every phone and twice the memory, so fewer fit"},

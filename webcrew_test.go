@@ -239,6 +239,11 @@ func TestBrowserPhonesFollow(t *testing.T) {
 	m.together("type a date", limit)
 	m.tap("#terms")
 	m.together("tick the terms", limit)
+	m.tap("#terms")
+	m.together("untick them", limit)
+	m.must(tab.run(m.ctx, "document.querySelector('#terms').click()", nil)) // on one phone they are ticked already
+	m.tap("#terms")
+	m.together("tick them, also where they were", limit)
 	x, y := m.spot("#list")
 	m.wheel(x, y, .01, 20)
 	m.together("wheel in a list", limit)

@@ -250,6 +250,9 @@ func tap(ctx context.Context, f *follower, s *step) error {
 		}
 		if found {
 			f.say("")
+			if already, err := f.already(ctx, s, then, v); already || err != nil {
+				return err
+			}
 			return f.press(ctx, x, y, s.long)
 		}
 		if closed, err := f.closeDialog(ctx, then, v); closed || err != nil {
@@ -280,6 +283,54 @@ func tap(ctx context.Context, f *follower, s *step) error {
 			wait = min(wait*3/2, 5*time.Second)
 		}
 	}
+}
+
+// already tells whether this phone shows what the tap has led to on the leader.
+// Another tap would undo that.
+func (f *follower) already(ctx context.Context, s *step, then, v *view) (bool, error) {
+	after := f.crew.shownAfter(s)
+	if !then.has(s.x, s.y, after, v) {
+		if after == nil || v.pic != nil || then.thingAt(s.x, s.y) == nil {
+			return false, nil
+		}
+		var err error
+		if v.pic, err = f.crew.live.picture(ctx, f.name); err != nil {
+			return false, err
+		}
+		return then.has(s.x, s.y, after, v), nil
+	}
+	if v.pic != nil {
+		return true, nil
+	}
+	// The tap before this one may still be on its way.
+	if err := pause(ctx, switchTakes); err != nil {
+		return false, err
+	}
+	v, err := f.look(ctx, false)
+	return err == nil && then.has(s.x, s.y, after, v), err
+}
+
+// shownAfter is what the leader showed at rest after a step, or nil when it did
+// not rest before the next one.
+func (c *crew) shownAfter(s *step) *view {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.now != nil && c.now.after == s.number {
+		return c.now
+	}
+	for _, next := range c.story {
+		if next.number > s.number && next.seen != nil {
+			select {
+			case <-next.seen.ready:
+				if v := next.seen.view; v != nil && v.after == s.number {
+					return v
+				}
+			default:
+			}
+			break
+		}
+	}
+	return nil
 }
 
 // stood tells whether a tap only stopped a page that was still moving, as phones

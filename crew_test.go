@@ -38,6 +38,8 @@ type toy struct {
 	field    string
 	typed    map[string]string
 	did      []string
+	on       bool // its switch
+	tellsOn  bool // as iPhones do, see UI
 
 	down, last device.Touch
 	at         time.Time
@@ -54,7 +56,7 @@ type item struct {
 const toyW, toyH, toyBar = 200, 430, 34
 
 var pages = func() map[string][]item {
-	home := []item{{60, "Hello staff", "text", ""}, {90, "Clock in", "button", "clock"}, {130, "Email", "field", ""}, {160, "Password", "field", ""}, {190, "Sign in", "button", "inside"}}
+	home := []item{{60, "Hello staff", "text", ""}, {90, "Clock in", "button", "clock"}, {130, "Email", "field", ""}, {160, "Password", "field", ""}, {215, "Quiet", "switch", ""}, {190, "Sign in", "button", "inside"}}
 	words := strings.Fields("invoice margin supplier warranty billing stock repairs drawer counter office mobile accessory shop khata")
 	for i := range 60 {
 		home = append(home, item{230 + float64(i)*22, fmt.Sprintf("%s %s %d", words[i%14], words[(i*5+3)%14], i*37), "text", ""})
@@ -108,6 +110,16 @@ func (t *toy) draw() image.Image {
 			text = v
 		}
 		pen.DrawString(text)
+		if it.kind == "switch" {
+			for y := range 16 {
+				for x := range 16 {
+					if img.Set(100+x, int(it.y)+y, front); t.on {
+						img.Set(100+x, int(it.y)+y, back)
+						img.Set(130+x, int(it.y)+y, front)
+					}
+				}
+			}
+		}
 		if it.kind != "text" {
 			for x := 10; x < 150; x++ {
 				img.Set(x, int(it.y)-2, front)
@@ -126,7 +138,11 @@ func (t *toy) UI(context.Context) ([]device.Element, error) {
 	}
 	var out []device.Element
 	for _, it := range t.shown() {
-		out = append(out, device.Element{Type: map[string]string{"button": "Button", "field": "TextField", "text": "StaticText"}[it.kind], Label: it.text,
+		value := ""
+		if it.kind == "switch" && t.tellsOn {
+			value = map[bool]string{true: "1", false: "0"}[t.on]
+		}
+		out = append(out, device.Element{Value: value, Type: map[string]string{"button": "Button", "field": "TextField", "text": "StaticText", "switch": "Switch"}[it.kind], Label: it.text,
 			Enabled: true, Frame: device.Rect{X: .05, Y: (it.y - 2) / toyH, W: .7, H: 20. / toyH}})
 	}
 	return out, nil
@@ -170,6 +186,8 @@ func (t *toy) press(x, y float64) {
 		switch {
 		case t.dialog != "":
 			t.dialog = ""
+		case it.kind == "switch":
+			t.on = !t.on
 		case it.kind == "field":
 			t.field = it.text
 		default:
@@ -439,6 +457,52 @@ func TestPhonesCatchUp(t *testing.T) {
 	d.s.live.follow("guards-1", []string{"guards-2"})
 	if err := d.s.live.catchUp("guards-1", "guards-2"); err == nil {
 		t.Error("caught up with a phone that went its own way")
+	}
+}
+
+// A phone whose switch is on already keeps it on, also when it does everything
+// once more.
+func TestSwitchesDontFlipBack(t *testing.T) {
+	for _, tells := range []bool{true, false} {
+		t.Run(fmt.Sprintf("the phone tells it %v", tells), func(t *testing.T) {
+			d, toys := newCrew(t, 3, func(i int, p *toy) { p.tellsOn = tells })
+			d.s.live.fresh([]*Phone{{Name: "guards-1"}, {Name: "guards-2"}, {Name: "guards-3"}}, "Opening the app", Step{Do: "open"}, func(_ context.Context, phone string) error {
+				p := toys[phone[len(phone)-1]-'1']
+				p.set(func() { p.page, p.scrolled = "home", 0 })
+				return nil
+			})
+			h := d.hand()
+			at := func(on bool) func() bool {
+				return every(toys, func(p *toy) bool { p.mu.Lock(); defer p.mu.Unlock(); return p.on == on })
+			}
+			rests := func() bool { st := d.s.live.state()[0]; return len(st.Behind)+len(st.Coming) == 0 }
+			time.Sleep(time.Second)
+			h.tap(220)
+			h.until("all on", 10*time.Second, at(true))
+			h.until("rest", 10*time.Second, rests)
+			h.tap(95)
+			h.until("clocked in", 15*time.Second, every(toys, onPage("clock")))
+			h.until("rest", 10*time.Second, rests)
+			h.ask("/api/catch-up", map[string]string{"leader": "guards-1", "phone": "guards-2"})
+			time.Sleep(500 * time.Millisecond)
+			h.until("caught up", 15*time.Second, func() bool { return onPage("clock")(toys[1]) && rests() })
+			if !at(true)() {
+				t.Error("catching up switched it off again")
+			}
+			h.tap(56)
+			h.until("home", 15*time.Second, every(toys, onPage("home")))
+			h.until("rest", 10*time.Second, rests)
+			h.tap(220)
+			h.until("all off", 10*time.Second, at(false))
+			h.until("rest", 10*time.Second, rests)
+			h.tap(220)
+			time.Sleep(200 * time.Millisecond) // too quick to be seen between
+			h.tap(220)
+			h.until("rest", 15*time.Second, rests)
+			if !at(false)() {
+				t.Error("two quick taps should leave all off")
+			}
+		})
 	}
 }
 

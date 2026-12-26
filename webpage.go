@@ -90,6 +90,15 @@ const webHelper = `(() => {
 	};
 
 	/* Tapping. */
+	// on is what a switch, a tick or something that opens shows, and '' for all else.
+	const on = e => {
+		const c = e.tagName === 'LABEL' ? e.control : e.tagName === 'SUMMARY' ? e.parentElement : e;
+		if (!c) return '';
+		const is = /^(checkbox|radio)$/.test(c.type) ? c.checked : c.tagName === 'DETAILS' ? c.open : c.getAttribute('aria-checked') ?? c.getAttribute('aria-pressed') ?? c.getAttribute('aria-expanded') ?? c.getAttribute('aria-selected');
+		return /^(true|false)$/.test(is) ? String(is) : '';
+	};
+	// One of several choices never goes off by a tap.
+	const choice = e => (e.tagName === 'LABEL' ? e.control : e)?.type === 'radio' || /^(radio|tab|option)$/.test(e.getAttribute('role'));
 	const alike = (tag, name) => [...document.querySelectorAll(tag)].filter(e => shown(e) && plain(label(e)) === plain(name));
 	crew.spot = (x, y) => {
 		x *= innerWidth; y *= innerHeight;
@@ -97,7 +106,7 @@ const webHelper = `(() => {
 		if (!e) return null;
 		for (let n = e; n; n = up(n)) if (n.matches(PRESS)) { e = n; break; }
 		const r = e.getBoundingClientRect(), press = e.matches(PRESS), all = label(e), name = press || all.length < 80 ? all : '', like = name ? alike(e.tagName, name) : [];
-		return { path: path(e), tag: e.tagName, name, nth: Math.max(0, like.indexOf(e)), of: like.length, u: (x - r.left) / r.width, v: (y - r.top) / r.height, off: off(e) };
+		return { path: path(e), tag: e.tagName, name, nth: Math.max(0, like.indexOf(e)), of: like.length, u: (x - r.left) / r.width, v: (y - r.top) / r.height, off: off(e), on: on(e) && choice(e) ? 'false' : on(e) };
 	};
 	// find tells where the same thing is here, and brings it on the screen.
 	crew.find = s => {
@@ -114,7 +123,7 @@ const webHelper = `(() => {
 		const free = p => { const o = over(p); return o && (holds(e, o) || holds(o, e)); };
 		let p = spot();
 		if (!free(p)) { e.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' }); p = spot(); }
-		return free(p) ? { found: true, x: p[0] / innerWidth, y: p[1] / innerHeight } : { covered: true };
+		return free(p) ? { found: true, x: p[0] / innerWidth, y: p[1] / innerHeight, on: on(e) } : { covered: true };
 	};
 	// A tap that only stops a moving page never becomes a click.
 	addEventListener('click', e => { if (e.isTrusted) tell({ clicked: true }); }, { capture: true, passive: true });
@@ -224,6 +233,7 @@ type webSpot struct {
 	U    float64 `json:"u"` // where on it, as parts of its size
 	V    float64 `json:"v"`
 	Off  bool    `json:"off"` // it can't be used now
+	On   string  `json:"on"`  // of a switch: "true" or "false", before it was tapped
 }
 
 // help puts the helper into the page that a session shows now. That has to be
@@ -507,17 +517,32 @@ func (f *follower) webTap(ctx context.Context, s *step) error {
 		}
 	}
 	began, wait := time.Now(), 30*time.Millisecond
+	var other time.Time // since when a switch is found the other way round
 	for {
 		var at struct {
 			X, Y                float64
 			Found, Off, Covered bool
+			On                  string
 		}
 		if err := f.tab.ask(ctx, "phonecrew.find("+inWords(s.spot)+")", &at); err != nil {
 			return err
 		}
 		if at.Found {
 			f.say("")
-			return f.press(ctx, at.X, at.Y, s.long)
+			if at.On == s.spot.On || at.On == "" || s.spot.On == "" {
+				return f.press(ctx, at.X, at.Y, s.long)
+			}
+			// It shows already what the leader's shows since the tap. Another tap
+			// would undo that. But the one before may still be on its way.
+			if other.IsZero() {
+				other = time.Now()
+			} else if time.Since(other) > switchTakes {
+				return nil
+			}
+			if err := pause(ctx, wait); err != nil {
+				return err
+			}
+			continue
 		}
 		if time.Since(began) > time.Second {
 			if v, err := f.look(ctx, false); err == nil && f.caughtUp(v) {
@@ -542,6 +567,9 @@ func (f *follower) webTap(ctx context.Context, s *step) error {
 		wait = min(wait*3/2, 2*time.Second)
 	}
 }
+
+// switchTakes is how long a switch may need to show what was chosen.
+const switchTakes = 700 * time.Millisecond
 
 // didClick tells whether a tap on the leader did more than stopping a page that
 // was still moving.

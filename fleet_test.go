@@ -331,13 +331,13 @@ func TestOtherWaysToStart(t *testing.T) {
 		freezes(t, r, "-no-window")
 		r.must(r.Up(ctx, r.c.phones, false))
 		out, calls := r.out.String(), r.calls()
-		for _, want := range []string{"Google fixed freezes at the start in Android Emulator 37.3.10", "Trying another way, 5 of 5: as Android Studio", "This works. The difference: as Android Studio"} {
+		for _, want := range []string{"Google fixed freezes at the start in Android Emulator 37.3.10", "Trying another way, 6 of 6: as Android Studio", "This works. The difference: as Android Studio"} {
 			if !strings.Contains(out, want) {
 				t.Errorf("%q is missing in:\n%s", want, out)
 			}
 		}
-		if n := strings.Count(calls, "emulator -avd"); n != 7 { // five for the master, then each phone once
-			t.Errorf("started %d emulators, want 7:\n%s", n, calls)
+		if n := strings.Count(calls, "emulator -avd"); n != 8 { // six for the master, then each phone once
+			t.Errorf("started %d emulators, want 8:\n%s", n, calls)
 		}
 		config, err := os.ReadFile(filepath.Join(r.c.dir, ".phonecrew", "android", "phonecrew.avd", "config.ini"))
 		if err != nil || strings.Contains(string(config), "hw.lcd.vsync") || !strings.Contains(string(config), "AvdId=phonecrew\n") {
