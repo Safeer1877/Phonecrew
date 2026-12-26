@@ -461,6 +461,24 @@ func (c *crew) watch() {
 	}
 }
 
+// again looks at the leader once more, unless something was done on it since.
+func (c *crew) again(ctx context.Context, number int) (*view, error) {
+	idle := func() bool {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		return c.inputs == number && c.finger == nil
+	}
+	if !idle() {
+		return nil, nil
+	}
+	v, err := c.live.look(ctx, c.name, true)
+	if err != nil || !idle() {
+		return nil, ctx.Err() // it may only be busy
+	}
+	v.after = number
+	return v, nil
+}
+
 func seen(v *view) *sight {
 	s := &sight{ready: make(chan struct{}), view: v}
 	close(s.ready)

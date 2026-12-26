@@ -8,11 +8,11 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.2.0.dmg"><img src="docs/images/download.png" width="260" alt="Download for Mac"></a>
+  <a href="https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.2.1.dmg"><img src="docs/images/download.png" width="260" alt="Download for Mac"></a>
 </p>
 
 <p align="center">
-  <sub>Version 1.2.0, 82 MB. Needs a Mac with Apple silicon and macOS 15 or newer.</sub>
+  <sub>Version 1.2.1, 82 MB. Needs a Mac with Apple silicon and macOS 15 or newer.</sub>
 </p>
 
 <p align="center">
@@ -80,7 +80,7 @@ Claude, ChatGPT and other AI apps can start, watch and use the phones.
 
 ## Get started
 
-1. **Install.** [Download Phonecrew](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.2.0.dmg), open the file, and drag Phonecrew onto
+1. **Install.** [Download Phonecrew](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.2.1.dmg), open the file, and drag Phonecrew onto
    the **Applications** folder.
 2. **Open.** Phonecrew appears in your browser.
 3. **Start.** Choose how many iPhones and Android phones you want, and press
@@ -98,7 +98,7 @@ Claude, ChatGPT and other AI apps can start, watch and use the phones.
 | --- | --- |
 | iPhones | Apple's Xcode, free in the App Store. |
 | Browser phones | Google Chrome, which most Macs have. They are for web apps only: a browser in the size of a phone, light and quick to start. **They are not real phones**, so test on the other kinds too. |
-| Android phones | One phone from Android Studio, also free. Make it once in its **Device Manager**, with a **Google APIs** system image. Phonecrew makes light copies and leaves the original as it is. |
+| Android phones | One phone from Android Studio, also free. Make it once in its **Device Manager**, with a **Google APIs** system image, and keep the **Android Emulator** at version 37.3.10 or newer. Phonecrew makes light copies and leaves the original as it is. |
 
 Your app needs a small change to use separate IP addresses, and iPhones need a
 simulator build. [Prepare your app](docs/your-app.md) explains both.
@@ -195,7 +195,7 @@ The AI never sees the passwords. It can switch phones off, but not delete them.
 | **Browser phones** | ✅&nbsp;Works | 30 at the same time on a cloud computer with 4 cores and 16 GB of memory: started in 21 seconds, all signed in within 5 seconds after that. Not measured on a Mac. |
 | **Checks, recording, results, map** | 🟡&nbsp;Partly | Work on 12 browser phones with a made-up staff app. Not tried on real iPhones or Android phones yet. |
 | **Staying signed in** | 🟡&nbsp;Partly | Browser phones: 30 were still signed in after being switched off and on. iPhones and Android phones keep their storage too, but this is not confirmed on a Mac yet. |
-| **Android** | 🟡&nbsp;Not&nbsp;yet | On that Mac, Google's emulator froze while starting. Version 1.0.3 then tries other ways to start it, which is not confirmed on a Mac yet. |
+| **Android** | 🟡&nbsp;Not&nbsp;yet | On that Mac, Google's emulator 37.1.11 freezes while starting. Google lists a fix for freezes at the start in 37.3.10, which has not been tried there yet. |
 | **10 to 15 phones** | 🟡&nbsp;Not&nbsp;yet | Never more than 5 real iPhones at once, and none with Android. |
 | **Google sign-in, ChatGPT** | 🟡&nbsp;Not&nbsp;yet | Built, but nobody has tried them. |
 
@@ -253,8 +253,23 @@ The reason is in red under the phone. The **Activity** tab shows what each job d
 </details>
 
 <details>
+<summary><b>Android phones don't start</b></summary>
+<br>
+
+First update the **Android Emulator** in Android Studio, under **Settings, Android
+SDK, SDK Tools**. Older ones can freeze while they start. When the emulator still
+closes, Phonecrew tries up to five ways to start it, the last one just like Android
+Studio does it, and remembers the one that works. That can take several minutes, once.
+If none works, **Activity** shows where the emulator hangs.
+
+</details>
+
+<details>
 <summary><b>A phone falls behind the others</b></summary>
 <br>
+
+A phone that is only slow comes back by itself. For one that shows something else,
+**Activity** names a picture of both screens side by side.
 
 Before iPhones start, Phonecrew turns off autocorrection and the offer to save
 passwords, and gives your app its permissions, so fewer questions pop up. It also

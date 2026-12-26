@@ -1,15 +1,21 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"image"
+	"image/jpeg"
 	"math"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/mingo023/zoes-device/device"
+	"golang.org/x/image/draw"
 )
 
 // A follower does its steps one after the other, at its own pace, so a slow
@@ -224,7 +230,7 @@ func tap(ctx context.Context, f *follower, s *step) error {
 			return nil
 		}
 		if time.Since(began) > giveNotice {
-			f.say("Can't find " + describe(target))
+			f.lost(ctx, "Can't find "+describe(target))
 		}
 		select {
 		case <-ctx.Done():
@@ -311,13 +317,23 @@ func drag(ctx context.Context, f *follower, s *step) error {
 	}
 }
 
-// compare brings this phone to where the leader has come to rest.
+// compare brings this phone to where the leader has come to rest. A phone that
+// shows something else is told apart after a moment, and looked at again and
+// again: a page may only have been slow.
 func compare(ctx context.Context, f *follower, s *step) error {
-	want := s.seen.view
-	for _, wait := range []time.Duration{0, time.Second, 2 * time.Second, 4 * time.Second} {
-		if err := pause(ctx, wait); err != nil || f.busier(s) {
+	began := time.Now()
+	for wait := time.Duration(0); ; wait = min(max(2*wait, time.Second), slowLook) {
+		if err := f.rest(ctx, wait); err != nil || f.busier(s) {
 			return err
 		}
+		if time.Since(began) > slowLook { // the leader's page may have gone on by itself
+			if v, err := f.crew.again(ctx, s.number); err != nil {
+				return err
+			} else if v != nil {
+				s.seen = seen(v)
+			}
+		}
+		want := s.seen.view
 		v, err := f.look(ctx, true)
 		if err != nil {
 			return err
@@ -330,24 +346,78 @@ func compare(ctx context.Context, f *follower, s *step) error {
 				return err
 			}
 		}
+		if !want.same(v) && wait > 0 && f.went != 0 {
+			if there, err := f.chase(ctx, s); err != nil {
+				return err
+			} else if there != nil {
+				v = there
+			}
+		}
 		if want.same(v) {
 			f.say("")
 			return f.level(ctx, s, v)
 		}
-		if wait > 0 && f.went != 0 {
-			if v, err := f.chase(ctx, s); v != nil || err != nil {
-				if err != nil {
-					return err
-				}
-				f.say("")
-				return f.level(ctx, s, v)
-			}
+		if time.Since(began) > slowPage && !f.busier(s) {
+			f.lost(ctx, "Shows another screen")
 		}
 	}
-	if !f.busier(s) {
-		f.say("Shows another screen")
+}
+
+const (
+	slowPage = 6 * time.Second  // from here a phone that shows something else counts as behind
+	slowLook = 10 * time.Second // how often it is looked at then
+)
+
+// rest waits, but not when there is something else to do.
+func (f *follower) rest(ctx context.Context, d time.Duration) error {
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-f.wake:
+	case <-time.After(d):
 	}
-	return nil
+	return ctx.Err()
+}
+
+// lost says why this phone can't go on. The first time it also keeps a picture
+// of it and the leader side by side, which tells more than words.
+func (f *follower) lost(ctx context.Context, note string) {
+	f.mu.Lock()
+	known := f.note == note
+	f.mu.Unlock()
+	f.say(note)
+	if known {
+		return
+	}
+	file := filepath.Join(f.crew.live.s.config().dir, ".phonecrew", "logs", "behind-"+f.name+".jpg")
+	if err := f.keepBoth(ctx, file); err != nil {
+		return // it is only a help
+	}
+	f.crew.live.s.log.add(fmt.Sprintf("%s: both screens, %s on the left, are in %s", f.name, f.crew.name, file))
+}
+
+func (f *follower) keepBoth(ctx context.Context, file string) error {
+	left, err := f.crew.live.capture(ctx, f.crew.name)
+	if err != nil {
+		return err
+	}
+	right, err := f.crew.live.capture(ctx, f.name)
+	if err != nil {
+		return err
+	}
+	const wide = 400
+	high := func(img image.Image) int { return img.Bounds().Dy() * wide / max(1, img.Bounds().Dx()) }
+	both := image.NewRGBA(image.Rect(0, 0, 2*wide+20, max(high(left), high(right))))
+	draw.ApproxBiLinear.Scale(both, image.Rect(0, 0, wide, high(left)), left, left.Bounds(), draw.Src, nil)
+	draw.ApproxBiLinear.Scale(both, image.Rect(wide+20, 0, 2*wide+20, high(right)), right, right.Bounds(), draw.Src, nil)
+	var data bytes.Buffer
+	if err := jpeg.Encode(&data, both, &jpeg.Options{Quality: 80}); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+		return err
+	}
+	return writeFile(file, data.Bytes(), 0o600)
 }
 
 // chase looks for the leader's place on a page after a swipe that took this

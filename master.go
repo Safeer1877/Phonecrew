@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -9,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -26,7 +28,7 @@ const (
 	masterAVD = "phonecrew"
 	// masterVersion goes up when the recipe below changes, so that old masters
 	// are made again.
-	masterVersion = 3
+	masterVersion = 4
 )
 
 // lightSettings replace the settings of the same name in the original.
@@ -147,7 +149,13 @@ func (d *emulatorDevice) remake(ctx context.Context, source, dir, settings strin
 	d.tell("Making the light Android master from " + strings.TrimSuffix(filepath.Base(source), ".avd") + ". This happens once and takes a few minutes.")
 	ways := d.ways()
 	var first error
+	advice := "Update the Android Emulator in Android Studio (Settings, Android SDK, SDK Tools), then start again"
 	for i, w := range ways {
+		if w.plain {
+			if settings, err = originalConfig(source); err != nil {
+				return 0, err
+			}
+		}
 		err := d.make(ctx, dir, settings, slot, w)
 		if err == nil {
 			if i > 0 {
@@ -165,14 +173,34 @@ func (d *emulatorDevice) remake(ctx context.Context, source, dir, settings strin
 		if os.Rename(closed.log, kept) == nil {
 			closed.log = kept
 		}
+		version := emulatorVersion(closed.log)
 		if first == nil {
 			first = err
+			if older(version, freezeFixed) {
+				d.tell("Google fixed freezes at the start in Android Emulator " + freezeFixed + ", and yours is older. " + advice + ". Meanwhile Phonecrew tries other ways.")
+			}
 		}
 		if i+1 < len(ways) {
-			d.tell(fmt.Sprintf("%s closed while starting: %s. Trying another way: %s.", emulatorVersion(closed.log), closed.problem, ways[i+1].costs))
+			d.tell(fmt.Sprintf("Android Emulator %s closed while starting: %s. Trying another way, %d of %d: %s.", cmp.Or(version, "(unknown version)"), closed.problem, i+2, len(ways), ways[i+1].costs))
 		}
 	}
-	return 0, fmt.Errorf("making the Android master: %w. None of the %d ways to start it worked. Update the Android Emulator in Android Studio (Settings, Android SDK, SDK Tools), then start again", first, len(ways))
+	return 0, fmt.Errorf("making the Android master: %w. None of the %d ways to start it worked. %s", first, len(ways), advice)
+}
+
+// freezeFixed is the version of the emulator whose release notes say that it no
+// longer hangs at the start.
+const freezeFixed = "37.3.10"
+
+// older compares versions such as 37.1.11.0. An unknown one is not older.
+func older(version, than string) bool {
+	numbers := func(v string) (out []int) {
+		for part := range strings.SplitSeq(v, ".") {
+			n, _ := strconv.Atoi(part)
+			out = append(out, n)
+		}
+		return out
+	}
+	return version != "" && slices.Compare(numbers(version), numbers(than)) < 0
 }
 
 // make makes the master in one of the ways. Where phones are to continue from
@@ -213,7 +241,12 @@ func (d *emulatorDevice) prepare(ctx context.Context, slot int, w way) error {
 	if err != nil {
 		return err
 	}
-	if err := d.booted(ctx, masterAVD, n.port, exited); err != nil {
+	hung := d.hangWatch(ctx, masterAVD, n)
+	err = d.booted(ctx, masterAVD, n.port, exited)
+	if where := hung(); err != nil {
+		if where != "" {
+			d.tell("The emulator hangs in " + where)
+		}
 		return err
 	}
 	serial := emulatorSerial(n.port)
@@ -288,17 +321,29 @@ func (d *emulatorDevice) hardware() []string {
 // unwanted are settings of the original that the master must not have.
 var unwanted = regexp.MustCompile(`(?m)^\s*(skin\.(name|path|dynamic)|sdcard\.(size|path)|hw\.initialOrientation)\s*=.*\n?`)
 
+// masterRoom is the most a phone with its own disk can keep. It uses space only
+// for what is there. These phones also collect the updates of Google's services.
+const masterRoom = "disk.dataPartition.size=6G"
+
+// originalConfig is the original's config.ini for a master that changes nothing
+// but its name, its room and what belongs to the original alone.
+func originalConfig(source string) (string, error) {
+	data, err := os.ReadFile(filepath.Join(source, "config.ini"))
+	if err != nil {
+		return "", err
+	}
+	return setLines(unwanted.ReplaceAllString(string(data), ""), []string{"AvdId=" + masterAVD, "avd.ini.displayname=" + masterAVD, masterRoom}), nil
+}
+
 // lightConfig is the master's config.ini: the original's, made smaller.
 func (d *emulatorDevice) lightConfig(source string) (string, error) {
 	data, err := os.ReadFile(filepath.Join(source, "config.ini"))
 	if err != nil {
 		return "", err
 	}
-	// The most a phone can keep. It uses space only for what is there. Phones
-	// that keep things also collect the updates of Google's services.
 	room := "disk.dataPartition.size=2G"
 	if d.keeps() {
-		room = "disk.dataPartition.size=6G"
+		room = masterRoom
 	}
 	light := slices.Concat([]string{"AvdId=" + masterAVD, "avd.ini.displayname=" + masterAVD, room}, d.hardware(), lightSettings)
 	return setLines(unwanted.ReplaceAllString(string(data), ""), light), nil

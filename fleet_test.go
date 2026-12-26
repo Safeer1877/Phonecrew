@@ -325,6 +325,25 @@ func TestOtherWaysToStart(t *testing.T) {
 			t.Errorf("a master whose copies freeze was used:\n%s", r.out)
 		}
 	})
+	t.Run("only like Android Studio", func(t *testing.T) {
+		r := newRig(t, "android: {first_port: 5566}\ngroups: [{name: a, platform: android, count: 2, app: crew}]")
+		t.Cleanup(func() { r.Down(ctx, r.c.phones, true) })
+		freezes(t, r, "-no-window")
+		r.must(r.Up(ctx, r.c.phones, false))
+		out, calls := r.out.String(), r.calls()
+		for _, want := range []string{"Google fixed freezes at the start in Android Emulator 37.3.10", "Trying another way, 5 of 5: as Android Studio", "This works. The difference: as Android Studio"} {
+			if !strings.Contains(out, want) {
+				t.Errorf("%q is missing in:\n%s", want, out)
+			}
+		}
+		if n := strings.Count(calls, "emulator -avd"); n != 7 { // five for the master, then each phone once
+			t.Errorf("started %d emulators, want 7:\n%s", n, calls)
+		}
+		config, err := os.ReadFile(filepath.Join(r.c.dir, ".phonecrew", "android", "phonecrew.avd", "config.ini"))
+		if err != nil || strings.Contains(string(config), "hw.lcd.vsync") || !strings.Contains(string(config), "AvdId=phonecrew\n") {
+			t.Errorf("the master should have the original's settings (%v):\n%s", err, config)
+		}
+	})
 	t.Run("none works", func(t *testing.T) {
 		r := newRig(t, fmt.Sprintf(setup, ", extra_args: [-gpu, host]"))
 		freezes(t, r, "-avd")
@@ -663,5 +682,75 @@ func TestDecodeScreen(t *testing.T) {
 		if _, err := decodeScreen(bad); err == nil {
 			t.Errorf("accepted %v", bad)
 		}
+	}
+}
+
+func TestOlder(t *testing.T) {
+	for version, want := range map[string]bool{"37.1.11.0": true, "36.6.11": true, "37.3.9.1": true, "37.3.10.0": false, "38.0.1": false, "": false} {
+		if older(version, freezeFixed) != want {
+			t.Errorf("older(%q) = %v", version, !want)
+		}
+	}
+}
+
+// An emulator that answered and then went silent is looked at while it hangs.
+func TestHangIsExplained(t *testing.T) {
+	const sample = `Analysis of sampling qemu-system-aarch64-headless (pid 1) every 1 millisecond
+Call graph:
+    801 Thread_11   DispatchQueue_1: com.apple.main-thread  (serial)
+    + 801 start  (in dyld) + 6076  [0x19e]
+    +   801 main  (in qemu-system-aarch64-headless) + 2044  [0x104]
+    +     800 pthread_join  (in libsystem_pthread.dylib) + 8  [0x18]
+    +     1 other  (in qemu-system-aarch64-headless) + 8  [0x18]
+    801 Thread_12: QEMU2 main loop
+    + 801 thread_start  (in libsystem_pthread.dylib) + 8  [0x19e]
+    +   801 main_loop_wait(int)  (in qemu-system-aarch64-headless) + 12,44  [0x104]
+    +   ! 801 net::Wait::lock()  (in qemu-system-aarch64-headless) + 1  [0x105]
+    801 Thread_13
+    + 801 something  (in else) + 1
+`
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "sample"), []byte("#!/bin/sh\ncat > \"$5\" <<'END'\n"+sample+"END\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	every, patience := hangEvery, consolePatience
+	hangEvery, consolePatience = 20*time.Millisecond, 100*time.Millisecond
+	defer func() { hangEvery, consolePatience = every, patience }()
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	silent := make(chan struct{})
+	go func() {
+		for i := 0; ; i++ {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			defer conn.Close()
+			if i < 2 {
+				fmt.Fprint(conn, "Android Console")
+			} else if i == 3 {
+				close(silent)
+			}
+		}
+	}()
+	d := newEmulator(&Config{dir: t.TempDir()}, func(string) {})
+	if err := os.MkdirAll(filepath.Dir(d.logFile("x")), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	stop := d.hangWatch(context.Background(), "x", note{pid: 1, port: ln.Addr().(*net.TCPAddr).Port})
+	select {
+	case <-silent:
+	case <-time.After(5 * time.Second):
+	}
+	time.Sleep(300 * time.Millisecond)
+	got := stop()
+	const want = "QEMU2 main loop: net::Wait::lock() (qemu-system-aarch64-headless) < main_loop_wait(int) (qemu-system-aarch64-headless) < thread_start (libsystem_pthread.dylib); com.apple.main-thread: pthread_join (libsystem_pthread.dylib) < main"
+	if !strings.HasPrefix(got, want) {
+		t.Errorf("says %q", got)
 	}
 }
