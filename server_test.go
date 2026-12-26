@@ -727,6 +727,10 @@ func TestSeveralJobsAtOnce(t *testing.T) {
 
 func TestPageWaitsForNews(t *testing.T) {
 	d := newDesk(t, crewOfThree)
+	for d.s.state(); d.s.lent.gage.ready() == nil; { // what can run here is news too
+		time.Sleep(10 * time.Millisecond)
+	}
+	time.Sleep(50 * time.Millisecond)
 	version := d.s.state().Version
 	answer := make(chan stateReply)
 	go func() {

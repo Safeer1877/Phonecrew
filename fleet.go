@@ -28,6 +28,8 @@ type Fleet struct {
 	anyway    bool      // start phones even when memory is low
 	live      lender    // connections to phones that the page keeps, nil without a page
 	rec       *recorder // writes down what scripts do, nil when nobody wants to know
+	homes     *homes    // which computer each phone lives on
+	others    *helpers  // the computers that run phones for this one, nil without a page
 }
 
 // Report tells the person what happened on a phone, or in general when p is nil.
@@ -55,7 +57,7 @@ var engines = []string{"ios", "emulator", "redroid", "web"}
 
 func NewFleet(c *Config, tell Report) *Fleet {
 	general := func(text string) { tell(nil, text) }
-	return &Fleet{c: c, tell: tell, memory: readMemory, disk: freeDiskMB, installed: &sync.Map{}, boots: make(chan struct{}, c.Limits.BootTogether),
+	return &Fleet{c: c, tell: tell, memory: readMemory, disk: freeDiskMB, installed: &sync.Map{}, homes: loadHomes(c.dir), boots: make(chan struct{}, c.Limits.BootTogether),
 		devices: map[string]Device{"ios": newIOS(c, general), "emulator": newEmulator(c, general), "redroid": newRedroid(c), "web": newWeb(c)}}
 }
 
@@ -68,7 +70,12 @@ func (f *Fleet) reportingTo(tell Report) *Fleet {
 
 func (f *Fleet) say(p *Phone, format string, args ...any) { f.tell(p, fmt.Sprintf(format, args...)) }
 
-func (f *Fleet) device(p *Phone) Device { return f.devices[p.Engine] }
+func (f *Fleet) device(p *Phone) Device {
+	if at := f.home(p); at != here {
+		return f.others.device(f, at, p.Engine)
+	}
+	return f.devices[p.Engine]
+}
 
 // with does something on a phone, and keeps the phone awake meanwhile.
 func (f *Fleet) with(ctx context.Context, p *Phone, do func(Device) error) error {
@@ -81,28 +88,37 @@ func (f *Fleet) with(ctx context.Context, p *Phone, do func(Device) error) error
 	return do(d)
 }
 
-// each runs do on every phone, as many at a time as slots has room for. One
-// phone failing doesn't stop the others.
-func (f *Fleet) each(ctx context.Context, phones []*Phone, slots chan struct{}, do func(*Phone) error) error {
+// each runs do on every phone, as many at a time as there is room for in its
+// lane. One phone failing doesn't stop the others.
+func (f *Fleet) each(ctx context.Context, phones []*Phone, lane lanes, do func(*Phone) error) error {
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	failed, reasons := 0, map[string]bool{}
+	waiting := map[chan struct{}][]*Phone{}
 	for _, p := range phones {
-		select {
-		case slots <- struct{}{}:
-		case <-ctx.Done():
-		}
-		if ctx.Err() != nil {
-			break
-		}
+		slots := lane(p)
+		waiting[slots] = append(waiting[slots], p)
+	}
+	for slots, phones := range waiting {
 		wg.Go(func() {
-			defer func() { <-slots }()
-			if err := do(p); err != nil {
-				f.say(p, "FAILED: %v", err)
-				mu.Lock()
-				failed++
-				reasons[err.Error()] = true
-				mu.Unlock()
+			for _, p := range phones {
+				select {
+				case slots <- struct{}{}:
+				case <-ctx.Done():
+				}
+				if ctx.Err() != nil {
+					return
+				}
+				wg.Go(func() {
+					defer func() { <-slots }()
+					if err := do(p); err != nil {
+						f.say(p, "FAILED: %v", err)
+						mu.Lock()
+						failed++
+						reasons[err.Error()] = true
+						mu.Unlock()
+					}
+				})
 			}
 		})
 	}
@@ -122,6 +138,35 @@ func (f *Fleet) each(ctx context.Context, phones []*Phone, slots chan struct{}, 
 
 // slots makes room for n phones at a time.
 func slots(n int) chan struct{} { return make(chan struct{}, max(1, n)) }
+
+// lanes says which phones wait for each other.
+type lanes func(*Phone) chan struct{}
+
+// together lets n phones of all do something at a time.
+func together(n int) lanes {
+	room := slots(n)
+	return func(*Phone) chan struct{} { return room }
+}
+
+// perComputer lets n phones of each computer do it, so nobody waits for a slow one.
+func (f *Fleet) perComputer(n int) lanes {
+	rooms := map[string]chan struct{}{}
+	return func(p *Phone) chan struct{} {
+		at := f.home(p)
+		if rooms[at] == nil {
+			rooms[at] = slots(n)
+		}
+		return rooms[at]
+	}
+}
+
+// starting is where phones take turns to start.
+func (f *Fleet) starting(p *Phone) chan struct{} {
+	if at := f.home(p); at != here {
+		return f.others.boots(at, f.c.Limits.BootTogether)
+	}
+	return f.boots
+}
 
 // quick is how many phones do short things at the same time.
 const quick = 4
@@ -173,8 +218,10 @@ func (f *Fleet) bring(ctx context.Context, p *Phone) error {
 	}
 	if state == Off {
 		f.installed.Delete(p.Name)
-		if err := errors.Join(f.checkMemory(ctx), f.checkDisk()); err != nil {
-			return err
+		if f.home(p) == here { // others look for themselves
+			if err := errors.Join(f.checkMemory(ctx), f.checkDisk()); err != nil {
+				return err
+			}
 		}
 	}
 	if err := d.Up(ctx, p); err != nil {
@@ -282,7 +329,11 @@ func (f *Fleet) Up(ctx context.Context, phones []*Phone, open bool) error {
 		f.say(nil, "The memory is already well used. Phones start, but closing apps you don't need leaves room for more of them.")
 	}
 	ctx = batch(ctx)
-	return f.each(ctx, alternate(phones), f.boots, func(p *Phone) error {
+	homeless := f.settle(ctx, phones)
+	return f.each(ctx, alternate(phones), f.starting, func(p *Phone) error {
+		if err := homeless[p]; err != nil {
+			return err
+		}
 		start := time.Now()
 		f.say(p, "starting")
 		if err := f.bring(ctx, p); err != nil {
@@ -299,12 +350,17 @@ func (f *Fleet) Up(ctx context.Context, phones []*Phone, open bool) error {
 }
 
 func (f *Fleet) Down(ctx context.Context, phones []*Phone, erase bool) error {
-	return f.each(ctx, phones, slots(quick), func(p *Phone) error {
+	return f.each(ctx, phones, f.perComputer(quick), func(p *Phone) error {
 		f.installed.Delete(p.Name)
 		if err := f.device(p).Down(ctx, p, erase); err != nil {
 			return err
 		}
 		if erase {
+			if p.kept == nil { // it may live anywhere next time
+				if err := f.homes.forget(p.Name); err != nil {
+					return err
+				}
+			}
 			f.say(p, "off and erased")
 		} else {
 			f.say(p, "off")
@@ -314,29 +370,52 @@ func (f *Fleet) Down(ctx context.Context, phones []*Phone, erase bool) error {
 }
 
 // leftovers finds phones of this fleet that still exist although the fleet
-// file no longer lists them, for example after a count was lowered.
+// file no longer lists them, for example after a count was lowered, or although
+// they moved to another computer.
 func (f *Fleet) leftovers(ctx context.Context) ([]*Phone, error) {
 	listed := map[string]bool{}
 	for _, p := range f.c.phones {
-		listed[p.Engine+" "+p.Name] = true
+		listed[f.home(p)+" "+p.Engine+" "+p.Name] = true
 	}
 	var out []*Phone
-	for _, engine := range engines {
-		names, err := f.devices[engine].Names(ctx)
-		if err != nil {
-			return nil, err
-		}
+	add := func(at, engine, name string) {
 		platform := "android"
 		if engine == "ios" || engine == "web" {
 			platform = engine
 		}
-		for _, n := range names {
-			if name, ours := strings.CutPrefix(n, f.c.devicePrefix()); ours && !listed[engine+" "+name] {
-				out = append(out, &Phone{Name: name, Group: "-", Platform: platform, Engine: engine})
+		if !listed[at+" "+engine+" "+name] {
+			out = append(out, &Phone{Name: name, Group: "-", Platform: platform, Engine: engine, kept: &at})
+		}
+	}
+	for _, engine := range engines {
+		names, err := f.names(ctx, engine)
+		if err != nil {
+			return nil, err
+		}
+		for _, name := range names {
+			add(here, engine, name)
+		}
+	}
+	for at, looked := range f.others.lookAt(ctx, f) {
+		for engine, names := range looked.Names {
+			for _, name := range names {
+				add(at, engine, name)
 			}
 		}
 	}
 	return out, nil
+}
+
+// names lists the phones of one kind that this fleet has on this computer.
+func (f *Fleet) names(ctx context.Context, engine string) ([]string, error) {
+	all, err := f.devices[engine].Names(ctx)
+	var out []string
+	for _, n := range all {
+		if name, ours := strings.CutPrefix(n, f.c.devicePrefix()); ours {
+			out = append(out, name)
+		}
+	}
+	return out, err
 }
 
 // Rename keeps the phones of a group that got another name. Engines that can't
@@ -348,7 +427,10 @@ func (f *Fleet) Rename(ctx context.Context, from, to *Phone) error {
 	if !ok || from.Engine != to.Engine {
 		return nil
 	}
-	return d.Rename(ctx, from, to)
+	if err := d.Rename(ctx, from, to); err != nil {
+		return err
+	}
+	return f.homes.rename(from.Name, to.Name)
 }
 
 // EraseMasters deletes what new phones are copied from.
@@ -359,13 +441,22 @@ func (f *Fleet) EraseMasters(ctx context.Context) error {
 			err = errors.Join(err, d.EraseMasters(ctx))
 		}
 	}
-	return err
+	return errors.Join(err, f.others.eraseMasters(ctx, f))
 }
 
 // States tells which phones are on. Phones it can't tell about are left out.
 func (f *Fleet) States(ctx context.Context) (map[string]State, error) {
 	states, failed := map[string]State{}, map[string]error{}
+	far := f.others.lookAt(ctx, f)
 	for _, p := range f.c.phones {
+		if at := f.home(p); at != here {
+			if looked, there := far[at]; !there {
+				states[p.Name] = Away
+			} else if state, known := looked.States[p.Name]; known {
+				states[p.Name] = state
+			}
+			continue
+		}
 		if failed[p.Engine] != nil {
 			continue // the same tool would fail again
 		}

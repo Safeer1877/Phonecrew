@@ -156,7 +156,9 @@ func TestExplore(t *testing.T) {
 
 func (d *desk) fleetTab(phone string) (*tab, error) {
 	p := d.s.config().phone(phone)
-	return d.s.fleet.device(p).(*webDevice).tab(context.Background(), p)
+	return d.s.fleet.device(p).(interface {
+		tab(context.Context, *Phone) (*tab, error)
+	}).tab(context.Background(), p)
 }
 
 func TestLoginFields(t *testing.T) {

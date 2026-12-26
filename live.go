@@ -250,6 +250,13 @@ func (b fleetBackend) Open(ctx context.Context, name string) (device.Session, er
 		if p.Name != name {
 			continue
 		}
+		if far, ok := f.device(p).(*farDevice); ok {
+			sess, err := far.openScreen(ctx, p)
+			if err != nil {
+				return nil, err
+			}
+			return &phoneSession{sess, b.info(p), b.s.live, func() {}}, nil
+		}
 		if err := b.Backend.Available(ctx); err != nil {
 			return nil, fmt.Errorf("a tool for live screens is missing, install Phonecrew again (%w)", err)
 		}

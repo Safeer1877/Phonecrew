@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -53,8 +54,9 @@ type answer struct {
 // The size of the screen that pages see, that of a common phone.
 const webWidth, webHeight, webSharp = 393, 852, 2
 
-func openTab(ctx context.Context, endpoint, home string, login *url.Userinfo) (*tab, error) {
-	ws, _, err := websocket.Dial(ctx, endpoint, nil)
+// openTab connects to a browser, through client if that is on another computer.
+func openTab(ctx context.Context, endpoint, home string, login *url.Userinfo, client *http.Client) (*tab, error) {
+	ws, _, err := websocket.Dial(ctx, endpoint, &websocket.DialOptions{HTTPClient: client})
 	if err != nil {
 		return nil, err
 	}
@@ -657,7 +659,10 @@ func (w *webSession) Touch(ctx context.Context, t device.Touch) error { return w
 func (w *webSession) Press(ctx context.Context, b device.Button) error {
 	switch b {
 	case device.Home:
-		return w.open(ctx, w.home)
+		w.mu.Lock()
+		home := w.home
+		w.mu.Unlock()
+		return w.open(ctx, home)
 	case device.Back:
 		return w.back(ctx)
 	}
@@ -721,39 +726,87 @@ func (webBackend) Open(ctx context.Context, id string) (device.Session, error) {
 // that is done with a phone goes through one connection.
 var tabs = struct {
 	sync.Mutex
-	open   map[string]*tab
-	logins map[string]*url.Userinfo // for the proxies of phones that have one with a password
-}{open: map[string]*tab{}, logins: map[string]*url.Userinfo{}}
+	open    map[string]*tab
+	opening map[string]*sync.Mutex   // so nobody opens a second one meanwhile
+	logins  map[string]*url.Userinfo // for the proxies of phones that have one with a password
+}{open: map[string]*tab{}, opening: map[string]*sync.Mutex{}, logins: map[string]*url.Userinfo{}}
 
 // webTab connects to the browser that keeps its things in a folder.
 func webTab(ctx context.Context, dir, home string) (*tab, error) {
-	tabs.Lock()
-	defer tabs.Unlock()
-	if t := tabs.open[dir]; t != nil {
-		select {
-		case <-t.ended:
-			delete(tabs.open, dir)
-		default:
-			if home != "" {
-				t.home = home
-			}
-			return t, nil
+	return keptTab(ctx, dir, home, func(ctx context.Context, login *url.Userinfo) (*tab, error) {
+		port, path, err := devTools(dir)
+		if err != nil {
+			return nil, err
 		}
-	}
+		return openTab(ctx, "ws://127.0.0.1:"+port+path, home, login, nil)
+	})
+}
+
+// devTools is where a browser listens for its remote control.
+func devTools(dir string) (port, path string, err error) {
 	where, err := os.ReadFile(filepath.Join(dir, "DevToolsActivePort"))
-	if err != nil {
-		return nil, errNotRunning
-	}
 	port, path, ok := strings.Cut(strings.TrimSpace(string(where)), "\n")
-	if !ok {
-		return nil, errNotRunning
+	if err != nil || !ok {
+		return "", "", errNotRunning
 	}
+	return port, path, nil
+}
+
+// keptTab returns the connection that is there, or opens one.
+func keptTab(ctx context.Context, key, home string, open func(context.Context, *url.Userinfo) (*tab, error)) (*tab, error) {
+	tabs.Lock()
+	alone := tabs.opening[key]
+	if alone == nil {
+		alone = &sync.Mutex{}
+		tabs.opening[key] = alone
+	}
+	tabs.Unlock()
+	alone.Lock()
+	defer alone.Unlock()
+	if t := openedTab(key); t != nil {
+		if home != "" {
+			t.mu.Lock()
+			t.home = home
+			t.mu.Unlock()
+		}
+		return t, nil
+	}
+	tabs.Lock()
+	login := tabs.logins[key]
+	tabs.Unlock()
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	t, err := openTab(ctx, "ws://127.0.0.1:"+port+path, home, tabs.logins[dir])
+	t, err := open(ctx, login)
 	if err != nil {
 		return nil, err
 	}
-	tabs.open[dir] = t
+	tabs.Lock()
+	defer tabs.Unlock()
+	tabs.open[key] = t
 	return t, nil
+}
+
+// openedTab is the connection to a browser phone, if there is one.
+func openedTab(key string) *tab {
+	tabs.Lock()
+	defer tabs.Unlock()
+	t := tabs.open[key]
+	if t == nil {
+		return nil
+	}
+	select {
+	case <-t.ended:
+		delete(tabs.open, key)
+		return nil
+	default:
+		return t
+	}
+}
+
+// closeTab ends the connection. The phone itself stays on.
+func closeTab(key string) {
+	if t := openedTab(key); t != nil {
+		t.close()
+		<-t.ended
+	}
 }

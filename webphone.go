@@ -20,11 +20,20 @@ import (
 // small part of the memory. Each one is its own browser with its own folder, so
 // sign-ins never mix, stay when it closes, and one crash takes nobody along.
 type webDevice struct {
-	c *Config
+	webHand
+}
+
+// webHand does what needs no more than a connection to the browser, wherever
+// that runs.
+type webHand struct {
+	c    *Config
+	key  func(p *Phone) string // names the connection, see tabs
+	open func(ctx context.Context, p *Phone) (*tab, error)
 }
 
 func newWeb(c *Config) *webDevice {
-	d := &webDevice{c}
+	d := &webDevice{}
+	d.webHand = webHand{c, func(p *Phone) string { return d.dir(c.deviceName(p)) }, d.tab}
 	tabs.Lock()
 	defer tabs.Unlock()
 	for _, p := range c.phones {
@@ -100,7 +109,7 @@ func (d *webDevice) State(_ context.Context, p *Phone) (State, error) {
 	return Off, nil
 }
 
-func (d *webDevice) Use(context.Context, *Phone) (func(), error) { return func() {}, nil }
+func (d *webHand) Use(context.Context, *Phone) (func(), error) { return func() {}, nil }
 
 func (d *webDevice) tab(ctx context.Context, p *Phone) (*tab, error) {
 	name := d.c.deviceName(p)
@@ -113,7 +122,7 @@ func (d *webDevice) tab(ctx context.Context, p *Phone) (*tab, error) {
 // start is the page a phone begins with: that of its app, or else the backend.
 // The backend's own address becomes the phone's relay address, so that the
 // backend sees the phone's IP.
-func (d *webDevice) start(p *Phone) string {
+func (d *webHand) start(p *Phone) string {
 	switch {
 	case p.App.ID != "":
 		return d.c.own(p, p.App.ID)
@@ -148,6 +157,13 @@ func (d *webDevice) Up(ctx context.Context, p *Phone) error {
 	// that is taken while a page loads can leave it with the wrong one, and from
 	// then on every tap lands at half its place.
 	args = append(args, fmt.Sprintf("--force-device-scale-factor=%d", webSharp))
+	var rules []string
+	for port, at := range p.doors {
+		rules = append(rules, fmt.Sprintf("MAP localhost:%d 127.0.0.1:%d", port, at))
+	}
+	if len(rules) > 0 {
+		args = append(args, "--host-resolver-rules="+strings.Join(rules, ","))
+	}
 	if p.Proxy != nil {
 		if p.Proxy.User != nil && strings.HasPrefix(p.Proxy.Scheme, "socks") {
 			return errors.New("browsers can't sign in to a SOCKS proxy. Use the provider's http:// address, most have one")
@@ -254,27 +270,27 @@ func keepSessions(dir string) error {
 }
 
 // ID is the phone's folder: what is needed to reach its browser is in there.
-func (d *webDevice) ID(ctx context.Context, p *Phone) (string, error) {
-	if _, err := d.tab(ctx, p); err != nil {
+func (d *webHand) ID(ctx context.Context, p *Phone) (string, error) {
+	if _, err := d.open(ctx, p); err != nil {
 		return "", err
 	}
-	return d.dir(d.c.deviceName(p)), nil
+	return d.key(p), nil
 }
 
-func (d *webDevice) Connect(context.Context, *Phone) error { return nil }
+func (d *webHand) Connect(context.Context, *Phone) error { return nil }
 
-func (d *webDevice) Install(context.Context, *Phone) error {
+func (d *webHand) Install(context.Context, *Phone) error {
 	return errors.New("browser phones show websites, they can't install apps")
 }
 
-func (d *webDevice) Launch(ctx context.Context, p *Phone) error { return d.OpenURL(ctx, p, d.start(p)) }
+func (d *webHand) Launch(ctx context.Context, p *Phone) error { return d.OpenURL(ctx, p, d.start(p)) }
 
-func (d *webDevice) Stop(ctx context.Context, p *Phone) error {
+func (d *webHand) Stop(ctx context.Context, p *Phone) error {
 	return d.OpenURL(ctx, p, "about:blank")
 }
 
-func (d *webDevice) OpenURL(ctx context.Context, p *Phone, link string) error {
-	t, err := d.tab(ctx, p)
+func (d *webHand) OpenURL(ctx context.Context, p *Phone, link string) error {
+	t, err := d.open(ctx, p)
 	if err != nil {
 		return err
 	}
@@ -282,8 +298,8 @@ func (d *webDevice) OpenURL(ctx context.Context, p *Phone, link string) error {
 }
 
 // Forget signs the phone out of everything.
-func (d *webDevice) Forget(ctx context.Context, p *Phone) error {
-	t, err := d.tab(ctx, p)
+func (d *webHand) Forget(ctx context.Context, p *Phone) error {
+	t, err := d.open(ctx, p)
 	if err != nil {
 		return err
 	}
@@ -300,8 +316,8 @@ func (d *webDevice) Forget(ctx context.Context, p *Phone) error {
 }
 
 // Healthy makes sure that the website did not answer with an error.
-func (d *webDevice) Healthy(ctx context.Context, p *Phone) error {
-	t, err := d.tab(ctx, p)
+func (d *webHand) Healthy(ctx context.Context, p *Phone) error {
+	t, err := d.open(ctx, p)
 	if err != nil {
 		return err
 	}
@@ -312,8 +328,8 @@ func (d *webDevice) Healthy(ctx context.Context, p *Phone) error {
 	return nil
 }
 
-func (d *webDevice) Screenshot(ctx context.Context, p *Phone, file string) error {
-	t, err := d.tab(ctx, p)
+func (d *webHand) Screenshot(ctx context.Context, p *Phone, file string) error {
+	t, err := d.open(ctx, p)
 	if err != nil {
 		return err
 	}
@@ -324,8 +340,8 @@ func (d *webDevice) Screenshot(ctx context.Context, p *Phone, file string) error
 	return os.WriteFile(file, png, 0o644)
 }
 
-func (d *webDevice) Capture(ctx context.Context, p *Phone) ([]byte, error) {
-	t, err := d.tab(ctx, p)
+func (d *webHand) Capture(ctx context.Context, p *Phone) ([]byte, error) {
+	t, err := d.open(ctx, p)
 	if err != nil {
 		return nil, err
 	}
@@ -393,8 +409,8 @@ func (d *webDevice) Rename(ctx context.Context, from, to *Phone) error {
 	return d.Up(ctx, &moved)
 }
 
-func (d *webDevice) Locate(ctx context.Context, p *Phone, at Place) error {
-	t, err := d.tab(ctx, p)
+func (d *webHand) Locate(ctx context.Context, p *Phone, at Place) error {
+	t, err := d.open(ctx, p)
 	if err != nil {
 		return err
 	}

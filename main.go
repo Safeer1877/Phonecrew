@@ -196,7 +196,7 @@ func do(ctx context.Context, f *Fleet, phones []*Phone, words []string) error {
 			return err
 		}
 	}
-	return f.each(ctx, phones, slots(quick), func(p *Phone) error {
+	return f.each(ctx, phones, f.perComputer(quick), func(p *Phone) error {
 		if p.App.none() && (action == "launch" || action == "stop" || action == "install") {
 			return errNoApp(p)
 		}

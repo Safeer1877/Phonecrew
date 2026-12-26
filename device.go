@@ -45,6 +45,7 @@ const (
 	On     State = "on"
 	Off    State = "off"
 	Asleep State = "asleep"
+	Away   State = "away" // its computer can't be reached
 )
 
 var errClosed = errors.New("the app is not running any more. It crashed, or closed itself")

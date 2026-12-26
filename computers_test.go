@@ -1,0 +1,333 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/mingo023/zoes-device/device"
+)
+
+// newHelper is a computer without a setup that can run phones. In these tests
+// it is the same computer once more, with a folder of its own.
+func newHelper(t *testing.T, able ...string) *desk {
+	t.Helper()
+	oneMachine = true
+	t.Cleanup(func() { oneMachine = false })
+	d := &desk{rig: &rig{t: t}}
+	var err error
+	d.s, err = NewServer(context.Background(), filepath.Join(t.TempDir(), "fleet.yaml"), 8700)
+	d.must(err)
+	w := Welcome{IPhone: Ready{Do: "Get Xcode."}, Android: Ready{Do: "Get Android."}, Web: Ready{Do: "Get a browser."}}
+	for _, kind := range able {
+		switch kind {
+		case "ios":
+			w.IPhone = Ready{OK: true}
+		case "android":
+			w.Android = Ready{OK: true}
+		case "web":
+			w.Web = Ready{OK: true}
+		}
+	}
+	d.s.lent.gage.can, d.s.lent.gage.canAt = &w, time.Now().Add(time.Hour)
+	d.s.reload()
+	d.web = httptest.NewServer(d.s.handler())
+	t.Cleanup(func() {
+		d.s.lent.off(context.Background(), true)
+		d.s.quit()
+		d.s.close()
+		d.web.Close()
+	})
+	return d
+}
+
+// lends makes helper run phones for main. The code is main's, or with called
+// the helper's.
+func (d *desk) lends(helper *desk, called bool) computerState {
+	d.t.Helper()
+	if called {
+		d.ask("/api/computers/join", map[string]string{"code": helper.code(), "for": forUsing})
+		helper.ask("/api/door/answer", map[string]any{"id": d.s.door.me.id, "yes": true})
+	} else {
+		helper.ask("/api/computers/join", map[string]string{"code": d.code(), "for": forLending})
+		d.ask("/api/door/answer", map[string]any{"id": helper.s.door.me.id, "yes": true})
+	}
+	d.until("the computer is there", func() bool { all := d.computers(); return len(all) == 2 && all[1].State == computerOn })
+	return d.computers()[1]
+}
+
+func (d *desk) look() stateReply {
+	d.t.Helper()
+	_, out := d.call("GET", "/api/state", nil, nil)
+	var st stateReply
+	d.must(json.Unmarshal([]byte(out), &st))
+	return st
+}
+
+func (d *desk) computers() []computerState { d.t.Helper(); return d.look().Computers }
+
+const farCrew = `groups:
+  - {name: guards, platform: ios, count: 2, app: crew, computer: "%s", flow: clock-in.yaml, accounts: [{username: g1, password: a}, {username: g2, password: b}]}
+  - {name: bosses, platform: android, count: 1, app: crew, computer: "%s", flow: approve.yaml, accounts: [{username: b1, password: c}]}
+`
+
+// Everything that people do with phones works on those of another computer,
+// whichever of the two made the connection.
+func TestPhonesOnAnotherComputer(t *testing.T) {
+	for _, called := range []bool{false, true} {
+		t.Run(map[bool]string{false: "it came by itself", true: "this one called"}[called], func(t *testing.T) {
+			main := newDesk(t, crewOfThree)
+			t.Cleanup(func() {
+				if t.Failed() {
+					t.Log(strings.Join(main.s.log.list(0), "\n"))
+				}
+			})
+			helper := newHelper(t, "ios", "android")
+			c := main.lends(helper, called)
+			main.setup(strings.ReplaceAll(farCrew, "%s", c.Name))
+
+			main.must(main.finish(request{Action: "run", Start: true}))
+			var names []string
+			for _, v := range main.visits {
+				names = append(names, v.user+" "+v.ip)
+			}
+			slices.Sort(names)
+			if got := strings.Join(names, ", "); got != "b1 10.77.2.1, g1 10.77.1.1, g2 10.77.1.2" {
+				t.Errorf("the backend saw %s", got)
+			}
+			for _, p := range main.s.fleet.c.phones {
+				if at := main.s.fleet.home(p); at != c.ID {
+					t.Errorf("%s lives on %q", p.Name, at)
+				}
+			}
+			if on, _ := filepath.Glob(filepath.Join(main.state, "ios", "*phonecrew.lent.guards-*")); len(on) != 2 {
+				t.Errorf("iPhones there: %v", on)
+			}
+			main.s.refresh()
+			st := main.look()
+			for _, p := range st.Phones {
+				if p.State != On || p.Computer != c.Name {
+					t.Errorf("%s is %s on %q", p.Name, p.State, p.Computer)
+				}
+			}
+			if far := st.Computers[1]; far.On != 3 || far.Phones != 3 || st.Computers[0].Phones != 0 {
+				t.Errorf("the control room shows %+v", st.Computers)
+			}
+			helper.until("it knows of them", func() bool { l := helper.look().Lent; return l != nil && l.On == 3 && l.Phones == 3 && l.Here })
+
+			// A live screen, with fingers.
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			guard := main.s.fleet.c.phones[0]
+			sess, err := main.s.fleet.device(guard).(*farDevice).openScreen(ctx, guard)
+			main.must(err)
+			main.must(sess.Touch(ctx, device.Touch{Phase: device.Down, X: .5, Y: .25}))
+			main.must(sess.Type(ctx, "hello"))
+			main.until("the touch arrives", func() bool {
+				return slices.ContainsFunc(main.inputs.all(), func(l string) bool { return strings.HasSuffix(l, "type hello") })
+			})
+			things, err := sess.UI(ctx)
+			main.must(err)
+			if len(things) != 2 || things[0].Label != "Clock in" || things[0].Frame.X != .4 {
+				t.Errorf("on the screen: %+v", things)
+			}
+			film, err := sess.OpenStream(ctx, device.StreamOptions{})
+			main.must(err)
+			select {
+			case f := <-film.Frames():
+				if len(f.Data) != 20 {
+					t.Errorf("a frame of %d bytes", len(f.Data))
+				}
+			case <-ctx.Done():
+				t.Error("no picture")
+			}
+			film.Close()
+			sess.Close()
+
+			// Errors keep their words and what is known about them.
+			err = main.finish(request{Action: "run", file: filepath.Join(main.c.dir, "fail.yaml"), Only: []string{"guards-1"}})
+			if err == nil || !strings.Contains(err.Error(), "guards-1") {
+				t.Errorf("a script that fails there: %v", err)
+			}
+			main.must(main.finish(request{Action: "stop"}))
+			if err := main.s.fleet.device(guard).Launch(ctx, guard); !errors.Is(err, errNotRunning) {
+				t.Errorf("a phone that is off: %v", err)
+			}
+			main.must(main.finish(request{Action: "erase"}))
+			if left, _ := main.s.fleet.device(guard).State(ctx, guard); left != Off {
+				t.Errorf("after deleting: %s", left)
+			}
+		})
+	}
+}
+
+// Without a wish in the setup, a new phone goes where most room is, and stays
+// there. When its computer is gone, only its own phones wait for it.
+func TestPlacesAndAbsence(t *testing.T) {
+	main := newDesk(t, crewOfThree)
+	helper := newHelper(t, "ios")
+	comesBack = 300 * time.Millisecond
+	t.Cleanup(func() { comesBack = 45 * time.Second })
+
+	// Phones from before stay where they are.
+	main.must(main.finish(request{Action: "start", Only: []string{"guards-1"}}))
+	c := main.lends(helper, false)
+	main.memory = func(context.Context) (Memory, error) { return Memory{FreePercent: 21}, nil } // as good as full
+	at := func() string {
+		var out []string
+		for _, p := range main.s.fleet.c.phones {
+			home, known := main.s.homes.of(p.Name)
+			out = append(out, map[bool]string{true: "there", false: "here"}[home == c.ID]+map[bool]string{false: "?", true: ""}[known])
+		}
+		return strings.Join(out, " ")
+	}
+	main.s.fleet.memory = main.memory
+	helper.s.lent.gage.last.Free, helper.s.lent.gage.at = 90, time.Now().Add(time.Hour)
+	main.must(main.finish(request{Action: "start", Only: []string{"guards"}}))
+	if got := at(); got != "here there here?" {
+		t.Errorf("the phones live %s", got)
+	}
+
+	// A break is for new starts only.
+	id := map[string]any{"id": c.ID, "on": true}
+	main.ask("/api/computers/pause", id)
+	main.until("the break shows", func() bool { return main.computers()[1].Paused && helper.look().Lent.Paused })
+	main.must(main.finish(request{Action: "stop", Only: []string{"guards-2"}}))
+	if err := main.finish(request{Action: "start", Only: []string{"guards-2"}}); err == nil || !strings.Contains(err.Error(), "takes a break") {
+		t.Errorf("during a break: %v", err)
+	}
+	id["on"] = false
+	main.ask("/api/computers/pause", id)
+	main.must(main.finish(request{Action: "start", Only: []string{"guards-2"}}))
+
+	// Gone, and back again.
+	main.ask("/api/door", map[string]bool{"on": false})
+	main.until("away", func() bool { return main.computers()[1].State == computerAway })
+	if p := main.computers()[1].Problems; len(p) != 1 || !strings.Contains(p[0], "can't come in") {
+		t.Errorf("the problem: %v", p)
+	}
+	main.s.refresh()
+	for _, p := range main.look().Phones[:2] {
+		if want := map[string]State{"guards-1": On, "guards-2": Away}[p.Name]; p.State != want {
+			t.Errorf("%s is %s", p.Name, p.State)
+		}
+	}
+	err := main.finish(request{Action: "launch", Only: []string{"guards"}})
+	if err == nil || !strings.Contains(err.Error(), "1 of") {
+		t.Errorf("while one computer is away: %v", err)
+	}
+	main.ask("/api/door", map[string]bool{"on": true})
+	main.until("back", func() bool { return main.computers()[1].State == computerOn })
+	main.s.refresh()
+	if s := main.look().Phones[1]; s.State != On {
+		t.Errorf("after coming back, %s is %s", s.Name, s.State)
+	}
+	main.must(main.finish(request{Action: "launch", Only: []string{"guards"}}))
+
+	// A group that goes to another computer starts anew there.
+	main.setup(strings.ReplaceAll(farCrew, "%s", thisComputer))
+	main.s.fleet.memory = func(context.Context) (Memory, error) { return Memory{FreePercent: 80}, nil }
+	main.must(main.finish(request{Action: "start", Only: []string{"guards"}}))
+	if got := at(); got != "here here here?" {
+		t.Errorf("after moving, the phones live %s", got)
+	}
+	helper.until("the old one is off", func() bool { return helper.look().Lent.On == 0 })
+
+	// Whoever ends it, both know.
+	helper.ask("/api/computers/remove", map[string]string{"id": main.s.door.me.id})
+	main.until("it ended", func() bool { return len(main.computers()) == 1 })
+	helper.until("it ended", func() bool { l := helper.look().Lent; return l != nil && l.Gone })
+	helper.ask("/api/lent/clear", struct{}{})
+	if l := helper.look().Lent; l != nil {
+		t.Errorf("after deleting what was left: %+v", l)
+	}
+}
+
+// Browser phones there are real ones: they sign in on the website through this
+// computer, follow each other, and show themselves live.
+func TestBrowserPhonesOnAnotherComputer(t *testing.T) {
+	for _, called := range []bool{false, true} {
+		t.Run(map[bool]string{false: "it came by itself", true: "this one called"}[called], func(t *testing.T) {
+			main := newWebDesk(t)
+			t.Cleanup(func() {
+				if t.Failed() {
+					t.Log(strings.Join(main.s.log.list(0), "\n"))
+				}
+			})
+			helper := newHelper(t, "web")
+			c := main.lends(helper, called)
+			for _, p := range main.s.fleet.c.phones {
+				main.must(main.s.homes.set(p.Name, c.ID))
+			}
+			main.must(main.finish(request{Action: "run", Script: "check:sign-in", Start: true}))
+			main.must(main.finish(request{Action: "run", Script: "check:signed-in"}))
+			first, second := main.s.fleet.c.phones[0], main.s.fleet.c.phones[1]
+			if main.s.fleet.home(first) != c.ID {
+				t.Fatal("it is not there")
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			for i, p := range []*Phone{first, second} {
+				tab, err := main.fleetTab(p.Name)
+				main.must(err)
+				var shows string
+				main.must(tab.run(ctx, "document.body.innerText", &shows))
+				if want := []string{"ann", "bob"}[i]; !strings.Contains(shows, want) {
+					t.Errorf("%s shows %.200q", p.Name, shows)
+				}
+			}
+
+			ws, _, err := websocket.Dial(ctx, strings.Replace(main.web.URL, "http", "ws", 1)+"/api/film/guards-1", &websocket.DialOptions{HTTPHeader: http.Header{"Authorization": {"Bearer " + main.s.key}}})
+			main.must(err)
+			defer ws.CloseNow()
+			ws.SetReadLimit(8 << 20)
+			_, picture, err := ws.Read(ctx)
+			main.must(err)
+			if !bytes.HasPrefix(picture, []byte("\xff\xd8")) {
+				t.Errorf("no picture but %.20q", picture)
+			}
+
+			// Its browser goes on while this computer is not there, and is found again.
+			main.must(main.finish(request{Action: "stop", Only: []string{"guards-2"}}))
+			main.s.refresh()
+			if st := main.look(); st.Phones[0].State != On || st.Phones[1].State != Off || st.Computers[1].On != 1 {
+				t.Errorf("states %s and %s, %d on there", st.Phones[0].State, st.Phones[1].State, st.Computers[1].On)
+			}
+			main.must(main.finish(request{Action: "start"}))
+			main.must(main.finish(request{Action: "run", Script: "check:signed-in"})) // what it knew is on the other computer's disk
+		})
+	}
+}
+
+// setup writes the groups of a setup and opens it.
+func (d *desk) setup(groups string) {
+	d.t.Helper()
+	file := filepath.Join(d.c.dir, "fleet.yaml")
+	text, err := os.ReadFile(file)
+	d.must(err)
+	before, _, _ := strings.Cut(string(text), "groups:")
+	d.must(os.WriteFile(file, []byte(before+groups), 0o600))
+	d.s.reload()
+	d.s.mu.Lock()
+	defer d.s.mu.Unlock()
+	if d.s.problem != "" {
+		d.t.Fatal(d.s.problem)
+	}
+	d.s.fleet.memory = d.memory
+}
+
+func (n *notes) all() []string {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return slices.Clone(n.lines)
+}

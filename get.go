@@ -66,6 +66,7 @@ type Offer struct {
 type getter struct {
 	base    context.Context
 	changed func()
+	done    func() // after each thing, nil if nobody wants to know
 
 	mu      sync.Mutex
 	kind    string // what is being fetched, or was last
@@ -133,6 +134,9 @@ func (g *getter) begin(kind string, yes []string) error {
 			g.problem = err.Error()
 		}
 		g.mu.Unlock()
+		if g.done != nil {
+			g.done()
+		}
 		g.changed()
 	}()
 	g.changed()

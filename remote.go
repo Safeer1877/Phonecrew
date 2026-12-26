@@ -1,14 +1,10 @@
 package main
 
 import (
-	"bytes"
 	"cmp"
 	"context"
-	"crypto/hmac"
-	"crypto/tls"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"log"
 	"net"
@@ -109,21 +105,11 @@ func (m *remote) controls() bool {
 	return m.far != nil
 }
 
-// client talks to a computer with this fingerprint only. Finding it at an
-// address is the job of dial.
+// transport talks to a computer with this fingerprint only.
 func (m *remote) transport(id string, address func() string) *http.Transport {
-	conf := m.me.tls(func(got string) error {
-		if got != id {
-			return errStranger
-		}
-		return nil
-	})
 	return &http.Transport{
 		DialTLSContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			ctx, cancel := context.WithTimeout(ctx, dialLimit)
-			defer cancel()
-			d := tls.Dialer{NetDialer: &net.Dialer{KeepAlive: 15 * time.Second}, Config: conf}
-			return d.DialContext(ctx, "tcp", address())
+			return dialFar(ctx, m.me.pinned(id), address())
 		},
 		MaxIdleConnsPerHost: 16,
 		IdleConnTimeout:     time.Minute,
@@ -135,45 +121,14 @@ var errStranger = errors.New("another computer answers at that address")
 // join uses the code that the other computer shows. After it, the person there
 // has to say yes.
 func (m *remote) join(ctx context.Context, text string) error {
-	code, err := parseCode(text)
+	far, err := knockAt(ctx, m.me, text, forControl)
 	if err != nil {
 		return err
-	}
-	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
-	defer cancel()
-	// Whoever answers has to prove that it knows the code. Until then it learns
-	// only this computer's name.
-	conn, err := (&tls.Dialer{NetDialer: &net.Dialer{Timeout: 2 * dialLimit}, Config: m.me.tls(func(string) error { return nil })}).DialContext(ctx, "tcp", code.at.String())
-	if err != nil {
-		return fmt.Errorf("nothing answers at %s. Both computers have to be in the same network or VPN, and the other one has to stay awake. If it asks whether Phonecrew may accept connections, allow it", code.at.Addr())
-	}
-	defer conn.Close()
-	id := fingerprint(conn.(*tls.Conn).ConnectionState().PeerCertificates[0])
-	if id == m.me.id {
-		return errors.New("this code is from this same computer: type it on the other one")
-	}
-	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true, DialTLSContext: func(context.Context, string, string) (net.Conn, error) { return conn, nil }}}
-	ask, _ := json.Marshal(joinAsk{linkVersion, computerName(), systemName, code.proof("guest", id, m.me.id)})
-	r, _ := http.NewRequestWithContext(ctx, "POST", "https://far/link/join", bytes.NewReader(ask))
-	resp, err := client.Do(r)
-	if err != nil {
-		return fmt.Errorf("the other computer did not answer: %w", err)
-	}
-	defer resp.Body.Close()
-	var got struct{ Proof, Name, System, Error string }
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<10)).Decode(&got); err != nil {
-		return errOtherVersion
-	}
-	if got.Error != "" {
-		return errors.New(got.Error)
-	}
-	if !hmac.Equal([]byte(got.Proof), []byte(code.proof("main", id, m.me.id))) {
-		return errStranger
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.drop("")
-	m.far = &Far{ID: id, Name: cleanName(got.Name), System: cleanName(got.System), Addresses: []string{code.at.String()}}
+	m.far = far
 	m.follow()
 	return writeJSON(m.path, m.far)
 }
@@ -252,28 +207,7 @@ func (m *remote) keepUp(ctx context.Context, id string, tried chan struct{}) {
 	defer t.CloseIdleConnections()
 	ask := func(address string) (w welcomeBack, waiting bool, took time.Duration, err error) {
 		at = address
-		ctx, cancel := context.WithTimeout(ctx, askLimit)
-		defer cancel()
-		began := time.Now()
-		r, _ := http.NewRequestWithContext(ctx, "GET", "https://far/link/hello", nil)
-		resp, err := t.RoundTrip(r)
-		if err != nil {
-			return w, false, 0, err
-		}
-		defer resp.Body.Close()
-		took = time.Since(began)
-		switch resp.StatusCode {
-		case http.StatusOK:
-			err = json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&w)
-		case http.StatusAccepted:
-			waiting = true
-		case http.StatusForbidden:
-			err = errMayNot
-		default:
-			err = errors.New(resp.Status)
-		}
-		io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10)) // so the connection can be used again
-		return w, waiting, took, err
+		return sayHello(ctx, t)
 	}
 	known := sync.OnceFunc(func() { close(tried) })
 	defer known()
@@ -359,11 +293,7 @@ func (m *remote) heard(ctx context.Context, id, at string, w welcomeBack, waitin
 	if m.line == nil {
 		m.line = m.newLine(id, at)
 	}
-	now := Far{ID: id, Name: cleanName(w.Name), System: cleanName(w.System), Version: w.Version, Addresses: w.Addresses, In: true}
-	if !slices.Contains(now.Addresses, at) { // the one that works stays, even if the other side doesn't know it
-		now.Addresses = append([]string{at}, now.Addresses...)
-	}
-	now.Addresses = now.Addresses[:min(len(now.Addresses), 12)]
+	now := Far{ID: id, Name: cleanName(w.Name), System: cleanName(w.System), Version: w.Version, Addresses: knownPlaces(at, w.Addresses), In: true}
 	if now.Name != m.far.Name || now.Version != m.far.Version || !m.far.In || !slices.Equal(now.Addresses, m.far.Addresses) {
 		*m.far = now
 		if err := writeJSON(m.path, m.far); err != nil {

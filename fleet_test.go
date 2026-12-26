@@ -64,9 +64,11 @@ func newRig(t *testing.T, rest string) *rig {
 	r.show(1)
 
 	dir := t.TempDir()
-	for _, f := range []string{"Crew.app", "crew.apk", "clock-in.yaml", "approve.yaml", "fail.yaml", "idle.yaml", "hang.yaml"} {
+	for _, f := range []string{"crew.apk", "clock-in.yaml", "approve.yaml", "fail.yaml", "idle.yaml", "hang.yaml"} {
 		os.WriteFile(filepath.Join(dir, f), nil, 0o644)
 	}
+	os.Mkdir(filepath.Join(dir, "Crew.app"), 0o755)
+	os.WriteFile(filepath.Join(dir, "Crew.app", "Info.plist"), []byte("plist"), 0o644)
 	text := strings.Replace(base, "https://staging.example.com", backend.URL, 1)
 	text = strings.Replace(text, "android: {avd: lite}", "", 1) + fmt.Sprintf("relay: {first_port: %d}\n", freePort(t)) + rest
 	file := filepath.Join(dir, "fleet.yaml")
@@ -635,7 +637,7 @@ func TestStartingAgainIsCheap(t *testing.T) {
 		t.Errorf("did it all again:\n%s", r.calls())
 	}
 	// A new build reaches every phone, and so does an app that somebody removed.
-	r.must(os.WriteFile(filepath.Join(r.c.dir, "Crew.app"), []byte("new"), 0o644))
+	r.must(os.WriteFile(filepath.Join(r.c.dir, "Crew.app", "Info.plist"), []byte("new"), 0o644))
 	r.must(r.Up(ctx, r.c.phones, true))
 	if n := r.count("simctl install") - installs; n != 4 {
 		t.Errorf("%d phones got the new build, want 4", n)

@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -70,8 +71,12 @@ func (d androidDevice) Connect(ctx context.Context, p *Phone) error {
 	if p.Port == 0 {
 		return nil
 	}
-	port := fmt.Sprintf("tcp:%d", p.Port)
-	_, err := d.adb(ctx, p, "reverse", port, port)
+	return d.lead(ctx, p, p.Port)
+}
+
+// lead takes a port that the phone calls to this computer.
+func (d androidDevice) lead(ctx context.Context, p *Phone, port int) error {
+	_, err := d.adb(ctx, p, "reverse", fmt.Sprintf("tcp:%d", port), fmt.Sprintf("tcp:%d", p.hostPort(port)))
 	return err
 }
 
@@ -120,8 +125,7 @@ func (d androidDevice) Healthy(ctx context.Context, p *Phone) error {
 func (d androidDevice) OpenURL(ctx context.Context, p *Phone, link string) error {
 	if u, err := url.Parse(link); err == nil && (u.Scheme == "http" || u.Scheme == "https") {
 		if host := u.Hostname(); host == "localhost" || host == "127.0.0.1" { // on the phone, that would be the phone itself
-			port := "tcp:" + cmp.Or(u.Port(), map[string]string{"http": "80", "https": "443"}[u.Scheme])
-			d.adb(ctx, p, "reverse", port, port)
+			d.lead(ctx, p, portOf(u))
 		}
 		// Chrome asks new people a few questions before it opens anything. This is
 		// how Google's own test tools switch that off.
@@ -132,6 +136,12 @@ func (d androidDevice) OpenURL(ctx context.Context, p *Phone, link string) error
 		return errNoAppFor(link)
 	}
 	return err
+}
+
+// portOf is the port of a web address, also when it isn't written there.
+func portOf(u *url.URL) int {
+	port, _ := strconv.Atoi(cmp.Or(u.Port(), map[string]string{"http": "80", "https": "443"}[u.Scheme]))
+	return port
 }
 
 func (d androidDevice) Screenshot(ctx context.Context, p *Phone, file string) error {
