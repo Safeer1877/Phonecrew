@@ -109,6 +109,8 @@ func cli(ctx context.Context, args []string) error {
 		return openPage(ctx, *file, *port, !*hidden)
 	case "mcp":
 		return bridgeMCP(ctx, *file, *port)
+	case "run":
+		return runInTerminal(ctx, *file, *port, *only, strings.Join(words, ""), *flow, os.Stdout)
 	}
 	c, err := LoadConfig(*file)
 	if err != nil {
@@ -142,12 +144,6 @@ func cli(ctx context.Context, args []string) error {
 		return speedOnly(ctx, *file, *only)
 	case "up":
 		return f.Up(ctx, phones, false)
-	case "run":
-		scenario := ""
-		if len(words) == 1 {
-			scenario = words[0]
-		}
-		return f.Run(ctx, phones, scenario, *flow)
 	case "do":
 		return do(ctx, f, phones, words)
 	case "relay":

@@ -24,8 +24,9 @@ The page and Terminal share one file, `fleet.yaml`.
 A text in a script means the whole text of a button or field, in capitals or not. For
 a part of it, write `.*part.*`.
 
-Results with pictures and the map are made for runs from the page or by an AI, not
-for `phonecrew run`, which prints how each phone did and keeps the logs.
+A run ends with one line for each phone, and with an error when one failed, so a
+build server can use it too. The pictures of every step and the map are on the page
+under Results. When the page is open, it does the work, and Terminal shows how it goes.
 
 Android phones without Google services can also run as
 [containers](android-containers.md).

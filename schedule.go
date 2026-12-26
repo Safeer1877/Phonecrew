@@ -1,10 +1,12 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -14,7 +16,7 @@ import (
 )
 
 // A Schedule plays something at a time of day, as long as Phonecrew is open and
-// the Mac is awake. They are kept in a file of their own next to the setup.
+// the computer is awake (see autostart.go and awakeOnPower). They are kept in a file of their own next to the setup.
 type Schedule struct {
 	ID       string   `json:"id"`
 	Script   string   `json:"script"` // or a check
@@ -174,10 +176,31 @@ func (s *Server) tick(now time.Time) {
 
 // clock looks at the set times as long as Phonecrew is open.
 func (s *Server) clock() {
+	s.followApp()
+	var sleep func() // while the computer is kept awake for them
 	for pause(s.base, 10*time.Second) == nil {
+		if waits := slices.ContainsFunc(s.times.all(), func(one Schedule) bool { return one.On }); waits && sleep == nil {
+			sleep = awakeOnPower(s.base)
+		} else if !waits && sleep != nil {
+			sleep()
+			sleep = nil
+		}
 		s.repaired()
 		s.tick(time.Now())
 	}
+}
+
+// awakeOnPower keeps the computer from falling asleep while it has power. A Mac
+// that runs on its battery may sleep, or it would be empty in the morning.
+func awakeOnPower(ctx context.Context) (sleep func()) {
+	ctx, sleep = context.WithCancel(ctx)
+	cmd := exec.CommandContext(ctx, "caffeinate", "-s", "-w", strconv.Itoa(os.Getpid()))
+	if cmd.Start() == nil {
+		go cmd.Wait()
+	} else { // not a Mac
+		keepAwake(ctx)
+	}
+	return sleep
 }
 
 func (s *Server) saveTime(in Schedule) error {

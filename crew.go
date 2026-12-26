@@ -405,6 +405,9 @@ func (c *crew) touch(t device.Touch) {
 	case <-time.After(max(0, 400*time.Millisecond-now.Sub(f.began))):
 		s.late = true
 	}
+	if !s.late {
+		c.live.learn(f.seen.view, f.X, f.Y)
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.pass(s)
@@ -636,6 +639,7 @@ type CrewState struct {
 	Behind  map[string]string `json:"behind"`  // phone, and why
 	Coming  []string          `json:"coming"`  // still doing it, or not yet known to show the same
 	CanRedo bool              `json:"canRedo"` // there is a beginning to go back to
+	LastTap bool              `json:"lastTap"` // the last thing done was a tap, which can be repeated
 }
 
 func (l *Live) state() []CrewState {
@@ -644,7 +648,8 @@ func (l *Live) state() []CrewState {
 	out := []CrewState{}
 	for _, c := range l.crews {
 		c.mu.Lock()
-		st := CrewState{Leader: c.name, Phones: []string{}, Behind: map[string]string{}, Coming: []string{}, CanRedo: len(c.story) > 0}
+		st := CrewState{Leader: c.name, Phones: []string{}, Behind: map[string]string{}, Coming: []string{}, CanRedo: len(c.story) > 0,
+			LastTap: c.lastTap != nil && c.lastTap.number == c.inputs}
 		for _, f := range c.followers {
 			f.mu.Lock()
 			st.Phones = append(st.Phones, f.name)
@@ -662,6 +667,30 @@ func (l *Live) state() []CrewState {
 	}
 	slices.SortFunc(out, func(a, b CrewState) int { return cmp.Compare(a.Leader, b.Leader) })
 	return out
+}
+
+// tapAgain repeats the last tap on one phone. A phone that was busy may have
+// missed it, and only a person can know that it does no harm twice.
+func (l *Live) tapAgain(leader, phone string) error {
+	c := l.crewOf(leader)
+	if c == nil {
+		return errors.New("nobody copies this phone now")
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.lastTap == nil || c.lastTap.number != c.inputs {
+		return errors.New("something else was done since the last tap")
+	}
+	for _, f := range c.followers {
+		if f.name == phone {
+			// Its own copy, which is never the second half of a double tap.
+			last := c.lastTap
+			f.restart([]*step{{number: last.number, at: last.at, what: last.what, act: tap, x: last.x, y: last.y, long: last.long, seen: last.seen, spot: last.spot, late: last.late}})
+			c.poked()
+			return nil
+		}
+	}
+	return fmt.Errorf("%s doesn't copy this phone", phone)
 }
 
 // catchUp makes a phone start over from where the app or the link was opened,

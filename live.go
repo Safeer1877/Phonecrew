@@ -33,6 +33,7 @@ type Live struct {
 	stories map[string][]*step   // what was done on a phone since the app or a link was opened, for phones that have to catch up
 	readAt  map[string]time.Time // when a phone's screen was last read
 	scripts map[string]bool      // phones that are playing a script
+	answers map[string]string    // to questions that phones asked, see dialogs.go
 	looks   chan struct{}
 	work    sync.WaitGroup // what crews do in the background
 	capture func(ctx context.Context, phone string) (image.Image, error)
@@ -44,7 +45,7 @@ var libraries = func(run string) []device.Backend {
 }
 
 func newLive(s *Server) *Live {
-	l := &Live{s: s, crews: map[string]*crew{}, stories: map[string][]*step{}, looks: slots(quick), readAt: map[string]time.Time{}, scripts: map[string]bool{}}
+	l := &Live{s: s, crews: map[string]*crew{}, stories: map[string][]*step{}, looks: slots(quick), readAt: map[string]time.Time{}, answers: map[string]string{}, scripts: map[string]bool{}}
 	l.capture = s.capture
 	run := filepath.Join(filepath.Dir(s.file), ".phonecrew", "run")
 	var backends []device.Backend
@@ -308,6 +309,8 @@ func (p *phoneSession) Touch(ctx context.Context, t device.Touch) error {
 	p.live.s.screens.moved(p.info.ID)
 	if c := p.live.used(p.info.ID); c != nil {
 		c.touch(t)
+	} else if t.Phase == device.Up {
+		p.live.answered(p.info.ID, t.X, t.Y)
 	}
 	return p.Session.Touch(ctx, t)
 }

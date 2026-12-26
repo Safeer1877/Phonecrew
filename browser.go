@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -38,6 +39,9 @@ type tab struct {
 	switched chan struct{}       // closed when another page came on the screen
 	worlds   map[string]int      // of each session, where the helper lives, see webHelper
 	hears    func(pageNews)      // who is told what happens on the page
+
+	login *url.Userinfo   // for the proxy, if it asks for one
+	asked map[string]bool // the requests for which it did already
 }
 
 type answer struct {
@@ -48,13 +52,13 @@ type answer struct {
 // The size of the screen that pages see, that of a common phone.
 const webWidth, webHeight, webSharp = 393, 852, 2
 
-func openTab(ctx context.Context, endpoint, home string) (*tab, error) {
+func openTab(ctx context.Context, endpoint, home string, login *url.Userinfo) (*tab, error) {
 	ws, _, err := websocket.Dial(ctx, endpoint, nil)
 	if err != nil {
 		return nil, err
 	}
 	ws.SetReadLimit(64 << 20) // pictures come this way
-	t := &tab{ws: ws, home: home, ended: make(chan struct{}), waiting: map[int]chan answer{}, watchers: map[chan []byte]int{}, switched: make(chan struct{}), worlds: map[string]int{}}
+	t := &tab{ws: ws, home: home, login: login, asked: map[string]bool{}, ended: make(chan struct{}), waiting: map[int]chan answer{}, watchers: map[chan []byte]int{}, switched: make(chan struct{}), worlds: map[string]int{}}
 	go t.listen()
 	var v struct{ Product string }
 	err = t.browser(ctx, "Browser.getVersion", nil, &v)
@@ -242,6 +246,8 @@ func (t *tab) news(method, session string, params json.RawMessage) {
 			}
 			t.send(ctx, session, "Page.screencastFrameAck", fields{"sessionId": f.SessionID}, nil)
 		})
+	case "Fetch.requestPaused", "Fetch.authRequired": // only with a proxy that has a password
+		background(func(ctx context.Context) { t.signIn(ctx, session, method, params) })
 	case "Runtime.bindingCalled":
 		t.told(session, params)
 	case "Page.frameNavigated":
@@ -276,6 +282,35 @@ func (t *tab) news(method, session string, params json.RawMessage) {
 	}
 }
 
+// signIn lets a request go on, and gives the proxy its name and password. The
+// browser remembers them from then on. A website that asks for a password itself
+// gets the browser's usual answer.
+func (t *tab) signIn(ctx context.Context, session, method string, params json.RawMessage) {
+	var r struct {
+		RequestID     string
+		AuthChallenge struct{ Source string }
+	}
+	if json.Unmarshal(params, &r) != nil {
+		return
+	}
+	if method == "Fetch.requestPaused" {
+		t.send(ctx, session, "Fetch.continueRequest", fields{"requestId": r.RequestID}, nil)
+		return
+	}
+	say := fields{"response": "Default"}
+	if r.AuthChallenge.Source == "Proxy" {
+		t.mu.Lock()
+		again := t.asked[r.RequestID]
+		t.asked[r.RequestID] = true
+		t.mu.Unlock()
+		if say["response"] = "CancelAuth"; !again { // the second time it was wrong
+			password, _ := t.login.Password()
+			say = fields{"response": "ProvideCredentials", "username": t.login.Username(), "password": password}
+		}
+	}
+	t.send(ctx, session, "Fetch.continueWithAuth", fields{"requestId": r.RequestID, "authChallengeResponse": say}, nil)
+}
+
 // show brings a page on the screen and makes the browser treat it as a phone's.
 func (t *tab) show(ctx context.Context, target string) error {
 	var a struct{ SessionID string }
@@ -300,6 +335,11 @@ func (t *tab) show(ctx context.Context, target string) error {
 		{"Emulation.setScrollbarsHidden", fields{"hidden": true}},
 	} {
 		if err := t.send(ctx, a.SessionID, c.method, c.params, nil); err != nil {
+			return err
+		}
+	}
+	if t.login != nil {
+		if err := t.send(ctx, a.SessionID, "Fetch.enable", fields{"handleAuthRequests": true}, nil); err != nil {
 			return err
 		}
 	}
@@ -668,8 +708,9 @@ func (webBackend) Open(ctx context.Context, id string) (device.Session, error) {
 // that is done with a phone goes through one connection.
 var tabs = struct {
 	sync.Mutex
-	open map[string]*tab
-}{open: map[string]*tab{}}
+	open   map[string]*tab
+	logins map[string]*url.Userinfo // for the proxies of phones that have one with a password
+}{open: map[string]*tab{}, logins: map[string]*url.Userinfo{}}
 
 // webTab connects to the browser that keeps its things in a folder.
 func webTab(ctx context.Context, dir, home string) (*tab, error) {
@@ -696,7 +737,7 @@ func webTab(ctx context.Context, dir, home string) (*tab, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	t, err := openTab(ctx, "ws://127.0.0.1:"+port+path, home)
+	t, err := openTab(ctx, "ws://127.0.0.1:"+port+path, home, tabs.logins[dir])
 	if err != nil {
 		return nil, err
 	}

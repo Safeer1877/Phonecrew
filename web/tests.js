@@ -59,7 +59,7 @@ export function testsPage() {
     h('div', {}, part)));
   watch();
 }
-const shapeOfList = () => JSON.stringify([state.scripts, state.times, state.phones.map(p => [p.name, isOn(p)]), state.checks]);
+const shapeOfList = () => JSON.stringify([state.scripts, state.times, state.by_itself, state.phones.map(p => [p.name, isOn(p)]), state.checks]);
 
 // updateTests draws the page again when something on it has changed, but never
 // under the hands of someone who is typing.
@@ -166,7 +166,8 @@ const daysInWords = d => !d?.length || d.length === 7 ? 'Every day' : [...d].sor
 
 function timesPart() {
   const all = state.times;
-  return [h('h1', {}, 'Set times'), h('p', { className: 'soft', style: 'margin:6px 0 18px' }, 'Phonecrew runs these by itself, and the results wait for you. Phones that are off are started first. This works while Phonecrew is open and the computer is awake.'),
+  return [h('h1', {}, 'Set times'), h('p', { className: 'soft', style: 'margin:6px 0 18px' }, 'Phonecrew runs these by itself, and the results wait for you. Phones that are off are started first.'),
+    h('div', { className: 'card' }, h('label', { className: 'row' }, h('input', { type: 'checkbox', checked: state.by_itself, onchange: e => act(() => api('by-itself', { on: e.target.checked }))() }), h('span', {}, h('b', {}, 'Open Phonecrew when I sign in to this computer'), h('br'), h('span', { className: 'soft' }, 'Set times need Phonecrew to be open. While one is on, the computer stays awake as long as it has power. A closed laptop still sleeps.')))),
     all.map(t => h('div', { className: 'card' }, h('div', { className: 'row' },
       h('input', { type: 'checkbox', checked: t.on, 'aria-label': 'On', onchange: act(() => api('times', { ...t, on: !t.on })) }),
       h('b', { className: 'title' }, t.at), h('span', {}, t.routine ? 'Routine: ' + t.routine : scriptLabel(t.script)), h('span', { className: 'soft' }, [daysInWords(t.days), t.only?.length ? t.only.join(', ') : 'everyone', t.stop && 'then switched off'].filter(Boolean).join(', ')),

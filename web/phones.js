@@ -302,7 +302,7 @@ function drawNotes(go) {
   $('.notes').dataset.drawn = 'yes';
   const them = tight.length === 1 ? 'it' : 'them';
   $('.notes').replaceChildren(...[
-    tight.length > 0 && h('div', { className: 'note' }, h('div', {}, h('b', {}, 'Not enough free memory'), h('p', {}, `${tight.length === 1 ? 'One phone was' : tight.length + ' phones were'} not started. Close apps you don\u2019t need, such as browser windows with many tabs, and press Start again. If you start ${them} anyway, the whole Mac may become slow.`)),
+    tight.length > 0 && h('div', { className: 'note' }, h('div', {}, h('b', {}, 'Not enough free memory'), h('p', {}, `${tight.length === 1 ? 'One phone was' : tight.length + ' phones were'} not started. Close apps you don\u2019t need, such as browser windows with many tabs, and press Start again. If you start ${them} anyway, the whole computer may become slow.`)),
       button('Start anyway', () => work('start', tight, { anyway: true }))),
     step && h('div', { className: 'note' }, h('div', {}, h('b', {}, step[1]), ' ', h('span', { className: 'soft' }, step[2])), button(step[3], step[4]),
       h('button', { className: 'plain', onclick: () => { localStorage.setItem('later-' + step[0], 1); drawNotes(go); } }, 'Later')),

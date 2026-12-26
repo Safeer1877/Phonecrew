@@ -2,6 +2,7 @@ package main
 
 import (
 	"cmp"
+	"image"
 	"math"
 	"slices"
 	"strings"
@@ -52,29 +53,36 @@ func onScreen(r device.Rect) bool {
 	return r.W > 0 && r.H > 0 && x > 0 && x < 1 && y > 0 && y < 1
 }
 
+// twin is the thing on another phone that has the name of one of v's, or nil.
+func (v *view) twin(target *device.Element, on *view) *device.Element {
+	var same []*device.Element
+	place, count := 0, 0 // which of the things with this name is meant
+	for i := range v.things {
+		if e := &v.things[i]; named(e, target) && onScreen(e.Frame) {
+			if e == target {
+				place = count
+			}
+			count++
+		}
+	}
+	for i := range on.things {
+		if e := &on.things[i]; named(e, target) && onScreen(e.Frame) {
+			same = append(same, e)
+		}
+	}
+	switch len(same) {
+	case 0:
+		return nil
+	case count:
+		return same[place]
+	}
+	return slices.MinFunc(same, func(a, b *device.Element) int { return cmp.Compare(away(a, target), away(b, target)) })
+}
+
 // find looks on another phone for what v shows at a point.
 func (v *view) find(x, y float64, on *view) (float64, float64, bool) {
 	if target := v.thingAt(x, y); target != nil {
-		var same []*device.Element
-		place, count := 0, 0 // which of the things with this name is meant
-		for i := range v.things {
-			if e := &v.things[i]; named(e, target) && onScreen(e.Frame) {
-				if e == target {
-					place = count
-				}
-				count++
-			}
-		}
-		for i := range on.things {
-			if e := &on.things[i]; named(e, target) && onScreen(e.Frame) {
-				same = append(same, e)
-			}
-		}
-		if len(same) > 0 {
-			e := same[min(place, len(same)-1)]
-			if len(same) != count {
-				e = slices.MinFunc(same, func(a, b *device.Element) int { return cmp.Compare(away(a, target), away(b, target)) })
-			}
+		if e := v.twin(target, on); e != nil {
 			if target.Enabled && !e.Enabled {
 				return 0, 0, false // not yet
 			}
@@ -93,6 +101,38 @@ func (v *view) find(x, y float64, on *view) (float64, float64, bool) {
 		return x, ny, true
 	}
 	return 0, 0, false
+}
+
+// has tells whether another phone shows already what a tap at a point of v has
+// led to, for example because its switch was on before. The view after the tap is
+// nil where nobody knows it.
+func (v *view) has(x, y float64, after, on *view) bool {
+	target := v.thingAt(x, y)
+	if target == nil {
+		return false
+	}
+	e := v.twin(target, on)
+	if e == nil {
+		return false
+	}
+	if flips := func(s string) bool { return s == "0" || s == "1" }; flips(target.Value) && flips(e.Value) { // an iPhone's switch
+		return target.Value != e.Value
+	}
+	if after == nil || after.pic == nil || v.pic == nil || on.pic == nil {
+		return false
+	}
+	// Android doesn't tell, but it shows.
+	area := func(p *picture, r device.Rect) image.Rectangle {
+		at := func(part float64, of int) int { return int(math.Round(part * float64(of))) }
+		return image.Rect(at(r.X, p.w), at(r.Y, p.h), at(r.X+r.W, p.w), at(r.Y+r.H, p.h)).Intersect(image.Rect(0, 0, p.w, p.h))
+	}
+	mine, theirs := area(v.pic, target.Frame), area(on.pic, e.Frame)
+	dx, dy := theirs.Min.X-mine.Min.X, theirs.Min.Y-mine.Min.Y
+	if moved, share := v.pic.compare(after.pic); moved != 0 || share < samePlace || mine.Empty() {
+		return false // the tap led to another screen
+	}
+	now, before := after.pic.likeness(mine, on.pic, dx, dy), v.pic.likeness(mine, on.pic, dx, dy)
+	return now > .85 && before < now-.2
 }
 
 // within moves a point from one range to the same part of another.

@@ -1,7 +1,7 @@
 // Team, App, routines and part of the settings: views on one setup. Changes wait in a draft until
 // they are saved, also while the person looks at another page.
 
-import { $, h, act, button, counter, icon, pick, pickone, toast } from './dom.js';
+import { $, h, act, button, counter, icon, keys, pick, pickone, toast } from './dom.js';
 import { state, api, here, theMac, isOn, playable, to } from './store.js';
 
 export let draft = null;
@@ -28,7 +28,7 @@ export function watch() {
   if (!show) return;
   box.replaceChildren(h('span', {}, 'Not saved yet'),
     h('button', { className: 'plain', onclick: act(async () => { forget(); await load(); redraw?.(); }) }, 'Undo'),
-    button('Save', save, { className: 'main', title: '\u2318S' }));
+    button('Save', save, { className: 'main', title: keys('S') }));
 }
 for (const type of ['input', 'change', 'click']) document.addEventListener(type, () => { if (draft) setTimeout(watch); });
 
@@ -62,7 +62,7 @@ function usual(g) {
   for (let i = 2; taken(name, g); i++) name = `${USUAL[g.platform]}-${i}`;
   return name;
 }
-const newGroup = () => ({ name: '', was: '', platform: draft.groups.at(-1)?.platform ?? 'ios', count: 2, google: true, push: false, complete: false, app: draft.apps[0]?.name ?? '', script: '', accounts: [], shareAccount: false });
+const newGroup = () => ({ name: '', was: '', platform: draft.groups.at(-1)?.platform ?? 'ios', count: 2, google: true, push: false, complete: false, app: draft.apps[0]?.name ?? '', script: '', accounts: [], proxies: [], shareAccount: false });
 
 // Phones are called after their group, so its name has to be simple. Routines
 // follow a group to its new name.
@@ -113,6 +113,12 @@ function groupCard(g) {
       g.platform === 'ios' && [h('span', {}, 'Runs as'), h('div', { className: 'row' }, pickone(g.complete, [[false, 'Light, for one app'], [true, 'Complete iPhone']], v => { g.complete = v; teamPage(); }, 'How much of an iPhone'),
         !g.complete && h('label', {}, h('input', { type: 'checkbox', checked: g.push, onchange: e => { g.push = e.target.checked; } }), 'With push notifications')),
       h('p', { className: 'help' }, g.complete ? 'With all of Apple\u2019s services, such as Siri, Photos, Health, News and iCloud. Use it when your app needs one of them. Fewer of these fit.' : 'Without the services of Apple that one app under test rarely needs, so more of them fit.')],
+      h('span', { className: g.proxies?.length || g.own ? 'topped' : '' }, 'Internet'), g.proxies?.length || g.own ? h('div', {},
+        h('textarea', { className: 'code', style: `min-height:${Math.min(8, Math.max(2, g.count)) * 22 + 20}px;margin-bottom:8px`, value: (g.proxies ?? []).join('\n'), placeholder: 'http://user:password@proxy1.example:8080\nhttp://user:password@proxy2.example:8080', 'aria-label': 'Proxies, one on each line', spellcheck: false,
+          oninput: e => { g.proxies = e.target.value.split('\n').map(l => l.trim()).filter(Boolean); } }),
+        h('p', { className: 'soft', style: 'margin:0 0 8px' }, `One on each line, for ${g.count === 1 ? 'this phone' : `each of the ${g.count} phones`}. ${g.platform === 'web' ? 'All websites then see the address of the proxy.' : 'Your test backend is then reached through the proxy.'}`),
+        h('button', { className: 'plain', onclick: () => { g.proxies = []; hide(g, 'own', false); teamPage(); } }, 'Without proxies')) :
+        h('div', { className: 'row' }, h('span', { className: 'soft' }, 'Through this computer'), h('button', { onclick: () => { hide(g, 'own', true); teamPage(); } }, 'Use a proxy for each phone')),
       g.platform === 'android' && [h('span', {}, 'Services'), h('label', {}, h('input', { type: 'checkbox', checked: g.google, onchange: e => { g.google = e.target.checked; teamPage(); } }), 'Google services: sign-in with Google, push, maps')],
       g.platform === 'android' && !g.google && h('p', { className: 'help' }, 'Phones without Google services run in containers, which need the extra setup in docs/android-containers.md.')));
 }

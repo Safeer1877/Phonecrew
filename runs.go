@@ -34,6 +34,7 @@ type Run struct {
 	Why    string      `json:"why,omitempty"`
 	Again  request     `json:"again"` // to play the same once more
 	Phones []*RunPhone `json:"phones"`
+	PID    int         `json:"pid,omitempty"` // of the Phonecrew that does it
 }
 
 type RunPhone struct {
@@ -94,7 +95,7 @@ type runs struct {
 }
 
 func (r *runs) begin(name, by string, again request, phones []*Phone) (*recorder, error) {
-	run := &Run{Name: name, By: cmp.Or(by, "you"), Began: time.Now(), Result: running, Again: again, Phones: []*RunPhone{}}
+	run := &Run{Name: name, By: cmp.Or(by, "you"), Began: time.Now(), Result: running, PID: os.Getpid(), Again: again, Phones: []*RunPhone{}}
 	for _, p := range phones {
 		run.Phones = append(run.Phones, &RunPhone{Name: p.Name, Group: p.Group, Role: p.Role, Platform: p.Platform, Login: p.Account.Username, Result: waiting, Steps: []RunStep{}})
 	}
@@ -208,7 +209,7 @@ func (r *runs) get(id string) (*Run, error) {
 	if err := json.Unmarshal(data, run); err != nil {
 		return nil, err
 	}
-	if rec == nil && run.Result == running { // Phonecrew ended in the middle of it
+	if rec == nil && run.Result == running && !run.elsewhere() { // Phonecrew ended in the middle of it
 		at := run.Began
 		if info, err := os.Stat(filepath.Join(r.dir, id, "run.json")); err == nil {
 			at = info.ModTime()
@@ -217,6 +218,11 @@ func (r *runs) get(id string) (*Run, error) {
 		run.Result, run.Why = stopped, "Phonecrew was closed before this was done"
 	}
 	return run, nil
+}
+
+// elsewhere tells whether another Phonecrew is doing it, one in a terminal.
+func (run *Run) elsewhere() bool {
+	return run.PID > 0 && run.PID != os.Getpid() && strings.Contains(strings.ToLower(commandLine(run.PID)), "phonecrew")
 }
 
 // RunLine is a run in the list.
@@ -268,6 +274,9 @@ func (r *runs) delete(id string) error {
 	}
 	if !runRE.MatchString(id) {
 		return errors.New("there is no such result")
+	}
+	if run, err := r.get(id); err == nil && run.Result == running {
+		return errors.New("this is still going on in a terminal, stop it there first")
 	}
 	return os.RemoveAll(filepath.Join(r.dir, id))
 }
@@ -330,8 +339,8 @@ func (r *recorder) ends(phone string, took time.Duration, err error) {
 var errStopped = errors.New("stopped")
 
 // picture saves a screen in the run's folder. It returns the file's name, and
-// which screen it shows.
-func (r *recorder) picture(phone string, screen []byte) (name string, number int) {
+// which screen it shows. On a browser phone the page's address helps to tell that.
+func (r *recorder) picture(phone string, screen []byte, page string) (name string, number int) {
 	if r == nil || len(screen) == 0 {
 		return "", 0
 	}
@@ -345,6 +354,7 @@ func (r *recorder) picture(phone string, screen []byte) (name string, number int
 	draw.ApproxBiLinear.Scale(small, small.Bounds(), full, b, draw.Src, nil)
 	seen := newLook(small)
 	r.mu.Lock()
+	seen.page = page
 	number = r.screenOf(phone, seen)
 	r.number++
 	name = fmt.Sprintf("%s-%03d.jpg", phone, r.number)
@@ -364,6 +374,7 @@ func (r *recorder) picture(phone string, screen []byte) (name string, number int
 // where it gets darker or lighter, and roughly its colours. A changed word or
 // number hardly matters to either.
 type look struct {
+	page    string // the path of a web page, without what is different for everyone
 	outline [outlineW * outlineH]bool
 	colours [6 * 12 * 4]uint8
 }
@@ -385,6 +396,19 @@ func newLook(img image.Image) *look {
 	draw.BiLinear.Scale(c, c.Bounds(), img, img.Bounds(), draw.Src, nil)
 	copy(l.colours[:], c.Pix)
 	return l
+}
+
+// Numbers and long codes in an address say whose page it is, not which one.
+var ownPartRE = regexp.MustCompile(`^(\d+|[0-9a-fA-F-]{16,}|.*\d.{0,40}\d.*)$`)
+
+func plainPath(path string) string {
+	parts := strings.Split(strings.Trim(path, "/"), "/")
+	for i, p := range parts {
+		if ownPartRE.MatchString(p) {
+			parts[i] = "*"
+		}
+	}
+	return "/" + strings.Join(parts, "/")
 }
 
 // like tells how much of the outlines of two pictures is the same, in percent.
@@ -409,6 +433,9 @@ func (l *look) like(other *look) int {
 // Pages of one app are often laid out alike, up to 75% in the apps this was tried
 // with, and the same page for another person is alike to 95% or more.
 func (l *look) same(other *look) (int, bool) {
+	if l.page != other.page {
+		return 0, false
+	}
 	like, apart := l.like(other), 0
 	for i, c := range l.colours {
 		apart = max(apart, int(c)-int(other.colours[i]), int(other.colours[i])-int(c))
@@ -425,7 +452,7 @@ var typingRE = regexp.MustCompile(`^(Type |Clear the field|Hide the keyboard|inp
 func (r *recorder) screenOf(phone string, seen *look) int {
 	if i := slices.IndexFunc(r.run.Phones, func(p *RunPhone) bool { return p.Name == phone }); i >= 0 {
 		steps := r.run.Phones[i].Steps
-		if n := len(steps); n > 0 && steps[n-1].Screen > 0 && typingRE.MatchString(steps[n-1].What) && seen.like(r.screens[steps[n-1].Screen-1]) >= 20 {
+		if n := len(steps); n > 0 && steps[n-1].Screen > 0 && typingRE.MatchString(steps[n-1].What) && seen.page == r.screens[steps[n-1].Screen-1].page && seen.like(r.screens[steps[n-1].Screen-1]) >= 20 {
 			return steps[n-1].Screen
 		}
 	}
@@ -442,11 +469,11 @@ func (r *recorder) screenOf(phone string, seen *look) int {
 	return number
 }
 
-func (r *recorder) last(phone string, screen []byte) {
+func (r *recorder) last(phone string, screen []byte, page string) {
 	if r == nil {
 		return
 	}
-	if name, number := r.picture(phone, screen); name != "" {
+	if name, number := r.picture(phone, screen, page); name != "" {
 		r.on(phone, func(p *RunPhone) { p.Last, p.Screen = name, number })
 	}
 }
@@ -531,11 +558,11 @@ func (r *recorder) player(p *Phone, flow, dir string) {
 		if before == nil { // then what the step before left is what it began with
 			before = after
 		}
-		s.Picture, s.Screen = r.picture(p.Name, before)
+		s.Picture, s.Screen = r.picture(p.Name, before, "")
 		after = screen(c.Artifacts.ScreenshotAfter)
 		r.step(p.Name, s)
 	}
-	r.last(p.Name, after)
+	r.last(p.Name, after, "")
 	// The originals take a hundred times the space.
 	os.RemoveAll(filepath.Join(dir, "assets"))
 	os.RemoveAll(filepath.Join(dir, "allure-results"))
