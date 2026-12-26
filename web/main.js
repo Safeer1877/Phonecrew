@@ -1,6 +1,6 @@
 // The frame around the pages: where to go, what is going on, and the keyboard.
 
-import { $, h, act, ask, button, icon, keys, many } from './dom.js';
+import { $, h, act, ask, button, icon, keys, many, toast } from './dom.js';
 import { state, api, here, lookHere, isOn, onNews, refresh, follow, leave } from './store.js';
 import { closePhone, checkPanel, onPanel, opened } from './panel.js';
 import { phonesPage, updatePhones, choose, chosen } from './phones.js';
@@ -54,8 +54,20 @@ function drawSide() {
   ]).filter(Boolean));
 }
 
+// tellEnds says how a job ended, wherever the person is by now.
+let lastEnd = null;
+function tellEnds() {
+  const newest = Math.max(0, ...state.past.map(j => j.id)), fresh = lastEnd === null ? [] : state.past.filter(j => j.id > lastEnd && j.result !== 'stopped');
+  lastEnd = Math.max(lastEnd ?? 0, newest);
+  const j = fresh.find(j => j.result === 'failed') ?? fresh.find(j => j.run);
+  if (!j || tab === 'activity' || tab === 'speed') return;
+  const why = j.news.replace(/^Problem: /, ''), see = () => j.run ? go('results', { id: j.run }) : go('activity');
+  toast(j.result === 'failed' ? `${j.name}: ${why}` : `${j.name}: passed`, see, 'Show');
+}
+
 let wasReady = null;
 function update() {
+  tellEnds();
   if (wasReady !== null && wasReady !== state.ready && tab === 'phones') go('phones');
   wasReady = state.ready;
   $('#problem').hidden = !state.problem;

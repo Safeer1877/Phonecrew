@@ -102,22 +102,11 @@ func (d *webDevice) tab(ctx context.Context, p *Phone) (*tab, error) {
 func (d *webDevice) start(p *Phone) string {
 	switch {
 	case p.App.ID != "":
-		return d.own(p, p.App.ID)
+		return d.c.own(p, p.App.ID)
 	case p.Port != 0:
 		return p.BackendURL() + "/"
 	}
 	return "about:blank"
-}
-
-// own turns the backend's address into the phone's own way to it.
-func (d *webDevice) own(p *Phone, link string) string {
-	if p.Port == 0 {
-		return link
-	}
-	if rest, same := strings.CutPrefix(link, strings.TrimSuffix(d.c.Backend, "/")); same && (rest == "" || strings.ContainsAny(rest[:1], "/?#")) {
-		return p.BackendURL() + rest
-	}
-	return link
 }
 
 func (d *webDevice) Up(ctx context.Context, p *Phone) error {
@@ -257,7 +246,7 @@ func (d *webDevice) OpenURL(ctx context.Context, p *Phone, link string) error {
 	if err != nil {
 		return err
 	}
-	return t.open(ctx, d.own(p, link))
+	return t.open(ctx, d.c.own(p, link))
 }
 
 // Forget signs the phone out of everything.

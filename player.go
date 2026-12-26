@@ -156,7 +156,7 @@ var (
 func (s Step) words() string {
 	w := map[string]string{"open": "Open the app", "open-fresh": "Open the app, signed out", "tap": "Tap “%s”", "spot": "Tap the spot at %s",
 		"type": "Type “%s”", "username": "Type its username", "password": "Type its password", "see": "Must show “%s”", "not-see": "Must not show “%s”",
-		"find": "Scroll to “%s”", "clear": "Empty the field", "back": "Go back", "hide-keys": "Close the keyboard", "enter": "Press Enter", "photo": "Take the picture %s", "link": "Open %s"}[s.Do]
+		"find": "Scroll to “%s”", "clear": "Empty the field", "back": "Go back", "hide-keys": "Close the keyboard", "enter": "Press Enter", "photo": "Take the picture %s", "scroll": "Scroll down", "rest": "Wait a moment", "link": "Open %s"}[s.Do]
 	if strings.Contains(w, "%s") {
 		return fmt.Sprintf(w, s.Text)
 	}
@@ -316,20 +316,16 @@ func (h *tester) step(ctx context.Context, s Step, spot func(x, y float64)) erro
 			return err
 		}
 		return pause(ctx, 250*time.Millisecond)
+	case "scroll":
+		return h.scroll(ctx)
+	case "rest":
+		return pause(ctx, time.Second)
 	case "hide-keys", "photo": // no keyboard covers a browser phone, and every step has its picture
 		return nil
 	case "link":
-		return h.f.device(h.p).OpenURL(ctx, h.p, h.own(s.Text))
+		return h.f.device(h.p).OpenURL(ctx, h.p, h.f.c.own(h.p, s.Text))
 	}
 	return fmt.Errorf("unknown action %q", s.Do)
-}
-
-// own turns the backend's address into the phone's own way to it.
-func (h *tester) own(link string) string {
-	if d, ok := h.f.device(h.p).(*webDevice); ok {
-		return d.own(h.p, link)
-	}
-	return link
 }
 
 func (h *tester) scroll(ctx context.Context) error {
@@ -367,15 +363,15 @@ func cut(s string, n int) string {
 	return s
 }
 
-// byHand plays a check, or a script on a browser phone.
+// byHand plays a check, or a script on a phone that tests a website.
 func (f *Fleet) byHand(ctx context.Context, p *Phone, flow, text string) error {
 	name := strings.TrimSuffix(filepath.Base(flow), ".yaml")
 	var steps []Step
 	c := checkCalled(flow)
 	if c == nil {
-		var simple bool
-		if steps, simple = ScriptToSteps(text); !simple {
-			return fmt.Errorf("%s has commands that only real phones know. On browser phones, scripts from the builder work", name)
+		var err error
+		if steps, err = StepsToPlay(text); err != nil {
+			return fmt.Errorf("%s: %w", name, err)
 		}
 	} else {
 		name = c.Name

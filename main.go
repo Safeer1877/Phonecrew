@@ -188,17 +188,21 @@ func do(ctx context.Context, f *Fleet, phones []*Phone, words []string) error {
 		}
 	}
 	return f.each(ctx, phones, slots(quick), func(p *Phone) error {
-		if p.App.ID == "" && (action == "launch" || action == "stop" || action == "install") {
-			return errors.New("this phone has none of your apps yet, add one in the setup")
+		if p.App.none() && (action == "launch" || action == "stop" || action == "install") {
+			return errNoApp(p)
+		}
+		if action == "launch" {
+			return f.launch(ctx, p)
 		}
 		if action == "install" && p.App.Path == "" {
-			return errors.New("the app has no path in the fleet file")
+			return errors.New("no app file is chosen for this phone, so there is nothing to install")
 		}
 		err := f.with(ctx, p, func(d Device) error {
 			switch action {
-			case "launch":
-				return d.Launch(ctx, p)
 			case "stop":
+				if p.App.website() {
+					return errors.New("this phone tests a website, and that has nothing to stop")
+				}
 				return d.Stop(ctx, p)
 			case "install":
 				return f.install(ctx, p)

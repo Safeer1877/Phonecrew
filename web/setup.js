@@ -173,7 +173,7 @@ export function appPage() {
     h('div', { className: 'card' }, s.apps.map(a => h('div', { className: 'fields' },
       h('span', {}, 'Name'), h('div', { className: 'row' }, bind(a, 'name', { placeholder: 'workforce', 'aria-label': 'Name of the app' }), s.apps.length > 1 && h('button', { className: 'plain risk', onclick: () => { s.apps = s.apps.filter(b => b !== a); appPage(); } }, 'Remove')),
       file(a, 'ios', 'iPhone app'), file(a, 'android', 'Android app'),
-      h('span', {}, 'Website'), bind(a, 'web', { placeholder: 'https://staging.example.com', 'aria-label': 'Website' }), h('p', { className: 'help' }, 'Only for browser phones: the address where your web app opens.')))),
+      h('span', {}, 'Website'), bind(a, 'web', { placeholder: 'https://staging.example.com', 'aria-label': 'Website' }), h('p', { className: 'help' }, 'The address of your web app. Browser phones open it, and so do iPhones and Android phones that have no app here.')))),
     h('p', {}, h('button', { onclick: () => { s.apps.push(newApp()); appPage(); } }, icon('plus'), 'Add another app')),
     h('div', { className: 'card' }, h('div', { className: 'fields' }, h('span', {}, 'Test backend'), bind(s, 'backend', { placeholder: 'https://staging.example.com', 'aria-label': 'Test backend' }),
       h('p', { className: 'help' }, `Optional. Online, or on ${theMac()} such as http://localhost:3000. Every phone then reaches it through its own IP address.`))),

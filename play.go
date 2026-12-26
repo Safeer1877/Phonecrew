@@ -97,34 +97,40 @@ func (f *Fleet) Run(ctx context.Context, phones []*Phone, scenario, flow string)
 	var active []*Phone
 	for _, p := range phones {
 		if used[p.Name] != nil {
-			if p.App.ID == "" && (p.Platform != "web" || p.Port == 0) {
-				return fmt.Errorf("%s: scripts work on your app, and this phone has none yet, add one in the setup", p.Name)
-			}
 			active = append(active, p)
 		}
 	}
-	// Nobody may fall asleep before the last step is over.
+	// Nobody may fall asleep before the last step is over. A phone that can't
+	// play fails when it is its turn, so the others still play.
 	var mu sync.Mutex
+	unfit := map[string]error{}
 	var release []func()
 	defer func() {
 		for _, done := range release {
 			done()
 		}
 	}()
-	err = f.each(ctx, active, slots(quick), func(p *Phone) (err error) {
-		defer func() {
-			if err != nil {
-				f.rec.ends(p.Name, 0, err)
-			}
-		}()
+	err = f.each(ctx, active, slots(quick), func(p *Phone) error {
+		cannot := func(err error) error {
+			mu.Lock()
+			unfit[p.Name] = err
+			mu.Unlock()
+			return nil
+		}
+		if p.App.none() && (p.Platform != "web" || p.Port == 0) {
+			return cannot(errNoApp(p))
+		}
 		done, err := f.device(p).Use(ctx, p)
 		if err != nil {
-			return err
+			return cannot(err)
 		}
 		mu.Lock()
 		release = append(release, done)
 		mu.Unlock()
-		return f.device(p).Connect(ctx, p)
+		if err := f.device(p).Connect(ctx, p); err != nil {
+			return cannot(err)
+		}
+		return nil
 	})
 	if err != nil {
 		return err
@@ -159,7 +165,10 @@ func (f *Fleet) Run(ctx context.Context, phones []*Phone, scenario, flow string)
 		err := f.each(ctx, who, slots(together), func(p *Phone) error {
 			began := time.Now()
 			f.rec.begins(p.Name)
-			err := f.play(ctx, p, flows[p.Name], filepath.Join(reports, fmt.Sprintf("step-%d", i+1), p.Name))
+			err := unfit[p.Name]
+			if err == nil {
+				err = f.play(ctx, p, flows[p.Name], filepath.Join(reports, fmt.Sprintf("step-%d", i+1), p.Name))
+			}
 			f.rec.ends(p.Name, time.Since(began), err)
 			return err
 		})
@@ -172,12 +181,20 @@ func (f *Fleet) Run(ctx context.Context, phones []*Phone, scenario, flow string)
 		}
 	}
 	for _, p := range active {
-		if p.Port != 0 && relay.Count(p.Name) == before[p.Name] {
+		if p.Port != 0 && unfit[p.Name] == nil && relay.Count(p.Name) == before[p.Name] {
 			f.say(p, "WARNING: the app never used %s, so the backend did not see this phone's own IP", p.BackendURL())
 		}
 	}
 	f.say(nil, "Reports: %s", reports)
 	return nil
+}
+
+func errNoApp(p *Phone) error {
+	kind := map[string]string{"ios": "iPhone app", "android": "Android app"}[p.Platform]
+	if kind == "" {
+		return errors.New("there is no website for this phone yet, so give one on the App page")
+	}
+	return fmt.Errorf("there is no %s for this phone yet, and no website either, so choose one on the App page", kind)
 }
 
 // flowEnv is what a script can use on this phone, for example ${USERNAME}.
@@ -203,7 +220,7 @@ func (f *Fleet) play(ctx context.Context, p *Phone, flow, dir string) error {
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	late := fmt.Errorf("%s ran longer than %s and was stopped", scriptTitle(flow), limit)
-	if checkCalled(flow) != nil || p.Engine == "web" {
+	if checkCalled(flow) != nil || p.Engine == "web" || p.App.website() {
 		text := ""
 		if checkCalled(flow) == nil {
 			data, err := os.ReadFile(flow)

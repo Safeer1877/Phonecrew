@@ -49,3 +49,14 @@ func errNoAppFor(link string) error {
 	}
 	return fmt.Errorf("no app on this phone opens %s", link)
 }
+
+// own turns the backend's address into the phone's own way to it.
+func (c *Config) own(p *Phone, link string) string {
+	if p.Port == 0 {
+		return link
+	}
+	if rest, same := strings.CutPrefix(link, strings.TrimSuffix(c.Backend, "/")); same && (rest == "" || strings.ContainsAny(rest[:1], "/?#")) {
+		return p.BackendURL() + rest
+	}
+	return link
+}

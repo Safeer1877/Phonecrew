@@ -3,15 +3,17 @@
 - **iPhone:** a simulator build, the `.app` from Xcode. Simulators can't run App
   Store downloads or `.ipa` files.
 - **Android:** any APK that supports ARM phones, also a downloaded one.
-- **Web app:** its address, for browser phones. They are real browsers in the size
-  of a phone, not real phones, and each has its own storage and login.
+- **Web app:** its address. Browser phones open it: they are real browsers in the
+  size of a phone, not real phones, and each has its own storage and login. iPhones
+  open it in Safari and Android phones in Chrome when you leave their app empty.
+  Checks and scripts then work on the website.
 
 Phones keep their apps, accounts and data when they are switched off. If you would
 rather have Android phones start clean every time, set `android: {fresh: true}` in
 `fleet.yaml`.
 
 **Light or complete iPhones.** A light iPhone leaves out Apple services that one app
-under test rarely needs, so more phones fit on your Mac. Widgets show as white boxes
+under test rarely needs, so more phones fit on one computer. Widgets show as white boxes
 on it, and Siri, Photos, Health and iCloud don't work. If your app needs one of
 these, choose **Complete iPhone** for its group on the **Team** page. For widgets
 alone, `ios: {keep: [web, widgets]}` in `fleet.yaml` is enough.

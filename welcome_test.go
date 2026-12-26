@@ -61,7 +61,7 @@ func TestFirstStart(t *testing.T) {
 			t.Errorf("%s worked without an app", in.Action)
 		}
 	}
-	if !strings.Contains(strings.Join(d.s.log.list(0), "\n"), "add one in the setup") {
+	if !strings.Contains(strings.Join(d.s.log.list(0), "\n"), "choose one on the App page") {
 		t.Error("nobody said how to add an app")
 	}
 

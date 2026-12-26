@@ -593,7 +593,7 @@ func (s *Server) state() stateReply {
 	}
 	out.Routines = append(out.Routines, sortedKeys(s.c.Scenarios)...)
 	for _, p := range s.c.phones {
-		out.App = out.App || p.App.ID != "" || p.Engine == "web"
+		out.App = out.App || !p.App.none() || p.Engine == "web"
 		place := ""
 		if at, ok := places[p.Name]; ok {
 			place = at.String()
