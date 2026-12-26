@@ -12,9 +12,9 @@ import (
 	"testing"
 )
 
-type packed struct{ name, text, link string }
+type entry struct{ name, text, link string }
 
-func zipOf(t *testing.T, files ...packed) []byte {
+func zipOf(t *testing.T, files ...entry) []byte {
 	t.Helper()
 	var out bytes.Buffer
 	z := zip.NewWriter(&out)
@@ -29,7 +29,7 @@ func zipOf(t *testing.T, files ...packed) []byte {
 	return out.Bytes()
 }
 
-func tarOf(t *testing.T, files ...packed) []byte {
+func tarOf(t *testing.T, files ...entry) []byte {
 	t.Helper()
 	var out bytes.Buffer
 	gz := gzip.NewWriter(&out)
@@ -55,13 +55,13 @@ func TestUnpackApp(t *testing.T) {
 		data []byte
 		app  string // or the words of the error
 	}{
-		"a zip from a Mac": {zipOf(t, packed{name: "__MACOSX/build/Crew.app/Info.plist"}, packed{name: "build/Crew.app/Watch/W.app/Info.plist"},
-			packed{name: "build/Crew.app/Info.plist", text: "plist"}, packed{name: "build/Crew.app/Crew", text: program}, packed{name: "build/notes.txt"}), "Crew.app"},
-		"a tar from a build service": {tarOf(t, packed{name: "./Crew.app/Info.plist", text: "plist"}, packed{name: "./Crew.app/Crew", text: program},
-			packed{name: "./Crew.app/Current", link: "Crew"}), "Crew.app"},
-		"without an app":        {zipOf(t, packed{name: "readme.txt"}), "no .app folder"},
-		"a link that leads out": {tarOf(t, packed{name: "Crew.app/Info.plist"}, packed{name: "Crew.app/up", link: "../../../etc"}), "points out of the app"},
-		"through a link":        {tarOf(t, packed{name: "Crew.app/Info.plist"}, packed{name: "Crew.app/a", link: "."}, packed{name: "Crew.app/a/../../../../evil", text: "x"}), "Crew.app"},
+		"a zip from a Mac": {zipOf(t, entry{name: "__MACOSX/build/Crew.app/Info.plist"}, entry{name: "build/Crew.app/Watch/W.app/Info.plist"},
+			entry{name: "build/Crew.app/Info.plist", text: "plist"}, entry{name: "build/Crew.app/Crew", text: program}, entry{name: "build/notes.txt"}), "Crew.app"},
+		"a tar from a build service": {tarOf(t, entry{name: "./Crew.app/Info.plist", text: "plist"}, entry{name: "./Crew.app/Crew", text: program},
+			entry{name: "./Crew.app/Current", link: "Crew"}), "Crew.app"},
+		"without an app":        {zipOf(t, entry{name: "readme.txt"}), "no .app folder"},
+		"a link that leads out": {tarOf(t, entry{name: "Crew.app/Info.plist"}, entry{name: "Crew.app/up", link: "../../../etc"}), "points out of the app"},
+		"through a link":        {tarOf(t, entry{name: "Crew.app/Info.plist"}, entry{name: "Crew.app/a", link: "."}, entry{name: "Crew.app/a/../../../../evil", text: "x"}), "Crew.app"},
 		"no archive at all":     {[]byte("hello, this is just a text"), "can't be unpacked"},
 	} {
 		dir := t.TempDir()
@@ -106,7 +106,7 @@ func TestSentApps(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	if _, err := send("ios", "../../Crew.zip", zipOf(t, packed{name: "x.txt"})); err == nil || !strings.Contains(err.Error(), "no .app") {
+	if _, err := send("ios", "../../Crew.zip", zipOf(t, entry{name: "x.txt"})); err == nil || !strings.Contains(err.Error(), "no .app") {
 		t.Errorf("got %v", err)
 	}
 	if left, _ := os.ReadDir(d.s.sentApps()); len(left) != 0 {
