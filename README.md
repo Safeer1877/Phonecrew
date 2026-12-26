@@ -23,7 +23,9 @@ show:
 
 If 1.2.0 gives you trouble, go back to
 [Phonecrew 1.1.0](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.1.0.dmg).
-Quit Phonecrew first, then drag the older one onto Applications.
+Before that, go back in **Settings** to a setup from before the update if you added
+browser phones or complete iPhones, because 1.1.0 doesn't know those. Then quit
+Phonecrew and drag the older one onto Applications.
 
     aa302bd8e149ea4e74fcbe6ac4a56b9fb2eee42f33c0df2e6535fb5a0ce0ba80
 
