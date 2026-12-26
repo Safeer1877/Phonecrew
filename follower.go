@@ -36,6 +36,7 @@ type follower struct {
 	sure   int                // how much was done on the leader when this phone was last seen to show the same
 	doing  bool               // the first step has begun
 	anew   bool               // what is remembered from before doesn't count any more
+	asks   *view              // a question that nobody has answered yet, see dialogs.go
 
 	// Only used by run:
 	held    string  // the start of the leader's own login, see write
@@ -274,7 +275,7 @@ func tap(ctx context.Context, f *follower, s *step) error {
 			return nil
 		}
 		if time.Since(began) > giveNotice {
-			f.lost(ctx, "Can't find "+describe(target))
+			f.lost(ctx, f.asked(then, v, "Can't find "+describe(target)))
 		}
 		select {
 		case <-ctx.Done():
@@ -472,7 +473,7 @@ func compare(ctx context.Context, f *follower, s *step) error {
 			return nil
 		}
 		if time.Since(began) > slowPage && !f.busier(s) {
-			f.lost(ctx, "Shows another screen")
+			f.lost(ctx, f.asked(want, v, "Shows another screen"))
 		}
 	}
 }
@@ -713,52 +714,3 @@ func letter(code string, shift bool) string {
 
 var signs = map[string]string{"Space": "  ", "Minus": "-_", "Equal": "=+", "BracketLeft": "[{", "BracketRight": "]}", "Backslash": `\|`,
 	"Semicolon": ";:", "Quote": `'"`, "Backquote": "`~", "Comma": ",<", "Period": ".>", "Slash": "/?"}
-
-/* What comes in between. */
-
-// dialogs are the questions that iOS and Android ask on their own: the buttons
-// that tell them, and the one to press. Test phones say yes to what an app needs,
-// and no to offers.
-var dialogs = []struct {
-	buttons []string
-	press   string
-}{
-	{[]string{"allow while using app", "don't allow"}, "allow while using app"},
-	{[]string{"allow full access", "don't allow"}, "allow full access"},
-	{[]string{"allow", "don't allow"}, "allow"},
-	{[]string{"ok", "don't allow"}, "ok"},
-	{[]string{"ask app not to track", "allow"}, "ask app not to track"},
-	{[]string{"while using the app", "don't allow"}, "while using the app"},
-	{[]string{"save password", "not now"}, "not now"},
-	{[]string{"update", "not now"}, "not now"},
-	{[]string{"save", "not now"}, "not now"},
-	{[]string{"close app", "wait"}, "wait"},
-	{[]string{"remind me later"}, "remind me later"},
-}
-
-// closeDialog answers a dialog that this phone shows and the leader doesn't.
-func (f *follower) closeDialog(ctx context.Context, leader, v *view) (bool, error) {
-	button := func(v *view, name string) *device.Element {
-		for i, e := range v.things {
-			if plainWords(e.Label) == name && onScreen(e.Frame) && !strings.HasSuffix(e.Type, "Text") {
-				return &v.things[i]
-			}
-		}
-		return nil
-	}
-	for _, d := range dialogs {
-		if slices.ContainsFunc(d.buttons, func(name string) bool { return button(v, name) == nil }) {
-			continue
-		}
-		if !slices.ContainsFunc(d.buttons, func(name string) bool { return button(leader, name) == nil }) {
-			return false, nil // the leader has it too, and its answer will come
-		}
-		b := button(v, d.press)
-		f.crew.live.s.log.add(fmt.Sprintf("%s: a dialog came up, answered with %s", f.name, describe(b)))
-		if err := f.press(ctx, b.Frame.X+b.Frame.W/2, b.Frame.Y+b.Frame.H/2, 0); err != nil {
-			return false, err
-		}
-		return true, pause(ctx, 700*time.Millisecond)
-	}
-	return false, nil
-}

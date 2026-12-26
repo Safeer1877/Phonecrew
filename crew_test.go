@@ -35,6 +35,7 @@ type toy struct {
 	nameless bool          // like a web page on an iPhone, whose buttons have no names
 	dark     bool
 	dialog   string
+	buttons  []string // of the dialog, if others than usual
 	field    string
 	typed    map[string]string
 	did      []string
@@ -80,7 +81,11 @@ func (t *toy) height() float64 {
 // shown lists what is on the screen, with its place there.
 func (t *toy) shown() []item {
 	if t.dialog != "" {
-		return []item{{200, t.dialog, "text", ""}, {230, "Not Now", "button", ""}, {260, "Save Password", "button", ""}}
+		names := t.buttons
+		if names == nil {
+			names = []string{"Not Now", "Save Password"}
+		}
+		return []item{{200, t.dialog, "text", ""}, {230, names[0], "button", ""}, {260, names[1], "button", ""}}
 	}
 	list := []item{{12, "PHONECREW", "text", ""}}
 	for _, it := range pages[t.page] {

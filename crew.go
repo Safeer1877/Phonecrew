@@ -405,6 +405,9 @@ func (c *crew) touch(t device.Touch) {
 	case <-time.After(max(0, 400*time.Millisecond-now.Sub(f.began))):
 		s.late = true
 	}
+	if !s.late {
+		c.live.learn(f.seen.view, f.X, f.Y)
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.pass(s)
