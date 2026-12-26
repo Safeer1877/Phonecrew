@@ -41,6 +41,7 @@ type toy struct {
 	did      []string
 	on       bool // its switch
 	tellsOn  bool // as iPhones do, see UI
+	deaf     bool // too busy for touches
 
 	down, last device.Touch
 	at         time.Time
@@ -172,7 +173,9 @@ func (t *toy) Touch(_ context.Context, to device.Touch) error {
 	case math.Abs(to.Y-t.down.Y)*toyH > slop:
 		t.drags = true
 	case to.Phase == device.Up:
-		t.press(to.X*toyW, to.Y*toyH)
+		if !t.deaf {
+			t.press(to.X*toyW, to.Y*toyH)
+		}
 	}
 	if to.Phase != device.Up || to.Y != t.last.Y {
 		t.at = now
@@ -424,6 +427,24 @@ func TestDialogs(t *testing.T) {
 			t.Errorf("pressed: %s", did)
 		}
 	})
+}
+
+// A phone that was too busy for a tap gets it once more, but only when asked to.
+func TestTapAgain(t *testing.T) {
+	d, toys := newCrew(t, 3, func(i int, p *toy) { p.deaf = i == 1 })
+	h := d.hand()
+	h.tap(95)
+	h.until("a phone behind", 15*time.Second, func() bool { return d.behind()["guards-2"] == "Shows another screen" })
+	toys[1].set(func() { toys[1].deaf = false })
+	if st := d.s.live.state()[0]; !st.LastTap {
+		t.Error("the page is not told that the tap can be repeated")
+	}
+	d.ask("/api/tap-again", map[string]string{"leader": "guards-1", "phone": "guards-2"})
+	h.until("clocked in", 15*time.Second, func() bool { return len(d.behind()) == 0 && onPage("clock")(toys[1]) })
+	h.typeKeys("x")
+	if err := d.s.live.tapAgain("guards-1", "guards-2"); err == nil {
+		t.Error("repeated a tap though something was typed since")
+	}
 }
 
 func TestPhonesCatchUp(t *testing.T) {

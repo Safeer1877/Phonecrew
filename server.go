@@ -363,6 +363,9 @@ func (s *Server) phones(files fs.FS) http.Handler {
 		texts, err := s.screenTexts(ctx, in.Phone)
 		return map[string]any{"texts": texts}, err
 	})
+	post(mux, "/api/tap-again", func(_ context.Context, in struct{ Leader, Phone string }) (any, error) {
+		return nil, s.live.tapAgain(in.Leader, in.Phone)
+	})
 	post(mux, "/api/catch-up", func(_ context.Context, in struct{ Leader, Phone string }) (any, error) {
 		return nil, s.live.catchUp(in.Leader, in.Phone)
 	})

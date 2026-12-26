@@ -12,14 +12,23 @@ const changed = () => { drawCrew(); for (const fn of listeners) fn(); };
 const running = names => names.filter(n => n !== opened && isOn(phone(n)));
 
 const copy = names => {
+  if (back && names.length) leave(); // it leads others itself now
   copying = running(names);
   api('follow', { phone: opened, phones: copying }).catch(e => toast(e.message));
 };
 
+// While one phone gets a hand, the others stay with their first one. Leaving
+// ends that.
+function leave() {
+  if (back) api('follow', { phone: back[0], phones: [] }).catch(() => {});
+  back = null;
+}
+
 // openPhone shows a phone. The others, if any, do whatever is done on it.
 export function openPhone(name, others = []) {
   if (!isOn(phone(name))) { toast(name + ' is off. Start it first.'); return; }
-  if (opened && opened !== name) api('follow', { phone: opened, phones: [] });
+  if (opened && opened !== name && !back) api('follow', { phone: opened, phones: [] });
+  if (back && back[0] !== name) leave();
   const same = opened === name;
   opened = name;
   back = null;
@@ -111,7 +120,7 @@ function drawCrew() {
   const box = $('#together');
   if (!box) return;
   const rest = state.phones.filter(q => q.name !== opened && isOn(q)), groups = [...new Set(rest.map(q => q.group))];
-  const late = copying.filter(behind), slow = copying.filter(coming), next = JSON.stringify([opened, copying, rest.map(q => q.name), late.map(behind), slow.length, crew()?.canRedo, back]);
+  const late = copying.filter(behind), slow = copying.filter(coming), next = JSON.stringify([opened, copying, rest.map(q => q.name), late.map(behind), slow.length, crew()?.canRedo, crew()?.lastTap, back, helped()]);
   if (next === shape) return;
   shape = next;
   const of = { '': [], all: rest.map(q => q.name) };
@@ -123,27 +132,33 @@ function drawCrew() {
     rest.length > 0 && h('div', { className: 'bar' }, h('label', {}, 'Does the same', pick(now, who, v => { together(of[v] ?? copying); })),
       copying.length > 0 && !late.length && (slow.length ? h('span', { className: 'with soft' }, h('i', { className: 'spin' }), copying.length === 1 ? 'Moving' : `${copying.length - slow.length} of ${copying.length} with you`) :
         h('span', { className: 'with' }, icon('tick'), copying.length === 1 ? 'With you' : `All ${copying.length} with you`))),
-    back && h('div', { className: 'bar' }, button(`Back to all ${back.length + 1} together`, () => openPhone(back[0], [...back.slice(1), opened]), { className: 'main' }), h('span', { className: 'soft' }, 'Now only this phone moves.')),
+    back && h('div', { className: 'bar' }, button(`Back to all ${back.length + 1} together`, () => openPhone(back[0], [...back.slice(1), opened]), { className: 'main' }), h('span', { className: 'soft' }, helped() ? `It waits: ${helped()}.` : 'Now only this phone moves.')),
     late.length > 0 && h('div', { className: 'late', role: 'status' },
       h('div', {}, h('b', {}, late.length === 1 ? '1 phone is behind' : `${late.length} phones are behind`), h('span', { className: 'gap' }),
         crew().canRedo && button(late.length === 1 ? 'Catch up' : 'Catch up all', () => Promise.all(late.map(n => api('catch-up', { leader: opened, phone: n }))), { className: 'small main', title: 'Starts over from where the app or link was opened, and does everything since then' })),
-      h('ul', {}, late.map(n => h('li', {}, h('span', {}, n), h('span', { className: 'soft' }, behind(n)), h('span', { className: 'gap' }), h('button', { className: 'small', title: 'Use only this phone for a moment', onclick: () => help(n) }, 'Help it')))),
+      h('ul', {}, late.map(n => h('li', {}, h('span', {}, n), h('span', { className: 'soft' }, behind(n)), h('span', { className: 'gap' }),
+        crew().lastTap && behind(n).startsWith('Shows another') && button('Tap again', () => api('tap-again', { leader: opened, phone: n }), { className: 'small', title: 'Repeats the last tap on this phone, in case it got lost' }),
+        h('button', { className: 'small', title: 'Use only this phone for a moment', onclick: () => help(n) }, 'Help it')))),
       !crew().canRedo && h('p', { className: 'soft' }, 'To start level, press Open app or Open link for all of them.')),
   ].filter(Boolean));
 }
 
-// help opens one phone that needs a hand, alone, and remembers the way back.
+// help opens one phone that needs a hand, and remembers the way back. The crew
+// stays as it is: once nothing is in its way, the phone does what it missed.
 function help(name) {
-  const all = [opened, ...copying.filter(n => n !== name)];
-  openPhone(name);
-  back = all;
+  back = [opened, ...copying.filter(n => n !== name)];
+  opened = name;
+  copying = [];
+  draw(phone(name));
   changed();
 }
+const helped = () => back && state.crews.find(c => c.leader === back[0])?.behind[opened] || '';
 
 export function closePhone() {
   if (!opened) return;
-  api('follow', { phone: opened, phones: [] }).catch(() => {});
-  opened = back = null;
+  if (back) leave();
+  else api('follow', { phone: opened, phones: [] }).catch(() => {});
+  opened = null;
   copying = [];
   $('#panel').replaceChildren();
   $('#panel').hidden = true;
@@ -155,5 +170,6 @@ export function checkPanel() {
   if (!opened) return;
   if ((phone(opened)?.state ?? 'off') === 'off') return closePhone();
   if (copying.some(n => !isOn(phone(n)))) copy(copying);
+  if (back && !isOn(phone(back[0]))) leave();
   drawCrew();
 }
