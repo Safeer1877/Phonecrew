@@ -621,7 +621,7 @@ func (c *crew) webSettle() (last *view) {
 // webCompare brings this page to where the leader's has come to rest, and makes
 // sure that both show the same.
 func (f *follower) webCompare(ctx context.Context, s *step) error {
-	began := time.Now()
+	began, last, still := time.Now(), (*view)(nil), time.Now()
 	for wait := time.Duration(0); ; wait = min(max(2*wait, 60*time.Millisecond), slowLook) {
 		if err := f.rest(ctx, wait); err != nil || f.busier(s) {
 			return err
@@ -646,14 +646,26 @@ func (f *follower) webCompare(ctx context.Context, s *step) error {
 		// scrolled needs a moment.
 		if (there || time.Since(began) > 2*time.Second) && want.samePage(v) {
 			f.say("")
+			f.rested = [2]*view{want, v}
 			f.confirm(s.number)
 			return nil
 		}
+		if last == nil || !v.rests(last) {
+			still = time.Now()
+		}
+		if time.Since(still) > ownPage && f.settledOwn(s, want, v, last) {
+			return nil
+		}
+		last = v
 		if time.Since(began) > slowPage && !f.busier(s) {
-			f.lost(ctx, "Shows another screen")
+			f.lost(ctx, f.elsewhere(want, v))
 		}
 	}
 }
+
+// ownPage is how long a page of another role has to stay as it is, to be taken
+// for the one that belongs there.
+const ownPage = 500 * time.Millisecond
 
 // samePage tells whether two browser phones show the same page at the same
 // place. Names and numbers in it may be each phone's own.

@@ -22,19 +22,27 @@ func (w words) in(text string) bool {
 		return true
 	}
 	text = strings.ToLower(text)
+	if w.whole {
+		text = strings.TrimSpace(nowWords.ReplaceAllString(text, " "))
+	}
 	return slices.ContainsFunc(w.others, func(word string) bool { return text == word || !w.whole && hasWord(text, word) })
 }
 
+// nowWords don't change what a button does, as in "Jetzt anmelden".
+var nowWords = regexp.MustCompile(`^(jetzt|hier|nu)\s|\s(maintenant|ici|ahora|aquí|agora|aqui|ora|qui|nu|teraz|şimdi|сейчас|зараз|acum)$|[!.→›»]+$`)
+
 // hasWord looks for a word at the start of one, because "ring" is no part of
 // "monitoring". Short ones have to be the whole word, longer ones can go on, as in
-// "speichern" for "speicher". Languages that write without spaces, or join small
-// words to others, match anywhere.
+// "speichern" for "speicher". A hyphen at the end lets a short one go on too.
+// Languages that write without spaces, or join small words to others, match
+// anywhere.
 func hasWord(text, word string) bool {
 	first, _ := utf8.DecodeRuneInString(word)
 	if !unicode.In(first, unicode.Latin, unicode.Greek, unicode.Cyrillic) {
 		return strings.Contains(text, word)
 	}
-	whole := utf8.RuneCountInString(word) <= 5
+	word, goesOn := strings.CutSuffix(word, "-")
+	whole := !goesOn && utf8.RuneCountInString(word) <= 5
 	for from := 0; ; {
 		at := strings.Index(text[from:], word)
 		if at < 0 {
@@ -72,20 +80,20 @@ var goOnWords = []string{
 }
 
 var (
-	enterWords  = words{pattern(`^(sign ?in|log ?in|i (already )?have an account|already have an account.*|sign ?in with (email|password)|continue with email)$`), true, signInWords}
-	submitWords = words{pattern(`^(sign ?in|log ?in|continue|next|submit|enter|go|let'?s go|start|sign ?in with (email|password)|continue with email)$`), true, slices.Concat(signInWords, goOnWords)}
+	enterWords  = words{pattern(`^((sign|log) ?in( now| here| to (your|my) account)?|i (already )?have an account|already have an account.*|sign ?in with (email|password)|continue with email)$`), true, signInWords}
+	submitWords = words{pattern(`^((sign|log) ?in( now| here| to (your|my) account)?|continue|next|submit|enter|go|let'?s go|start|sign ?in with (email|password)|continue with email)$`), true, slices.Concat(signInWords, goOnWords)}
 
-	passwordWords = words{pattern(`pass(word|code)?\b|\bpin\b`), false, []string{"passwor", "kennwort", "mot de passe", "contraseña", "clave", "senha", "wachtwoord", "hasło", "şifre", "parol",
+	passwordWords = words{pattern(`pass(word|code)?\b|\bpin\b`), false, []string{"passwor", "kennwort", "mot de passe", "contraseña", "clave", "senha", "wachtwoord", "hasło", "şifre-", "parol-",
 		"пароль", "heslo", "lösenord", "adgangskode", "passord", "salasana", "jelszó", "κωδικός", "كلمة المرور", "كلمة السر", "پاس ورڈ", "رمز عبور", "पासवर्ड", "পাসওয়ার্ড", "密码", "密碼",
 		"パスワード", "비밀번호", "kata sandi", "kata laluan", "mật khẩu", "รหัสผ่าน", "סיסמה", "סיסמא"}}
 	userWords = words{pattern(`user|e-?mail|login|phone|mobile|account|employee|staff|\bid\b`), false, []string{"benutzer", "mitarbeiter", "utilisateur", "identifiant", "usuario", "correo", "usuário",
 		"utilizador", "utente", "gebruiker", "użytkownik", "kullanıcı", "e-posta", "почта", "пользовател", "логин", "користувач", "uživatel", "användar", "bruger", "bruker", "käyttäjä",
 		"felhasználó", "χρήστη", "اسم المستخدم", "البريد", "صارف", "ای میل", "نام کاربری", "यूज़र", "उपयोगकर्ता", "ईमेल", "ইমেইল", "用户", "用戶", "邮箱", "郵箱", "手机号", "ユーザー", "メール", "아이디", "이메일",
 		"pengguna", "tên đăng nhập", "ผู้ใช้", "อีเมล", "משתמש", "אימייל"}}
-	searchWords = words{pattern(`search|filter|find|look up`), false, []string{"suche", "recherch", "buscar", "cerca", "zoeken", "szukaj", "ara", "поиск", "пошук", "hledat", "sök", "بحث", "تلاش", "खोज", "搜索", "搜尋", "検索", "검색", "cari", "tìm", "ค้นหา", "חיפוש"}}
+	searchWords = words{pattern(`search|filter|find|look up`), false, []string{"suche-", "recherch", "buscar", "cerca", "zoeken", "szukaj", "ara", "поиск-", "пошук-", "hledat", "sök", "بحث", "تلاش", "खोज", "搜索", "搜尋", "検索", "검색", "cari", "tìm", "ค้นหา", "חיפוש"}}
 	wrongWords  = words{pattern(`incorrect|invalid|wrong|not match|doesn'?t match|no account|not found|failed|error|locked|too many|try again|required|expired|denied`), false, []string{
-		"falsch", "ungültig", "fehler", "gesperrt", "invalide", "erreur", "erroné", "incorrecto", "inválid", "no válid", "errat", "errore", "non valid", "incorret", "erro", "onjuist", "ongeldig",
-		"nieprawidłow", "błąd", "błędn", "hatalı", "yanlış", "geçersiz", "неверн", "неправильн", "ошибка", "помилка", "невірн", "greșit", "nesprávn", "chybn", "felaktig", "fel", "forkert", "feil", "väärä",
+		"falsch", "ungültig", "fehler", "gesperrt", "invalide", "erreur", "erroné", "incorrecto", "inválid", "no válid", "errat-", "errore", "non valid", "incorret", "erro", "onjuist", "ongeldig",
+		"nieprawidłow", "błąd", "błędn-", "hatalı", "yanlış", "geçersiz", "неверн", "неправильн", "ошибка", "помилка", "невірн", "greșit", "nesprávn", "chybn-", "felaktig", "fel", "forkert", "feil", "väärä",
 		"virhe", "helytelen", "hibás", "λάθος", "خطأ", "غير صحيح", "غلط", "نادرست", "गलत", "अमान्य", "ভুল", "错误", "錯誤", "不正确", "不正確", "無效", "正しくありません", "間違", "エラー", "잘못", "올바르지", "salah", "tidak valid",
 		"sai", "không đúng", "không hợp lệ", "ไม่ถูกต้อง", "שגוי", "שגיאה"}}
 
@@ -94,19 +102,19 @@ var (
 	// many here, since the walk only leaves that button out.
 	carefulWords = words{pattern(`\b(sign ?out|log ?out|log ?off|sign ?up|register|delete|remove|erase|reset|clear|deactivate|unsubscribe|cancel|pay|buy|order|purchase|checkout|subscribe|upgrade|donate|submit|send|post|publish|share|invite|call|dial|sms|email|approve|reject|decline|accept|confirm|book|apply|save|upload|sos|panic|alarm|emergency|report|clock|check ?in|check ?out|start|stop|end|call off|download|google|apple|facebook|install)\b`), false, []string{
 		// German
-		"abmelden", "ausloggen", "registrier", "löschen", "löschung", "entfern", "zurücksetz", "deaktivier", "kündig", "abbrech", "storn", "bezahl", "zahlen", "kaufen", "bestell", "abonn", "spenden", "senden", "absenden", "veröffentlich", "teilen", "einladen", "anrufen", "genehmig", "ablehn", "annehm", "akzeptier", "bestätig", "buchen", "speicher", "hochlad", "notruf", "notfall", "melden", "einstempel", "ausstempel", "beginnen", "starten", "beenden",
+		"abmelden", "ausloggen", "registrier", "löschen", "löschung", "entfern", "zurücksetz", "deaktivier", "kündig", "abbrech", "storn-", "bezahl", "zahlen", "kaufen", "bestell", "abonn", "spenden", "senden", "absenden", "veröffentlich", "teilen", "einladen", "anrufen", "genehmig", "ablehn", "annehm", "akzeptier", "bestätig", "buchen", "speicher", "hochlad", "notruf", "notfall", "melden", "einstempel", "ausstempel", "beginnen", "starten", "beenden",
 		// French
 		"déconn", "s'inscrire", "supprim", "effacer", "réinitialis", "désactiv", "annuler", "payer", "achet", "commander", "envoyer", "publier", "partager", "inviter", "appeler", "approuv", "refuser", "accepter", "confirmer", "réserver", "enregistr", "téléverser", "urgence", "alerte", "signaler", "pointer", "démarrer", "commencer", "arrêter", "terminer",
 		// Spanish and Portuguese
 		"cerrar sesión", "salir", "sair", "registr", "elimin", "borrar", "apagar", "excluir", "remover", "restablec", "desactiv", "desativ", "cancel", "pagar", "comprar", "pedir", "enviar", "publicar", "compartir", "compartilh", "invitar", "convidar", "llamar", "ligar", "aprobar", "aprovar", "rechazar", "rejeitar", "recusar", "aceptar", "aceitar", "confirm", "reservar", "guardar", "salvar", "subir", "emerg", "alarma", "report", "fichar", "iniciar turno", "empezar", "comenzar", "começar", "detener", "parar", "finaliz", "terminar",
 		// Italian, Romanian
-		"esci", "disconnett", "iscriv", "cancell", "rimuov", "disattiv", "annull", "acquist", "ordina", "invia", "pubblic", "condivid", "invita", "chiama", "approva", "rifiuta", "accett", "conferm", "prenota", "salva", "carica", "allarme", "segnala", "timbra", "inizia", "avvia", "ferma", "deconect", "șterge", "anuleaz", "plăt", "trimite", "salveaz", "respinge", "acceptă",
+		"esci", "disconnett", "iscriv", "cancell", "rimuov", "disattiv", "annull", "acquist", "ordina", "invia-", "pubblic", "condivid", "invita", "chiama", "approva", "rifiuta", "accett", "conferm", "prenota", "salva-", "carica", "allarme", "segnala", "timbra", "inizia", "avvia", "ferma", "deconect", "șterge", "anuleaz", "plăt-", "trimite", "salveaz", "respinge", "acceptă",
 		// Dutch, Swedish, Danish, Norwegian, Finnish
-		"uitloggen", "afmelden", "verwijder", "annuleer", "betal", "kopen", "bestel", "versturen", "verzenden", "delen", "uitnodig", "bellen", "goedkeur", "afwijz", "weiger", "bevestig", "boeken", "opslaan", "nood", "inklok", "uitklok", "beëindig", "stoppen", "logga ut", "radera", "ta bort", "avbryt", "betala", "köp", "skicka", "dela", "bjud in", "ring", "godkänn", "avvisa", "bekräfta", "boka", "spara", "avsluta", "log ud", "logg ut", "slet", "fjern", "annuller", "betaling", "køb", "kjøp", "send", "inviter", "godkend", "godkjenn", "afvis", "avvis", "bekræft", "bekreft", "gem", "lagre", "kirjaudu ulos", "poista", "peruuta", "maksa", "osta", "lähetä", "jaa", "hyväksy", "hylkää", "vahvista", "tallenna", "lopeta", "aloita",
+		"uitloggen", "afmelden", "verwijder", "annuleer", "betal-", "kopen", "bestel", "versturen", "verzenden", "delen", "uitnodig", "bellen", "goedkeur", "afwijz", "weiger", "bevestig", "boeken", "opslaan", "nood-", "inklok", "uitklok", "beëindig", "stoppen", "logga ut", "radera", "ta bort", "avbryt", "betala", "köp", "skicka", "dela", "bjud in", "ring", "godkänn", "avvisa", "bekräfta", "boka", "spara", "avsluta", "log ud", "logg ut", "slet", "slett", "fjern", "annuller", "betaling", "køb", "kjøp", "send", "inviter", "godkend", "godkjenn", "afvis", "avvis", "bekræft", "bekreft", "gem", "lagre", "kirjaudu ulos", "poista", "peruuta", "maksa", "osta", "lähetä", "jaa", "hyväksy", "hylkää", "vahvista", "tallenna", "lopeta", "aloita",
 		// Polish, Czech, Slovak, Hungarian, Turkish, Greek
-		"wyloguj", "usuń", "zarejestruj", "anuluj", "zapłać", "kup", "zamów", "wyślij", "udostępnij", "zaproś", "zadzwoń", "zatwierdź", "odrzuć", "akceptuj", "potwierdź", "rezerwuj", "zapisz", "zgłoś", "rozpocznij", "zakończ", "odhlásit", "odhlásiť", "smazat", "odstranit", "odstrániť", "zrušit", "zrušiť", "zaplatit", "koupit", "odeslat", "odoslať", "sdílet", "schválit", "zamítnout", "potvrdit", "uložit", "uložiť", "ukončit", "začít", "kijelentkez", "törl", "mégse", "fizet", "vásárl", "küld", "megoszt", "jóváhagy", "elutasít", "elfogad", "mentés", "çıkış", "oturumu kapat", "sil", "kaldır", "iptal", "öde", "satın", "sipariş", "gönder", "paylaş", "davet", "onayla", "reddet", "kabul", "kaydet", "başlat", "bitir", "durdur", "αποσύνδεση", "διαγραφή", "ακύρωση", "πληρωμή", "αγορά", "αποστολή", "κοινοποίηση", "έγκριση", "απόρριψη", "αποδοχή", "επιβεβαίωση", "αποθήκευση", "έναρξη", "λήξη",
+		"wyloguj", "usuń", "zarejestruj", "anuluj", "zapłać", "kup", "zamów", "wyślij", "udostępnij", "zaproś", "zadzwoń", "zatwierdź", "odrzuć", "akceptuj", "potwierdź", "rezerwuj", "zapisz", "zgłoś", "rozpocznij", "zakończ", "odhlásit", "odhlásiť", "smazat", "odstranit", "odstrániť", "zrušit", "zrušiť", "zaplatit", "koupit", "odeslat", "odoslať", "sdílet", "schválit", "zamítnout", "potvrdit", "uložit", "uložiť", "ukončit", "začít", "kijelentkez", "törl-", "mégse", "fizet", "vásárl", "küld-", "megoszt", "jóváhagy", "elutasít", "elfogad", "mentés", "çıkış", "oturumu kapat", "sil", "kaldır", "iptal", "öde", "ödeme", "satın", "sipariş", "gönder", "paylaş", "davet", "onayla", "reddet", "kabul", "kaydet", "başlat", "bitir", "durdur", "αποσύνδεση", "διαγραφή", "ακύρωση", "πληρωμή", "αγορά", "αποστολή", "κοινοποίηση", "έγκριση", "απόρριψη", "αποδοχή", "επιβεβαίωση", "αποθήκευση", "έναρξη", "λήξη",
 		// Russian, Ukrainian
-		"выйти", "выход", "удал", "очист", "сброс", "отмен", "оплат", "купить", "заказ", "отправ", "опублик", "подел", "приглас", "позвон", "одобр", "отклон", "принять", "подтверд", "заброн", "сохран", "загруз", "тревог", "начать", "заверш", "остановить", "вийти", "видал", "скасув", "сплат", "купити", "надісл", "поділ", "схвал", "відхил", "прийняти", "підтверд", "зберег", "почати",
+		"выйти", "выход", "удал-", "очист-", "сброс-", "отмен-", "оплат-", "купить", "заказ-", "отправ", "опублик", "подел-", "приглас", "позвон", "одобр", "отклон", "принять", "подтверд", "заброн", "сохран", "загруз", "тревог", "начать", "заверш", "остановить", "вийти", "видал-", "скасув", "сплат-", "купити", "надісл", "поділ-", "схвал-", "відхил", "прийняти", "підтверд", "зберег", "почати",
 		// Arabic, Urdu, Persian, Hebrew
 		"خروج", "حذف", "إلغاء", "دفع", "شراء", "طلب", "إرسال", "نشر", "مشاركة", "دعوة", "اتصال", "موافق", "رفض", "قبول", "تأكيد", "حجز", "حفظ", "طوارئ", "إبلاغ", "بدء", "إنهاء", "لاگ آؤٹ", "منسوخ", "ادائیگی", "خرید", "بھیج", "شیئر", "کال", "منظور", "مسترد", "قبول", "تصدیق", "محفوظ", "شروع", "ختم", "لغو", "پرداخت", "ارسال", "تأیید", "ذخیره", "התנתק", "מחק", "מחיקה", "ביטול", "תשלום", "קנה", "שלח", "שתף", "הזמן", "אשר", "דחה", "שמור", "התחל", "סיים",
 		// Hindi, Bengali

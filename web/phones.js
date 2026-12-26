@@ -8,7 +8,7 @@
 import { $, h, act, ask, button, counter, icon, many, menu, pick, pickone, toast } from './dom.js';
 import { state, api, work, isOn, phone, jobOf, playable, scriptLabel, left, to } from './store.js';
 import { look as style, setLook, kept, keep } from './look.js';
-import { opened, openPhone, together, copies, behind, coming } from './panel.js';
+import { opened, openPhone, together, copies, behind, coming, ownScreen } from './panel.js';
 
 export const chosen = new Set();
 const tiles = new Map();
@@ -207,7 +207,7 @@ function look(p) {
   if (p.state === 'off') return job && /^Start|^Speed/.test(job.name) && !bad ? ['spin', p.note === 'starting' ? 'Starting' : 'Waiting'] : bad ? ['warn', job ? 'Failed' : 'Try again', bad] : ['play', 'Start'];
   if (bad) return ['', 'Failed', bad];
   if (behind(p.name)) return ['warn', 'Behind', behind(p.name)];
-  if (copies(p.name)) return ['', coming(p.name) ? 'Moving' : 'With you'];
+  if (copies(p.name)) return ['', coming(p.name) ? 'Moving' : ownScreen(p.name) ? 'Own screen' : 'With you'];
   if (p.recorded) return ['', ''];
   if (job?.run) return ['', 'Playing'];
   return ['', p.state === 'asleep' ? 'Asleep' : ''];

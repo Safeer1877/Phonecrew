@@ -127,6 +127,10 @@ func (s *Server) mcpServer() *mcp.Server {
 		func(ctx context.Context, _ noInput) (string, error) { return s.progress(ctx) })
 	tool(srv, "get_result", "Tell what every phone did in a run, and why some failed. With a phone, every step it did.", looks,
 		func(_ context.Context, in resultIn) (string, error) { return s.result(in) })
+	tool(srv, "open_app", "Open the app on phones, or start it anew where it runs. It keeps its data.", changes,
+		func(ctx context.Context, in phonesIn) (string, error) {
+			return s.work(ctx, request{Action: "launch", Only: in.Phones})
+		})
 	tool(srv, "open_link", "Open a web address or a link of your app on phones.", changes,
 		func(ctx context.Context, in linkIn) (string, error) {
 			return s.work(ctx, request{Action: "open", Only: in.Phones, Link: in.Link})
@@ -405,7 +409,7 @@ func describeScreen(elements []device.Element) string {
 		fmt.Fprintf(&b, " at %.2f, %.2f\n", e.Frame.X+e.Frame.W/2, e.Frame.Y+e.Frame.H/2)
 	}
 	if b.Len() == 0 {
-		return "Nothing readable is on the screen. Try see_screen."
+		return "Nothing readable is on the screen. Try see_screen, or open_app when it is empty."
 	}
 	return b.String()
 }

@@ -21,9 +21,9 @@ a restart.
 
 | Laptop | Get Phonecrew |
 | --- | --- |
-| Windows 10 or 11 | [Phonecrew-1.3.0-windows.zip](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.3.0-windows.zip). Take **Phonecrew.exe** out of the zip file and open it. The first time, Windows says that it protected your PC, because Phonecrew is not signed with a paid certificate: press **More info**, then **Run anyway**. |
-| Mac | The [same app](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.3.0.dmg) as on the Mac with the phones. If macOS asks whether it may find devices on your network, allow it. |
-| Linux | [Phonecrew-1.3.0-linux.tar.gz](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.3.0-linux.tar.gz) for Intel and AMD processors. Unpack it, and run `./phonecrew`. It keeps its files in the folder where you run it. |
+| Windows 10 or 11 | [Phonecrew-1.4.0-windows.zip](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.4.0-windows.zip). Take **Phonecrew.exe** out of the zip file and open it. The first time, Windows says that it protected your PC, because Phonecrew is not signed with a paid certificate: press **More info**, then **Run anyway**. |
+| Mac | The [same app](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.4.0.dmg) as on the Mac with the phones. If macOS asks whether it may find devices on your network, allow it. |
+| Linux | [Phonecrew-1.4.0-linux.tar.gz](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.4.0-linux.tar.gz) for Intel and AMD processors. Unpack it, and run `./phonecrew`. It keeps its files in the folder where you run it. |
 
 ## What to expect
 
@@ -36,8 +36,9 @@ a restart.
 - **One computer at a time.** When a second laptop comes, it is told who controls the
   phones, and can take over. One reason is Apple's licenses, which don't let several
   computers use a Mac's simulators over a network at the same time.
-- **Files.** Your app has to be on the Mac. Type where it is there, or choose one that Xcode
-  built. The laptop can't send files yet.
+- **Files.** Send your app from the laptop on the **App** page: drop the file there, or
+  press **Send a file**. You can also type where it is on the Mac, or choose one that
+  Xcode built.
 - **Slow networks.** For browser phones, Phonecrew sends as many pictures as the network
   carries, with less detail while something moves, and a sharp one as soon as it
   rests. iPhones and Android phones are sent as video, which adjusts itself too.
