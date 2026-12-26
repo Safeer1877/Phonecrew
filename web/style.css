@@ -336,6 +336,17 @@ dialog::backdrop { background: #0008; }
 dialog h2 { margin-bottom: 8px; }
 dialog input:not([type=checkbox]) { width: 100%; margin-bottom: 14px; }
 dialog .row { justify-content: flex-end; margin-top: 6px; }
+dialog.terms { width: min(760px, 94vw); }
+dialog.terms pre { height: min(46vh, 460px); overflow: auto; margin: 6px 0 14px; padding: 14px; border-radius: 10px; background: var(--well); }
+.getting { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; grid-column: 1 / -1; font-size: 13.5px; }
+.getting p { flex-basis: 100%; margin: 0; }
+.getting progress { flex: 1 1 120px; height: 6px; appearance: none; border: 0; border-radius: 3px; overflow: hidden; background: var(--well); }
+.getting progress::-webkit-progress-bar { background: var(--well); }
+.getting progress::-webkit-progress-value { background: var(--vis); transition: inline-size .4s; }
+.getting progress::-moz-progress-bar { background: var(--vis); }
+.has { display: grid; grid-template-columns: 130px minmax(0, 1fr); gap: 14px 16px; align-items: start; }
+.has > div { display: grid; gap: 8px; justify-items: start; }
+.has p { margin: 0; }
 dialog.finder { width: min(560px, 92vw); padding: 8px; margin-top: 14vh; }
 .finder input:not([type=checkbox]) { height: 46px; margin: 0; border: 0; background: none; font-size: 17px; box-shadow: none; }
 .finder ul { list-style: none; margin: 4px 0 0; padding: 4px 0 0; border-top: 1px solid var(--line); max-height: 46vh; overflow: auto; }

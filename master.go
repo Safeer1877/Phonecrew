@@ -149,7 +149,7 @@ func (d *emulatorDevice) remake(ctx context.Context, source, dir, settings strin
 	d.tell("Making the light Android master from " + strings.TrimSuffix(filepath.Base(source), ".avd") + ". This happens once and takes a few minutes.")
 	ways := d.ways()
 	var first error
-	advice := "Update the Android Emulator in Android Studio (Settings, Android SDK, SDK Tools), then start again"
+	advice := "Update the Android Emulator in Settings, at \"What phones need\", then start again"
 	for i, w := range ways {
 		if w.plain {
 			if settings, err = originalConfig(source); err != nil {
@@ -355,7 +355,8 @@ var (
 )
 
 // sourceAVD finds the folder of a virtual device made in Android Studio. With
-// no name it picks one with Google services, best an image that isn't locked.
+// no name it picks one with Google services, best an image that isn't locked, or
+// else the one that Phonecrew made itself (see androidtools.go).
 func sourceAVD(name string) (string, error) {
 	home, _ := os.UserHomeDir()
 	where := os.Getenv("ANDROID_AVD_HOME")
@@ -406,7 +407,10 @@ func sourceAVD(name string) (string, error) {
 	case name != "":
 		return "", fmt.Errorf("Android Studio has no virtual device called %q (it has: %s)", name, listOr(names, "none"))
 	case best == "":
-		return "", errors.New("make one phone in Android Studio first: Device Manager, Add a new device, any phone, and an image with \"Google APIs\" or \"Google Play\"")
+		if _, err := os.Stat(filepath.Join(ownPhone(), "config.ini")); err == nil {
+			return ownPhone(), nil
+		}
+		return "", errors.New("Android is not on this computer yet: Phonecrew can get it for you in Settings, at \"What phones need\"")
 	}
 	return best, nil
 }

@@ -7,13 +7,14 @@ import { phonesPage, updatePhones, choose, chosen } from './phones.js';
 import { load, teamPage, appPage } from './setup.js';
 import { testsPage, updateTests, openScript, openTimes } from './tests.js';
 import { resultsPage, updateResults, showResult } from './results.js';
-import { settingsPage } from './settings.js';
+import { settingsPage, drawHas } from './settings.js';
 import { foldSide, folded, onLook } from './look.js';
 import { activityPage, updateActivity, unseen, sawAll } from './activity.js';
 import { speedPage, updateSpeed } from './speed.js';
 import { connectPage } from './connect.js';
 import { computersPage, updateComputers } from './computers.js';
-import { welcomePage } from './welcome.js';
+import { welcomePage, updateWelcome } from './welcome.js';
+import { updateGetting } from './get.js';
 import { tourOnce } from './tour.js';
 import { find } from './finder.js';
 
@@ -54,7 +55,7 @@ function drawSide() {
   ]).filter(Boolean));
 }
 
-let wasReady = null;
+let wasReady = null, fetching = false;
 function update() {
   if (wasReady !== null && wasReady !== state.ready && tab === 'phones') go('phones');
   wasReady = state.ready;
@@ -71,6 +72,9 @@ function update() {
   if (tab === 'speed') updateSpeed();
   if (tab === 'results') updateResults();
   if (tab === 'tests') updateTests();
+  if (tab === 'phones' && !state.ready) updateWelcome(); else updateGetting();
+  if (fetching && !state.getting?.now && tab === 'settings') drawHas().catch(() => {});
+  fetching = !!state.getting?.now;
   if (tab === 'computers') updateComputers();
   drawKnocks();
   drawSide();

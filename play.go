@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 )
 
@@ -264,7 +263,7 @@ func (f *Fleet) play(ctx context.Context, p *Phone, flow, dir string) error {
 	// In its own process group, so Ctrl-C reaches it once, through Cancel. Two
 	// interrupts would make it quit without cleaning up the phone.
 	cmd.SysProcAttr = ownGroup()
-	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGINT) }
+	cmd.Cancel = func() error { return interrupt(cmd.Process) }
 	cmd.WaitDelay = 15 * time.Second
 
 	start := time.Now()

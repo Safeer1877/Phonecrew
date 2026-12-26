@@ -6,15 +6,13 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"runtime"
 	"syscall"
 )
 
 // What a Mac and Linux do in the same way, and Windows in another. The other
 // half is in system_windows.go.
-
-// runsPhones is false where Phonecrew can only control another computer.
-const runsPhones = true
 
 // outliving lets a program go on after Phonecrew, and ownGroup keeps a Ctrl-C
 // in the terminal away from it.
@@ -55,8 +53,30 @@ func freeDiskMB(dir string) (int, error) {
 	return int(st.Bavail * uint64(st.Bsize) / (1 << 20)), nil
 }
 
-// useTerminal is needed on Windows only.
-func useTerminal() {}
+// interrupt asks a program that Phonecrew started to stop, and to clean up first.
+func interrupt(p *os.Process) error { return p.Signal(syscall.SIGINT) }
+
+// useTerminal, movesLate and hideWindows are needed on Windows only.
+func useTerminal()              {}
+func movesLate(error) bool      { return false }
+func hideWindows(cmd *exec.Cmd) { cmd.SysProcAttr = outliving() }
+
+// copyFolder copies a folder without using space for it where the file system
+// can do that, as every Mac's can.
+func copyFolder(ctx context.Context, from, to string) error {
+	light := []string{"-R", "--reflink=auto", from, to}
+	if runtime.GOOS == "darwin" {
+		light = []string{"-c", "-R", from, to}
+	}
+	if _, err := output(ctx, nil, "cp", light...); err == nil || ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if err := os.RemoveAll(to); err != nil {
+		return err
+	}
+	_, err := output(ctx, nil, "cp", "-R", from, to)
+	return err
+}
 
 // showLink opens an address in the person's browser.
 func showLink(ctx context.Context, link string) error {

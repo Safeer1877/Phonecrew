@@ -524,8 +524,9 @@ func TestMasterFollowsTheSettings(t *testing.T) {
 
 func TestSourcePhone(t *testing.T) {
 	home := t.TempDir()
+	t.Setenv("HOME", home) // with nothing that Phonecrew fetched
 	t.Setenv("ANDROID_AVD_HOME", home)
-	if _, err := sourceAVD(""); err == nil || !strings.Contains(err.Error(), "Device Manager") {
+	if _, err := sourceAVD(""); err == nil || !strings.Contains(err.Error(), "What phones need") {
 		t.Errorf("without any virtual device: %v", err)
 	}
 	for name, kind := range map[string]string{"Plain": "default", "Store": "google_apis_playstore", "Apis": "google_apis"} {

@@ -11,7 +11,6 @@ import (
 	"regexp"
 	"runtime"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 )
@@ -23,31 +22,24 @@ type AppFile struct {
 	Name string `json:"name"`
 }
 
-// chooseApp opens the Mac's own file window. A web page can't learn a file's
-// full path by itself.
+// chooseApp opens the computer's own window for files. A web page can't learn a
+// file's full path by itself.
 func chooseApp(ctx context.Context, platform string) (*AppFile, error) {
-	if runtime.GOOS != "darwin" {
-		return nil, errors.New("the file window works on a Mac only, type the path instead")
-	}
-	script := `POSIX path of (choose file with prompt "Choose the simulator build of your iPhone app (.app)" of type {"com.apple.application-bundle"})`
-	if platform == "android" {
-		script = `POSIX path of (choose file with prompt "Choose your Android app (.apk)" of type {"apk"})`
-	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
-	out, err := output(ctx, nil, "osascript", "-e", "activate", "-e", script)
+	path, err := chooseFile(ctx, platform)
 	if err != nil {
-		if strings.Contains(err.Error(), "-128") { // the person pressed Cancel
-			return &AppFile{}, nil
-		}
 		return nil, err
 	}
-	return inspectApp(ctx, platform, strings.TrimSpace(out))
+	if path = strings.TrimSpace(path); path == "" { // the person pressed Cancel
+		return &AppFile{}, nil
+	}
+	return inspectApp(ctx, platform, path)
 }
 
 // inspectApp reads an app's id and catches builds that can't run here.
 func inspectApp(ctx context.Context, platform, path string) (*AppFile, error) {
-	path = strings.TrimSuffix(strings.TrimSpace(path), "/")
+	path = strings.TrimSuffix(strings.Trim(strings.TrimSpace(path), `"`), "/") // Windows copies a path with quotes
 	if rest, ok := strings.CutPrefix(path, "~/"); ok {
 		home, err := os.UserHomeDir()
 		if err != nil {
@@ -56,7 +48,7 @@ func inspectApp(ctx context.Context, platform, path string) (*AppFile, error) {
 		path = filepath.Join(home, rest)
 	}
 	if !filepath.IsAbs(path) {
-		return nil, errors.New("give the full path, starting with /")
+		return nil, errors.New("give the full path, from the very first folder")
 	}
 	if _, err := os.Stat(path); err != nil {
 		return nil, fmt.Errorf("there is nothing at %s", path)
@@ -64,7 +56,7 @@ func inspectApp(ctx context.Context, platform, path string) (*AppFile, error) {
 	app := &AppFile{Path: path, Name: appName(path)}
 	var err error
 	if platform == "android" {
-		app.ID, err = apkID(ctx, path)
+		app.ID, err = apkID(path)
 	} else {
 		app.ID, err = bundleID(ctx, path)
 	}
@@ -84,16 +76,11 @@ func bundleID(ctx context.Context, path string) (string, error) {
 	return strings.TrimSpace(id), err
 }
 
-func apkID(ctx context.Context, path string) (string, error) {
+func apkID(path string) (string, error) {
 	if filepath.Ext(path) != ".apk" {
 		return "", errors.New("Android phones install .apk files")
 	}
-	aapt, err := androidBuildTool("aapt2")
-	if err != nil {
-		return "", err
-	}
-	id, err := output(ctx, nil, aapt, "dump", "packagename", path)
-	return strings.TrimSpace(id), err
+	return readPackage(path)
 }
 
 func appName(path string) string {
@@ -105,8 +92,8 @@ func appName(path string) string {
 func androidSDK() string {
 	home, _ := os.UserHomeDir()
 	for _, dir := range []string{os.Getenv("ANDROID_HOME"), os.Getenv("ANDROID_SDK_ROOT"),
-		filepath.Join(home, "Library", "Android", "sdk"), filepath.Join(home, "Android", "Sdk")} {
-		if dir != "" {
+		filepath.Join(home, "Library", "Android", "sdk"), filepath.Join(os.Getenv("LOCALAPPDATA"), "Android", "Sdk"), filepath.Join(home, "Android", "Sdk")} {
+		if filepath.IsAbs(dir) && dir != ownAndroid() {
 			if info, err := os.Stat(dir); err == nil && info.IsDir() {
 				return dir
 			}
@@ -115,20 +102,7 @@ func androidSDK() string {
 	return ""
 }
 
-func androidBuildTool(name string) (string, error) {
-	if path, err := exec.LookPath(name); err == nil {
-		return path, nil
-	}
-	found, _ := filepath.Glob(filepath.Join(androidSDK(), "build-tools", "*", name))
-	if len(found) == 0 {
-		return "", errors.New("in Android Studio, open SDK Manager and install Android SDK Build-Tools")
-	}
-	sort.Strings(found)
-	return found[len(found)-1], nil
-}
-
-// findTools puts phonecrew's own helpers and Android Studio's tools within
-// reach, so nobody has to edit their PATH.
+// findTools puts phonecrew's own helpers and Android's tools within reach, so nobody has to edit their PATH.
 func findTools() error {
 	var dirs []string
 	exe, err := program()
@@ -142,16 +116,10 @@ func findTools() error {
 		}
 	}
 	dirs = append(dirs, tools, filepath.Join(tools, "maestro-runner", "bin"), filepath.Join(tools, "idb"))
-	if sdk := androidSDK(); sdk != "" {
-		dirs = append(dirs, filepath.Join(sdk, "platform-tools"), filepath.Join(sdk, "emulator"))
-		if os.Getenv("ANDROID_HOME") == "" { // the scripts' player looks here
-			os.Setenv("ANDROID_HOME", sdk)
-		}
-	}
 	// What the person already has on their PATH wins.
 	os.Setenv("PATH", strings.Join(append([]string{os.Getenv("PATH")}, dirs...), string(os.PathListSeparator)))
 	useXcode()
-	return nil
+	return useAndroid()
 }
 
 // useXcode helps when Xcode is installed but the Mac still points to Apple's

@@ -430,12 +430,10 @@ func (m *remote) or(own http.Handler) http.Handler {
 		far, line, state := m.far != nil, m.line, m.state
 		m.mu.Unlock()
 		switch {
-		case !far && runsPhones:
+		case !far:
 			own.ServeHTTP(w, r)
 		case r.URL.Path == "/" && state != farOn:
 			http.Redirect(w, r, joinPage, http.StatusSeeOther)
-		case !far:
-			reply(w, nil, errors.New("this computer does not control another one yet"))
 		case line == nil:
 			m.cantReach(w)
 		default:
@@ -455,7 +453,6 @@ type hereReply struct {
 	Name    string      `json:"name"`
 	System  string      `json:"system"`
 	Version string      `json:"version"`
-	Phones  bool        `json:"phones"` // it can run some itself
 	Connect connectInfo `json:"connect"`
 	Far     *farReply   `json:"far"`
 	Note    string      `json:"note"`
@@ -475,7 +472,7 @@ func (m *remote) here() hereReply {
 	program, _ := program()
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	out := hereReply{Name: computerName(), System: systemName, Version: version, Phones: runsPhones, Connect: connectInfo{program, m.s.file}, Note: m.note}
+	out := hereReply{Name: computerName(), System: systemName, Version: version, Connect: connectInfo{program, m.s.file}, Note: m.note}
 	if m.far != nil {
 		host, _, _ := net.SplitHostPort(cmp.Or(m.at, m.far.Addresses[0]))
 		out.Far = &farReply{Name: m.far.Name, System: m.far.System, Version: m.far.Version, Address: strings.Trim(host, "[]"),

@@ -26,12 +26,12 @@ function start() {
     try { await api('here/join', { code: input.value }); typed = ''; await lookHere(); draw(); } catch (e) { error.textContent = e.message[0].toUpperCase() + e.message.slice(1) + '.'; } finally { go.textContent = 'Connect'; }
   }, { className: 'main go' });
   return [h('h1', {}, 'Control the phones of another computer'),
-    here.note ? h('p', { className: 'bad' }, here.note) : h('p', {}, here.phones ? 'The other computer does the work, and you use its phones from here.' : `Your Mac runs the phones, and you use them from here. ${here.system} can\u2019t run phones itself yet.`),
+    here.note ? h('p', { className: 'bad' }, here.note) : h('p', {}, 'The other computer does the work, and you use its phones from here.'),
     h('ol', { className: 'how' }, h('li', {}, 'On the computer with the phones, open Phonecrew and go to ', h('b', {}, 'Computers'), '.'),
       h('li', {}, 'Switch it on there, and press ', h('b', {}, 'Add a computer'), '.'), h('li', {}, 'Type the code that it shows:')),
     h('form', { onsubmit: e => { e.preventDefault(); go.click(); } }, input, go), error,
     h('p', { className: 'last' }, 'Both computers have to be in the same network or VPN.'),
-    here.phones && h('p', {}, h('a', { href: '/' }, 'Back to the phones of this computer'))];
+    h('p', {}, h('a', { href: '/' }, 'Back to the phones of this computer'))];
 }
 
 const stop = text => button(text, async () => { await api('here/leave', {}); await lookHere(); draw(); }, { className: 'plain' });

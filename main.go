@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 )
 
 const version = "1.3.0"
@@ -37,12 +38,14 @@ const usage = `phonecrew runs many light test phones at once.
   phonecrew status
   phonecrew down [--erase]        switch phones off; --erase also deletes them
   phonecrew mcp                   for AI apps: let them use the phones
+  phonecrew get android|browser   fetch what phones need and this computer lacks
 
 Options, after the command:
   -f file       fleet file (default fleet.yaml)
   --only list   some groups or phones, for example --only guards,managers-1
   --flow file   with run: the same script on every chosen phone
   --port n      port of the page (default 8700)
+  --yes         with get: you have read Google's terms and accept them
 `
 
 var helpWords = []string{"help", "-h", "-help", "--help"}
@@ -80,6 +83,7 @@ func cli(ctx context.Context, args []string) error {
 	erase := fs.Bool("erase", false, "")
 	port := fs.Int("port", defaultPagePort, "")
 	hidden := fs.Bool("no-browser", false, "")
+	yes := fs.Bool("yes", false, "")
 
 	// Accept options before and after words, as in: run shift-day --only guards
 	var words []string
@@ -96,7 +100,7 @@ func cli(ctx context.Context, args []string) error {
 		words = append(words, fs.Arg(0))
 		rest = fs.Args()[1:]
 	}
-	most, known := map[string]int{"check": 0, "plan": 0, "speed": 0, "page": 0, "mcp": 0, "up": 0, "run": 1, "do": 2, "relay": 0, "status": 0, "down": 0}[command]
+	most, known := map[string]int{"check": 0, "plan": 0, "speed": 0, "page": 0, "mcp": 0, "up": 0, "run": 1, "do": 2, "relay": 0, "status": 0, "down": 0, "get": 1}[command]
 	if !known {
 		return fmt.Errorf("unknown command %q, see phonecrew help", command)
 	}
@@ -111,6 +115,11 @@ func cli(ctx context.Context, args []string) error {
 		return bridgeMCP(ctx, *file, *port)
 	case "run":
 		return runInTerminal(ctx, *file, *port, *only, strings.Join(words, ""), *flow, os.Stdout)
+	case "get":
+		if len(words) == 0 {
+			return errors.New("get what: android or browser?")
+		}
+		return getInTerminal(ctx, words[0], *yes)
 	}
 	c, err := LoadConfig(*file)
 	if err != nil {
@@ -274,6 +283,64 @@ func check(ctx context.Context, c *Config, phones []*Phone) error {
 	return nil
 }
 
+// getInTerminal fetches tools on a computer that has no screen, such as a server.
+func getInTerminal(ctx context.Context, kind string, yes bool) error {
+	g := &getter{base: ctx, changed: func() {}}
+	offer, err := g.offer(ctx, kind)
+	switch {
+	case err != nil:
+		return err
+	case offer.Problem != "":
+		return errors.New(offer.Problem)
+	case !offer.Lacks:
+		fmt.Println("Nothing is missing. This computer has:", offer.Has)
+		return nil
+	}
+	var accepts []string
+	for _, t := range offer.Terms {
+		if !yes {
+			fmt.Printf("%s\n\n%s\n\nDo you accept these terms? Type yes: ", t.Title, t.Text)
+			var answer string
+			if fmt.Scanln(&answer); !strings.EqualFold(answer, "yes") {
+				return errors.New("nothing was fetched, because the terms were not accepted")
+			}
+		}
+		accepts = append(accepts, t.ID)
+	}
+	if err := g.begin(kind, accepts); err != nil {
+		return err
+	}
+	for what, percent := "", int64(-1); ; {
+		now := g.state()
+		if now.Now == nil {
+			fmt.Println()
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if now.Problem != "" {
+				return errors.New(now.Problem)
+			}
+			break
+		}
+		if now.Now.What != what {
+			fmt.Printf("\n%s", now.Now.What)
+			what, percent = now.Now.What, -1
+		}
+		if t := now.Now.Total; t > 0 && now.Now.Done*20/t != percent {
+			percent = now.Now.Done * 20 / t
+			fmt.Printf(" %d%%", percent*5)
+		}
+		pause(ctx, 200*time.Millisecond)
+	}
+	if kind == "android" {
+		if why, _ := cantSpeedUp(ctx); why != "" {
+			return errors.New("everything is here now, but: " + why)
+		}
+	}
+	fmt.Println("Done.")
+	return nil
+}
+
 // openPage shows the page in the browser. When it is already open somewhere,
 // it only opens another window.
 func openPage(ctx context.Context, file string, port int, browser bool) error {
@@ -319,7 +386,7 @@ func startPage(exe, file string, port int) (<-chan error, error) {
 	defer out.Close()
 	cmd := exec.Command(exe, "page", "--no-browser", "--port", strconv.Itoa(port), "-f", file)
 	cmd.Stdout, cmd.Stderr = out, out
-	cmd.SysProcAttr = outliving() // keeps running after the program that started it
+	hideWindows(cmd) // and it keeps running after the program that started it
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}

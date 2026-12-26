@@ -2,14 +2,14 @@
 // logins can wait until there is a phone to look at.
 
 import { $, h, act, button, counter } from './dom.js';
-import { api, work, refresh, here, theMac } from './store.js';
+import { state, api, work, refresh, here, theMac } from './store.js';
+import { needs, updateGetting } from './get.js';
 
 const KINDS = { ios: 'iPhones', android: 'Android', web: 'Browser phones' };
 const NAMES = { ios: 'iphones', android: 'androids', web: 'browsers' };
-const GET = { ios: 'Get Xcode', android: 'Get Android Studio', web: 'Get Chrome' };
 const wanted = { ios: 2, android: 2, web: 0 };
 let website = '';
-let ready = null;
+let ready = null, again = null, busy = false;
 
 export async function welcomePage() {
   ready = null;
@@ -19,9 +19,12 @@ export async function welcomePage() {
     !here.far && h('p', { className: 'last' }, 'Are your phones on another computer? ', h('a', { href: '/here/join.html' }, 'Control them from here'))));
   draw();
   requestAnimationFrame(() => requestAnimationFrame(() => line(stage))); // from one phone to all of them
-  ready = await api('welcome');
-  draw();
-  line(stage);
+  await (again = async () => {
+    ready = await api('welcome');
+    if (!ready.ios.ok && !ready.android.ok && ready.web.ok) wanted.web ||= 2; // something to begin with
+    draw();
+    line(stage);
+  })();
 
   function draw() {
     const can = Object.keys(KINDS).filter(k => ready?.[k].ok), total = () => can.reduce((n, k) => n + wanted[k], 0);
@@ -29,8 +32,9 @@ export async function welcomePage() {
       const r = ready?.[k];
       return h('div', { className: 'kind' }, h('h2', {}, KINDS[k]),
         r?.ok ? counter(wanted[k], { min: 0, max: { ios: 20, android: 16, web: 30 }[k], what: KINDS[k], change: n => { wanted[k] = n; start.disabled = !total(); start.textContent = say(); line(stage); if (k === 'web') draw(); } }) :
-          r?.link ? h('a', { href: r.link, target: '_blank', rel: 'noreferrer' }, GET[k]) : h('span', {}),
-        h('p', { className: 'soft' }, !r ? `Checking ${theMac()}\u2026` : r.ok ? ({ ios: r.device, android: 'Light copies of \u201c' + r.device + '\u201d from Android Studio', web: 'Your website in small ' + r.device + ' windows. Not real phones, but the lightest.' })[k] : r.do),
+          h('span', {}),
+        r && !r.ok ? needs(r, here.far) :
+          h('p', { className: 'soft' }, !r ? `Checking ${theMac()}\u2026` : ({ ios: r.device, android: r.studio ? 'Light copies of \u201c' + r.device + '\u201d from Android Studio' : r.device + ' with Google\u2019s services', web: 'Your website in small ' + r.device + ' windows. Not real phones, but the lightest.' })[k]),
         k === 'web' && r?.ok && wanted.web > 0 && h('input', { value: website, placeholder: 'https://staging.example.com', 'aria-label': 'Address of your website', oninput: e => { website = e.target.value; } }));
     }));
     const say = () => total() === 1 ? 'Start 1 phone' : total() ? `Start ${total()} phones` : 'Start phones';
@@ -48,9 +52,17 @@ export async function welcomePage() {
       if (document.startViewTransition) await document.startViewTransition(land).finished.catch(() => {}); else await land();
     }, { className: 'main go', disabled: !total() });
     bar.replaceChildren(...[start, ready && can.length < 3 && h('button', { onclick: act(welcomePage) }, 'Check again')].filter(Boolean));
-    note.textContent = ready && !can.length ? 'The phones come from Apple, Google and your browser. Get one of these first, all are free.' :
+    note.textContent = ready && !can.length ? 'Get one of these first. All are free.' :
       'The first start takes a few minutes, because Phonecrew first prepares one light phone of each kind to copy. Later starts are much quicker.';
   }
+}
+
+// updateWelcome looks again when something new was fetched.
+export function updateWelcome() {
+  updateGetting();
+  const now = !!state.getting?.now;
+  if (busy && !now) again?.().catch(() => {});
+  busy = now;
 }
 
 // line puts the phones on the stage, as many as were asked for. New ones step

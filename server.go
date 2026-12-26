@@ -46,6 +46,7 @@ type Server struct {
 	runs    *runs
 	times   *schedules
 	network *network
+	getter  *getter // fetches tools that this computer lacks
 	door    *door   // lets other computers control these phones
 	remote  *remote // controls those of another computer
 	news    *news
@@ -97,6 +98,7 @@ func NewServer(ctx context.Context, file string, port int) (*Server, error) {
 	}
 	s.times = newSchedules(filepath.Join(dir, ".phonecrew", "schedules.json"))
 	s.network = &network{state: map[string]string{}}
+	s.getter = &getter{base: base, changed: s.news.happened}
 	me, err := loadIdentity(filepath.Join(dir, ".phonecrew", "computer.key"))
 	if err != nil {
 		return nil, err
@@ -288,6 +290,7 @@ func (s *Server) handler() http.Handler {
 		}
 		return chooseApp(ctx, in.Platform)
 	})
+	post(mux, "/api/here/virtual", func(context.Context, struct{}) (any, error) { return nil, switchOnVirtual() }) // Windows asks the person at this computer
 	post(mux, "/api/quit", func(context.Context, struct{}) (any, error) {
 		time.AfterFunc(300*time.Millisecond, s.quit) // after this answer is sent
 		return nil, nil
@@ -317,6 +320,18 @@ func (s *Server) phones(files fs.FS) http.Handler {
 		reply(w, nil, s.deleteScript(r.PathValue("name")))
 	})
 	mux.HandleFunc("GET /api/welcome", func(w http.ResponseWriter, r *http.Request) { reply(w, readiness(r.Context()), nil) })
+	mux.HandleFunc("GET /api/get", func(w http.ResponseWriter, _ *http.Request) { reply(w, s.getter.state(), nil) })
+	mux.HandleFunc("GET /api/get/{kind}", func(w http.ResponseWriter, r *http.Request) {
+		v, err := s.getter.offer(r.Context(), r.PathValue("kind"))
+		reply(w, v, err)
+	})
+	post(mux, "/api/get", func(_ context.Context, in struct {
+		Kind   string
+		Accept []string
+	}) (any, error) {
+		return nil, s.getter.begin(in.Kind, in.Accept)
+	})
+	post(mux, "/api/get/stop", func(context.Context, struct{}) (any, error) { s.getter.cancel(); return nil, nil })
 	mux.HandleFunc("GET /api/log", func(w http.ResponseWriter, r *http.Request) {
 		job, _ := strconv.Atoi(r.URL.Query().Get("job")) // 0 for everything
 		reply(w, map[string]any{"lines": s.log.list(job)}, nil)
@@ -529,6 +544,7 @@ type stateReply struct {
 	Removed  int          `json:"removed"` // phones that exist but are no longer in the setup
 	Speed    []SpeedRow   `json:"speed"`
 	Result   SpeedResult  `json:"speed_result"`
+	Getting  getting      `json:"getting"`        // what is being fetched for this computer
 	Door     *doorState   `json:"door,omitempty"` // only for the page on this computer
 }
 
@@ -579,7 +595,7 @@ func (s *Server) state() stateReply {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	out := stateReply{Checks: checks, Times: s.times.all(), ByItself: autostart(), Latest: s.runs.newest(), Version: version, Ready: s.c != nil, Problem: cmp.Or(s.problem, s.trouble), Phones: []phoneState{}, Scripts: scripts,
+	out := stateReply{Getting: s.getter.state(), Checks: checks, Times: s.times.all(), ByItself: autostart(), Latest: s.runs.newest(), Version: version, Ready: s.c != nil, Problem: cmp.Or(s.problem, s.trouble), Phones: []phoneState{}, Scripts: scripts,
 		Routines: []string{}, Jobs: []jobState{}, Past: append([]pastJob{}, s.past...), Crews: crews, Free: s.free, Removed: s.removed, Speed: slices.Clone(s.speed),
 		Result: SpeedResult{speedHeadline(s.speed), s.speedNote}}
 	if err != nil && out.Problem == "" {

@@ -44,19 +44,33 @@ var browsers = []string{
 	"/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
 	"/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
 	"/Applications/Chromium.app/Contents/MacOS/Chromium",
-	"google-chrome", "chromium", "chromium-browser", "microsoft-edge",
+	`Google\Chrome\Application\chrome.exe`,
+	`Microsoft\Edge\Application\msedge.exe`,
+	`BraveSoftware\Brave-Browser\Application\brave.exe`,
+	"google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "microsoft-edge", "microsoft-edge-stable", "brave-browser",
 }
+
+var errNoBrowser = errors.New("browser phones need a browser such as Google Chrome or Microsoft Edge: Phonecrew can get one for you in Settings, at \"What phones need\"")
 
 // findBrowser returns the program for browser phones, or "".
 func findBrowser() string {
 	home, _ := os.UserHomeDir()
 	names := []string{os.Getenv("PHONECREW_BROWSER")}
 	for _, b := range browsers {
-		names = append(names, b)
-		if strings.HasPrefix(b, "/") {
-			names = append(names, filepath.Join(home, b))
+		switch {
+		case strings.HasSuffix(b, ".exe"): // for everybody on this computer, or for one person
+			for _, folder := range []string{"ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"} {
+				if folder = os.Getenv(folder); folder != "" {
+					names = append(names, filepath.Join(folder, b))
+				}
+			}
+		case strings.HasPrefix(b, "/"):
+			names = append(names, b, filepath.Join(home, b))
+		default:
+			names = append(names, b)
 		}
 	}
+	names = append(names, ownBrowser())
 	for _, name := range names {
 		if name == "" {
 			continue
@@ -128,7 +142,7 @@ func (d *webDevice) Up(ctx context.Context, p *Phone) error {
 	}
 	program := findBrowser()
 	if program == "" {
-		return errors.New("browser phones need Google Chrome or Microsoft Edge: install one of them, it doesn't have to be your own browser")
+		return errNoBrowser
 	}
 	dir := d.dir(name)
 	if err := os.MkdirAll(dir, 0o700); err != nil {

@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"strings"
-	"syscall"
 	"time"
 )
 
@@ -76,7 +75,7 @@ func output(ctx context.Context, extraEnv []string, name string, args ...string)
 		what += " " + args[0]
 	}
 	cmd := exec.CommandContext(ctx, name, args...)
-	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
+	cmd.Cancel = func() error { return askToEnd(cmd.Process.Pid) }
 	cmd.WaitDelay = 5 * time.Second
 	cmd.Env = append(os.Environ(), extraEnv...)
 	var stdout, stderr bytes.Buffer

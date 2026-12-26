@@ -573,7 +573,8 @@ func copiesMaster(n note) bool {
 }
 
 func (d *emulatorDevice) stop(ctx context.Context, name string) error {
-	if held, err := d.hold(ctx, name); err == nil {
+	held, err := d.hold(ctx, name)
+	if err == nil {
 		defer held.Close()
 	}
 	if n, ok := d.note(name); ok {
@@ -599,6 +600,7 @@ func (d *emulatorDevice) stop(ctx context.Context, name string) error {
 			}
 		}
 	}
+	held.Close() // Windows keeps a file for as long as it is open
 	if err := os.Remove(d.noteFile(name)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
