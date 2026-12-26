@@ -46,6 +46,8 @@ type Server struct {
 	runs    *runs
 	times   *schedules
 	network *network
+	door    *door   // lets other computers control these phones
+	remote  *remote // controls those of another computer
 	news    *news
 	look    chan struct{} // asks watch for a fresh look at the phones
 
@@ -95,6 +97,16 @@ func NewServer(ctx context.Context, file string, port int) (*Server, error) {
 	}
 	s.times = newSchedules(filepath.Join(dir, ".phonecrew", "schedules.json"))
 	s.network = &network{state: map[string]string{}}
+	me, err := loadIdentity(filepath.Join(dir, ".phonecrew", "computer.key"))
+	if err != nil {
+		return nil, err
+	}
+	if s.door, err = newDoor(s, me, filepath.Join(dir, ".phonecrew")); err != nil {
+		return nil, err
+	}
+	if s.remote, err = newRemote(s, me, filepath.Join(dir, ".phonecrew")); err != nil {
+		return nil, err
+	}
 	return s, nil
 }
 
@@ -207,6 +219,8 @@ func (s *Server) Serve(ln net.Listener) error {
 	go s.watch()
 	go s.clock()
 	srv := &http.Server{Handler: s.handler(), ReadHeaderTimeout: 10 * time.Second}
+	s.door.begin()
+	s.remote.begin()
 	go func() {
 		<-s.base.Done()
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -231,17 +245,62 @@ func (s *Server) Serve(ln net.Listener) error {
 }
 
 func (s *Server) close() {
+	s.door.close()
 	s.live.close()
 	s.use(nil, nil) // closes the relay
 }
 
+// handler is what the browser on this computer gets. The phones may be those of
+// another computer, the rest is always about this one.
 func (s *Server) handler() http.Handler {
 	mux := http.NewServeMux()
 	files, _ := fs.Sub(web, "web")
-	mux.Handle("/", http.FileServerFS(files))
+	s.door.mayUse = s.phones(files)
+	mux.Handle("/", s.remote.or(s.door.mayUse))
 	mux.HandleFunc("GET /api/hello", func(w http.ResponseWriter, _ *http.Request) {
 		reply(w, map[string]string{"app": "phonecrew", "version": version}, nil)
 	})
+	mux.Handle("GET /here/", http.StripPrefix("/here", http.FileServerFS(files)))
+	mux.HandleFunc("GET /api/here", func(w http.ResponseWriter, _ *http.Request) { reply(w, s.remote.here(), nil) })
+	post(mux, "/api/here/join", func(ctx context.Context, in struct{ Code string }) (any, error) {
+		return nil, s.remote.join(ctx, in.Code)
+	})
+	post(mux, "/api/here/leave", func(ctx context.Context, _ struct{}) (any, error) { return nil, s.remote.leave(ctx) })
+	post(mux, "/api/here/take", func(ctx context.Context, _ struct{}) (any, error) { return nil, s.remote.take(ctx) })
+	post(mux, "/api/door", func(_ context.Context, in struct{ On bool }) (any, error) { return nil, s.door.set(in.On) })
+	post(mux, "/api/door/code", func(_ context.Context, in struct{ Stop bool }) (any, error) {
+		if in.Stop {
+			s.door.dropCode()
+			return nil, nil
+		}
+		return nil, s.door.newCode()
+	})
+	post(mux, "/api/door/answer", func(_ context.Context, in struct {
+		ID  string
+		Yes bool
+	}) (any, error) {
+		return nil, s.door.answer(in.ID, in.Yes)
+	})
+	post(mux, "/api/door/remove", func(_ context.Context, in struct{ ID string }) (any, error) { return nil, s.door.remove(in.ID) })
+	post(mux, "/api/choose", func(ctx context.Context, in struct{ Platform string }) (any, error) {
+		if s.remote.controls() {
+			return nil, errors.New("this window would show the files of this computer: type where the app is on the other one")
+		}
+		return chooseApp(ctx, in.Platform)
+	})
+	post(mux, "/api/quit", func(context.Context, struct{}) (any, error) {
+		time.AfterFunc(300*time.Millisecond, s.quit) // after this answer is sent
+		return nil, nil
+	})
+	return s.guard(mux)
+}
+
+// phones is everything a page needs to use the phones. Computers that the
+// person let in get this too, so nothing that belongs to the person at this
+// computer alone may be in here.
+func (s *Server) phones(files fs.FS) http.Handler {
+	mux := http.NewServeMux()
+	mux.Handle("/", http.FileServerFS(files))
 	mux.HandleFunc("GET /api/state", s.serveState)
 	mux.HandleFunc("GET /api/settings", func(w http.ResponseWriter, _ *http.Request) {
 		v, err := s.settings()
@@ -296,19 +355,12 @@ func (s *Server) handler() http.Handler {
 	})
 	post(mux, "/api/cancel", func(_ context.Context, in struct{ ID int }) (any, error) { s.cancel(in.ID); return nil, nil })
 	post(mux, "/api/live", func(_ context.Context, in struct{ On bool }) (any, error) { s.screens.setLive(in.On); return nil, nil })
-	post(mux, "/api/choose", func(ctx context.Context, in struct{ Platform string }) (any, error) {
-		return chooseApp(ctx, in.Platform)
-	})
 	post(mux, "/api/inspect", func(ctx context.Context, in struct{ Platform, Path string }) (any, error) {
 		return inspectApp(ctx, in.Platform, in.Path)
 	})
 	post(mux, "/api/look", func(ctx context.Context, in struct{ Phone string }) (any, error) {
 		texts, err := s.screenTexts(ctx, in.Phone)
 		return map[string]any{"texts": texts}, err
-	})
-	post(mux, "/api/quit", func(context.Context, struct{}) (any, error) {
-		time.AfterFunc(300*time.Millisecond, s.quit) // after this answer is sent
-		return nil, nil
 	})
 	post(mux, "/api/catch-up", func(_ context.Context, in struct{ Leader, Phone string }) (any, error) {
 		return nil, s.live.catchUp(in.Leader, in.Phone)
@@ -345,7 +397,7 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("GET /api/film/{phone}", s.live.film)
 	mux.Handle("/live/", http.StripPrefix("/live", http.HandlerFunc(s.live.serve)))
 	mux.Handle("/mcp", s.mcp())
-	return s.guard(mux)
+	return mux
 }
 
 // guard lets in only the person who opened the page, and apps they gave the
@@ -465,7 +517,7 @@ type stateReply struct {
 	Removed  int          `json:"removed"` // phones that exist but are no longer in the setup
 	Speed    []SpeedRow   `json:"speed"`
 	Result   SpeedResult  `json:"speed_result"`
-	Connect  connectInfo  `json:"connect"`
+	Door     *doorState   `json:"door,omitempty"` // only for the page on this computer
 }
 
 // connectInfo is what the page shows for connecting AI apps.
@@ -498,13 +550,16 @@ func (s *Server) serveState(w http.ResponseWriter, r *http.Request) {
 		case <-s.base.Done():
 		}
 	}
-	reply(w, s.state(), nil)
+	out := s.state()
+	if !fromAfar(r.Context()) {
+		out.Door = s.door.state()
+	}
+	reply(w, out, nil)
 }
 
 func (s *Server) state() stateReply {
 	version, _ := s.news.now() // before reading, so no change is missed
 	scripts, err := s.scripts.List()
-	program, _ := program()
 	notes, pictures, crews := s.log.last(), s.screens.counts(), s.live.state()
 	taped, places := s.live.tapes(), map[string]Place{}
 	if c := s.config(); c != nil {
@@ -514,8 +569,7 @@ func (s *Server) state() stateReply {
 	defer s.mu.Unlock()
 	out := stateReply{Checks: checks, Times: s.times.all(), Latest: s.runs.newest(), Version: version, Ready: s.c != nil, Problem: cmp.Or(s.problem, s.trouble), Phones: []phoneState{}, Scripts: scripts,
 		Routines: []string{}, Jobs: []jobState{}, Past: append([]pastJob{}, s.past...), Crews: crews, Free: s.free, Removed: s.removed, Speed: slices.Clone(s.speed),
-		Result:  SpeedResult{speedHeadline(s.speed), s.speedNote},
-		Connect: connectInfo{program, s.file}}
+		Result: SpeedResult{speedHeadline(s.speed), s.speedNote}}
 	if err != nil && out.Problem == "" {
 		out.Problem = err.Error()
 	}

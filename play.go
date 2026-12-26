@@ -263,7 +263,7 @@ func (f *Fleet) play(ctx context.Context, p *Phone, flow, dir string) error {
 	cmd.Stdout, cmd.Stderr = logf, logf
 	// In its own process group, so Ctrl-C reaches it once, through Cancel. Two
 	// interrupts would make it quit without cleaning up the phone.
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.SysProcAttr = ownGroup()
 	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGINT) }
 	cmd.WaitDelay = 15 * time.Second
 

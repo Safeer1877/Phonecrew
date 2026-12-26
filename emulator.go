@@ -14,7 +14,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 )
 
@@ -148,8 +147,8 @@ func (d *emulatorDevice) hold(ctx context.Context, name string) (*os.File, error
 		return nil, err
 	}
 	for {
-		err := syscall.Flock(int(f.Fd()), syscall.LOCK_SH|syscall.LOCK_NB)
-		if err == syscall.EWOULDBLOCK { // it is just falling asleep
+		err := lockFile(f, false)
+		if err == errLocked { // it is just falling asleep
 			err = pause(ctx, 20*time.Millisecond)
 			if err == nil {
 				continue
@@ -220,7 +219,7 @@ func (d *emulatorDevice) Sleep(ctx context.Context, p *Phone, unused time.Durati
 		return false, err
 	}
 	defer f.Close()
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+	if err := lockFile(f, true); err != nil {
 		return false, nil // in use
 	}
 	info, err := f.Stat()
@@ -516,7 +515,7 @@ func (d *emulatorDevice) start(name, avd string, slot int, w way, more ...string
 	cmd := exec.Command("emulator", append(args, a.ExtraArgs...)...)
 	cmd.Env = append(os.Environ(), "ANDROID_AVD_HOME="+d.avdHome())
 	cmd.Stdout, cmd.Stderr = logf, logf
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true} // keeps running after phonecrew ends
+	cmd.SysProcAttr = outliving() // keeps running after phonecrew ends
 	if err := cmd.Start(); err != nil {
 		return note{}, nil, err
 	}
@@ -588,7 +587,7 @@ func (d *emulatorDevice) stop(ctx context.Context, name string) error {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			if err := syscall.Kill(n.pid, syscall.SIGKILL); err != nil && err != syscall.ESRCH {
+			if err := endNow(n.pid); err != nil {
 				return err
 			}
 			if err := d.gone(ctx, name); err != nil {

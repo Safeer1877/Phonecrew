@@ -356,6 +356,40 @@ dialog.finder { width: min(560px, 92vw); padding: 8px; margin-top: 14vh; }
 .hello > * { animation: rise .5s ease-out backwards; }
 .hello .kinds { animation-delay: .55s; } .hello .row { justify-content: center; animation-delay: .7s; } .hello .last { animation-delay: .8s; margin-top: 14px; }
 
+/* ---------- Other computers ---------- */
+#far { justify-content: flex-start; gap: 11px; min-height: 46px; padding: 5px 10px; text-align: left; line-height: 1.3; }
+#far i { flex: none; width: 9px; height: 9px; margin: 0 4px; border-radius: 50%; background: var(--bad); }
+#far.on i { background: var(--good); }
+#far span { min-width: 0; }
+#far b, #far small { display: block; overflow: hidden; text-overflow: ellipsis; }
+#far b { font-weight: 600; font-size: 13.5px; }
+#far small { font-size: 12.5px; color: var(--soft); font-variant-numeric: tabular-nums; }
+:root[data-side=narrow] #far span { display: none; }
+#knocks { padding: 0 26px; background: var(--vis-wash); border-bottom: 1px solid var(--vis); }
+#knocks > div { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; padding: 11px 0; }
+#knocks > div > span:not(.gap) { flex: 1 1 280px; overflow-wrap: anywhere; }
+.computers { list-style: none; padding: 0; margin: 0 0 14px; }
+.computers li { display: flex; gap: 13px; align-items: center; padding: 11px 0; border-top: 1px solid var(--line); color: var(--soft); }
+.computers li > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.computers b { color: var(--ink); font-weight: 600; }
+.computers small { display: block; font-size: 13px; }
+.computers li.on svg { color: var(--good); }
+#computers details ul { margin: 10px 0 0; padding-left: 20px; display: grid; gap: 6px; }
+#computers .card > .row:first-child { margin-bottom: 8px; }
+.invite { padding: 18px 20px; }
+.invite ol { margin: 0; padding-left: 20px; }
+.invite .big { display: block; margin: 12px 0; font: 600 clamp(20px, 5cqw, 34px)/1.2 ui-monospace, "SF Mono", "Cascadia Mono", Menlo, monospace; letter-spacing: .02em; user-select: all; -webkit-user-select: all; }
+.invite label { margin-bottom: 12px; flex-wrap: wrap; }
+.facts { display: grid; grid-template-columns: auto 1fr; gap: 7px 22px; margin: 0 0 16px; }
+body.alone { display: block; }
+.alone main { height: 100%; }
+.join { max-width: 700px; align-items: center; }
+.join h1 { margin: 18px 0 10px; font-size: 34px; }
+.join p.bad { color: var(--bad); }
+.join .how { display: inline-block; margin: 12px auto 18px; padding-left: 22px; text-align: left; line-height: 1.75; }
+.join form { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-bottom: 12px; }
+.join input { width: 330px; max-width: 100%; min-height: 50px; text-align: center; font: 600 19px/1.2 ui-monospace, "SF Mono", "Cascadia Mono", Menlo, monospace; text-transform: uppercase; border-radius: 13px; }
+
 /* A short look around, once. */
 #tour { position: fixed; inset: 0; z-index: 20; }
 #tour .hole { position: absolute; border-radius: 22px; box-shadow: 0 0 0 9999px #000000a6; transition: all .35s ease-out; pointer-events: none; }

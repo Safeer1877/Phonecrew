@@ -1,7 +1,7 @@
 // The frame around the pages: where to go, what is going on, and the keyboard.
 
-import { $, h, act, ask, icon, many } from './dom.js';
-import { state, api, isOn, onNews, refresh, follow, leave } from './store.js';
+import { $, h, act, ask, button, icon, keys, many } from './dom.js';
+import { state, api, here, lookHere, isOn, onNews, refresh, follow, leave } from './store.js';
 import { closePhone, checkPanel, onPanel, opened } from './panel.js';
 import { phonesPage, updatePhones, choose, chosen } from './phones.js';
 import { load, teamPage, appPage } from './setup.js';
@@ -12,6 +12,7 @@ import { foldSide, folded, onLook } from './look.js';
 import { activityPage, updateActivity, unseen, sawAll } from './activity.js';
 import { speedPage, updateSpeed } from './speed.js';
 import { connectPage } from './connect.js';
+import { computersPage, updateComputers } from './computers.js';
 import { welcomePage } from './welcome.js';
 import { tourOnce } from './tour.js';
 import { find } from './finder.js';
@@ -20,7 +21,7 @@ import { find } from './finder.js';
 // what changes now and then, and what is done once.
 const TABS = {
   phones: ['Phones', 'phones'], tests: ['Tests', 'scripts'], results: ['Results', 'results'], activity: ['Activity', 'activity'],
-  team: ['Team', 'team'], app: ['App', 'app'], speed: ['Speed test', 'speed'], ai: ['Connect AI', 'ai'], settings: ['Settings', 'settings'],
+  team: ['Team', 'team'], app: ['App', 'app'], speed: ['Speed test', 'speed'], ai: ['Connect AI', 'ai'], computers: ['Computers', 'computers'], settings: ['Settings', 'settings'],
 };
 const FIRST_OF_PART = ['team', 'speed'];
 let tab = 'phones';
@@ -29,7 +30,7 @@ export function go(name, how) {
   tab = name;
   $('main').className = '';
   $('main').scrollTop = 0;
-  const pages = { phones: () => state.ready ? phonesPage(go) : welcomePage(), activity: activityPage, speed: speedPage, ai: connectPage,
+  const pages = { phones: () => state.ready ? phonesPage(go) : welcomePage(), activity: activityPage, speed: speedPage, ai: connectPage, computers: computersPage,
     team: () => load().then(() => teamPage(how)), app: () => load().then(appPage), settings: () => load().catch(() => {}).then(settingsPage),
     tests: () => load().then(() => how?.steps ? openScript(null, how.steps) : how?.add ? openScript() : how?.times ? openTimes() : testsPage()), results: () => how?.id ? showResult(how.id) : resultsPage() };
   Promise.resolve(pages[name]()).catch(e => $('main').replaceChildren(h('p', {}, e.message)));
@@ -48,7 +49,7 @@ function drawSide() {
   sideShape = next;
   $('nav').replaceChildren(...Object.entries(TABS).flatMap(([k, [text, sign]]) => [
     FIRST_OF_PART.includes(k) && h('hr'),
-    h('button', { type: 'button', title: text, 'aria-label': [text, marks[k]].filter(Boolean).join(' '), 'aria-current': k === tab ? 'page' : 'false', disabled: !state.ready && !['phones', 'app', 'settings'].includes(k), onclick: () => go(k) }, icon(sign), h('span', {}, text),
+    h('button', { type: 'button', title: text, 'aria-label': [text, marks[k]].filter(Boolean).join(' '), 'aria-current': k === tab ? 'page' : 'false', disabled: !state.ready && !['phones', 'app', 'computers', 'settings'].includes(k), onclick: () => go(k) }, icon(sign), h('span', {}, text),
       marks[k] && h('small', { className: k === 'phones' ? '' : 'bad', title: { phones: many(on, 'phone') + ' on', results: many(failed, 'phone') + ' failed', activity: many(bad, 'new problem') }[k] }, marks[k])),
   ]).filter(Boolean));
 }
@@ -70,6 +71,8 @@ function update() {
   if (tab === 'speed') updateSpeed();
   if (tab === 'results') updateResults();
   if (tab === 'tests') updateTests();
+  if (tab === 'computers') updateComputers();
+  drawKnocks();
   drawSide();
   if (tab === 'phones' && state.ready) tourOnce();
 }
@@ -78,7 +81,7 @@ onPanel(() => updatePhones(go));
 onLook(() => updatePhones(go));
 addEventListener('go', e => go(e.detail.name, e.detail.how)); // for pages that lead to another one
 
-const drawFold = () => { const text = folded() ? 'Wider side bar' : 'Narrow side bar'; $('#fold').title = text + ' (\u2318B)'; $('#fold').setAttribute('aria-label', text); };
+const drawFold = () => { const text = folded() ? 'Wider side bar' : 'Narrow side bar'; $('#fold').title = `${text} (${keys('B')})`; $('#fold').setAttribute('aria-label', text); };
 $('#fold').append(icon('fold'));
 $('#fold').addEventListener('click', foldSide);
 onLook(drawFold);
@@ -86,18 +89,18 @@ drawFold();
 
 $('#find').setAttribute('aria-label', 'Find anything');
 $('#find').title = 'Find anything';
-$('#find').append(icon('find'), h('span', {}, 'Find anything'), h('span', { className: 'gap' }), h('kbd', {}, '\u2318K'));
+$('#find').append(icon('find'), h('span', {}, 'Find anything'), h('span', { className: 'gap' }), h('kbd', {}, keys('K')));
 $('#find').addEventListener('click', () => find(go, TABS));
 $('#quit').setAttribute('aria-label', 'Quit');
 $('#quit').title = 'Quit';
 $('#quit').append(icon('quit'), h('span', {}, 'Quit'));
 $('#quit').addEventListener('click', act(async () => {
-  const on = state.phones.filter(isOn).length;
+  const on = here.far ? 0 : state.phones.filter(isOn).length;
   if (on && !await ask({ title: 'Quit Phonecrew?', text: `${many(on, 'phone')} ${on === 1 ? 'is' : 'are'} still on, and will stay on and use memory. To save it, cancel and switch them off first.`, ok: 'Quit anyway' })) return;
   await api('quit', {});
   leave();
   closePhone();
-  document.body.replaceChildren(h('main', { style: 'grid-column:1/-1' }, h('div', { className: 'hello' }, h('h1', {}, 'Phonecrew is closed'), h('p', {}, 'You can close this tab. Open Phonecrew again to go on.'))));
+  document.body.replaceChildren(h('main', { style: 'grid-column:1/-1' }, h('div', { className: 'hello' }, h('h1', {}, 'Phonecrew is closed'), h('p', {}, here.far ? `You can close this tab. The phones on ${here.far.name} go on as they are.` : 'You can close this tab. Open Phonecrew again to go on.'))));
 }));
 
 document.addEventListener('keydown', e => {
@@ -110,10 +113,51 @@ document.addEventListener('keydown', e => {
 });
 addEventListener('beforeunload', e => { if (!$('#unsaved')?.hidden) e.preventDefault(); });
 
-refresh().catch(() => {}).then(() => {
+/* ---------- Other computers ---------- */
+
+let knocks = '';
+// drawKnocks asks, on whatever page the person is, whether a computer may come in.
+function drawKnocks() {
+  const list = state.door?.knocks ?? [], next = list.map(k => k.id).join();
+  if (next === knocks) return;
+  knocks = next;
+  $('#knocks').hidden = !list.length;
+  $('#knocks').replaceChildren(...list.map(k => h('div', {}, icon('computers'), h('span', {}, h('b', {}, k.name), ` (${k.system}, ${k.address}) used your code and wants to control these phones.`), h('span', { className: 'gap' }),
+    button('Refuse', () => api('door/answer', { id: k.id, yes: false })), button('Allow', () => api('door/answer', { id: k.id, yes: true }), { className: 'main' }))));
+}
+
+// drawFar shows whose phones these are, and how long the way there and back takes.
+function drawFar() {
+  const f = here.far, box = $('#far');
+  box.hidden = !f;
+  if (!f) return;
+  box.className = f.state;
+  box.title = `These are the phones of ${f.name}`;
+  box.replaceChildren(h('i', {}), h('span', {}, h('b', {}, f.name), h('small', {}, f.state === 'on' ? `${Math.max(1, f.delay)} ms away` : 'can\u2019t be reached')));
+}
+$('#far').addEventListener('click', () => go('computers'));
+
+// keepFar follows the way to the other computer.
+async function keepFar() {
+  if (here.far && !document.hidden) {
+    const before = here.far.state;
+    await lookHere().catch(() => {});
+    if (!here.far || here.far.state === 'busy') return location.assign('/here/join.html');
+    drawFar();
+    if (before !== here.far.state && tab === 'computers') updateComputers();
+  }
+  setTimeout(keepFar, 3000);
+}
+
+lookHere().catch(() => {}).then(() => refresh().catch(() => {})).then(() => {
+  drawFar();
+  keepFar();
   go('phones');
-  follow(() => {
+  follow(async () => {
+    const ok = await lookHere().then(() => true, () => false);
+    drawFar();
+    if (ok && !here.far) return location.reload(); // the other computer no longer lets this one in
     $('#problem').hidden = false;
-    $('#problem').textContent = 'Phonecrew is not running. Open Phonecrew again, then reload this page.';
+    $('#problem').textContent = ok ? `${here.far.name} can\u2019t be reached. It may be asleep or in another network. Phonecrew keeps trying, and goes on by itself.` : 'Phonecrew is not running. Open Phonecrew again, then reload this page.';
   });
 });

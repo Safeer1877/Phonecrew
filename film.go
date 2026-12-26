@@ -33,12 +33,13 @@ func (l *Live) film(w http.ResponseWriter, r *http.Request) {
 	defer ws.CloseNow()
 	ctx, cancel := context.WithCancel(l.s.base)
 	defer cancel()
-	pictures, stop, err := web.watch(ctx)
+	pictures, look, stop, err := web.watch(ctx)
 	if err != nil {
 		ws.Close(websocket.StatusInternalError, "no picture")
 		return
 	}
 	defer stop()
+	drawn := make(chan struct{}, mostOnTheWay)
 	go func() {
 		defer cancel()
 		for {
@@ -46,20 +47,61 @@ func (l *Live) film(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				return
 			}
+			if string(data) == pictureDrawn {
+				select {
+				case drawn <- struct{}{}:
+				default: // more than were sent
+				}
+				continue
+			}
 			if err := hands(ctx, sess, data); err != nil && ctx.Err() == nil {
 				l.s.log.add(name + ": " + err.Error())
 			}
 		}
 	}()
+	// While something moves, the pictures are as good as the network lets them
+	// be. Once it rests, one good picture follows, because now somebody may read.
+	// On this computer itself no network is in the way.
+	way, shown, moving := newPace(), 0, 0
+	afar := fromAfar(r.Context())
+	rest, again := time.NewTimer(time.Hour), time.NewTimer(time.Hour)
+	defer rest.Stop()
+	defer again.Stop()
+	var last time.Time
+	show := func(level int) {
+		if level != shown {
+			shown, moving = level, 0
+			look(level)
+		}
+	}
 	for {
+		next := pictures
+		if ok, wait := way.may(time.Now()); !ok {
+			next = nil // meanwhile only the newest one is kept
+			again.Reset(wait)
+		}
 		select {
 		case <-ctx.Done():
 			return
+		case <-again.C:
+		case <-drawn:
+			way.arrived(time.Now())
+			if afar && moving >= 4 {
+				show(way.level)
+			}
+		case <-rest.C:
+			show(0)
 		case <-web.ended: // it was switched off
 			ws.Close(websocket.StatusGoingAway, "off")
 			return
-		case picture := <-pictures:
-			// A page that can't keep up gets fewer pictures, not older ones.
+		case picture := <-next:
+			now := time.Now()
+			if moving++; now.Sub(last) > 200*time.Millisecond {
+				moving = 1 // a blinking cursor is no movement
+			}
+			last = now
+			way.went(now)
+			rest.Reset(400 * time.Millisecond)
 			late, done := context.WithTimeout(ctx, 10*time.Second)
 			err := ws.Write(late, websocket.MessageBinary, picture)
 			done()
@@ -69,6 +111,9 @@ func (l *Live) film(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 }
+
+// pictureDrawn is what the page says after each picture.
+const pictureDrawn = `{"drawn":true}`
 
 // hands does what the page says a hand did.
 func hands(ctx context.Context, sess device.Session, data []byte) error {

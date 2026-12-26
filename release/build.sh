@@ -98,6 +98,7 @@ cat > "$inside/Info.plist" <<PLIST
 	<key>LSMinimumSystemVersion</key><string>$macos</string>
 	<key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
 	<key>NSHighResolutionCapable</key><true/>
+	<key>NSLocalNetworkUsageDescription</key><string>Phonecrew uses it to control the phones of another computer that you joined.</string>
 </dict>
 </plist>
 PLIST

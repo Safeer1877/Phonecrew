@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 )
 
@@ -153,7 +152,7 @@ func (d *webDevice) Up(ctx context.Context, p *Phone) error {
 	defer logf.Close()
 	cmd := exec.Command(program, append(args, "about:blank")...)
 	cmd.Stdout, cmd.Stderr = logf, logf
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true} // keeps running after phonecrew ends
+	cmd.SysProcAttr = outliving() // keeps running after phonecrew ends
 	if err := cmd.Start(); err != nil {
 		return err
 	}
@@ -311,11 +310,11 @@ func (d *webDevice) Down(ctx context.Context, p *Phone, erase bool) error {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			if err := syscall.Kill(pid, syscall.SIGTERM); err != nil && err != syscall.ESRCH {
+			if err := askToEnd(pid); err != nil {
 				return err
 			}
 			if err := waitFor(ctx, "closing the browser", 8*time.Second, closed); err != nil {
-				syscall.Kill(pid, syscall.SIGKILL)
+				endNow(pid)
 			}
 		}
 	}

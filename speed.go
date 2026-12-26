@@ -7,7 +7,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/mingo023/zoes-device/device"
@@ -242,14 +241,6 @@ func countOf(phones int) string {
 		return "1 phone"
 	}
 	return fmt.Sprintf("%d phones", phones)
-}
-
-func freeDiskMB(dir string) (int, error) {
-	var st syscall.Statfs_t
-	if err := syscall.Statfs(dir, &st); err != nil {
-		return 0, err
-	}
-	return int(st.Bavail * uint64(st.Bsize) / (1 << 20)), nil
 }
 
 // feelAll uses phones at the same moment and reports the slowest.

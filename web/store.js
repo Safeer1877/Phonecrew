@@ -2,6 +2,12 @@
 
 export let state = { version: 0, phones: [], scripts: [], routines: [], jobs: [], past: [], crews: [], checks: [], times: [], latest: null };
 
+// here is about this computer. far in it is the one whose phones it controls, if any.
+export let here = { far: null, connect: {} };
+export const lookHere = async () => { here = await api('here'); return here; };
+// theMac is what to call the computer that runs the phones.
+export const theMac = () => here.far?.name ?? 'this Mac';
+
 export async function api(path, body, method, signal) {
   const r = await fetch('/api/' + path, body === undefined && !method ? { signal } :
     { signal, method: method ?? 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body ?? {}) });
@@ -52,7 +58,7 @@ export async function follow(lost) {
     try { take(await api('state?since=' + state.version, undefined, undefined, waiting.signal)); } catch (e) {
       if (e.name === 'AbortError' || gone) continue;
       state.version = 0;
-      lost();
+      await lost();
       await new Promise(done => setTimeout(done, 3000));
     }
   }

@@ -2,7 +2,7 @@
 // they are saved, also while the person looks at another page.
 
 import { $, h, act, button, counter, icon, pick, pickone, toast } from './dom.js';
-import { state, api, isOn, playable } from './store.js';
+import { state, api, here, theMac, isOn, playable } from './store.js';
 
 export let draft = null;
 let saved = '', built = [], redraw = null;
@@ -136,9 +136,10 @@ export function appPage() {
     const look = async p => take(await api('inspect', { platform, path: p }));
     return [h('span', {}, title), h('div', { className: 'row' },
       bind(a, path, { placeholder: platform === 'ios' ? 'MyApp.app, built for a simulator' : 'my-app.apk', 'aria-label': title, onchange: act(async () => { if (a[path]) await look(a[path]); else a[id] = ''; }) }),
-      button('Choose', async () => take(await api('choose', { platform })))),
+      !here.far && button('Choose', async () => take(await api('choose', { platform })))),
+    here.far && !a[path] && h('p', { className: 'help' }, `Type where the file is on ${theMac()}. A file on this computer has to be copied there first.`),
     a[id] && h('p', { className: 'help' }, a[id]),
-    platform === 'ios' && !a[path] && built.length > 0 && h('div', { className: 'help chips' }, h('span', {}, 'Built in Xcode on this Mac:'), built.map(f => button(f.name, () => look(f.path), { title: f.path, className: 'small' })))];
+    platform === 'ios' && !a[path] && built.length > 0 && h('div', { className: 'help chips' }, h('span', {}, `Built in Xcode on ${theMac()}:`), built.map(f => button(f.name, () => look(f.path), { title: f.path, className: 'small' })))];
   };
   page('narrow', h('div', { className: 'top' }, h('h1', {}, 'App'), h('p', { className: 'soft' }, 'What to install on the phones, and where it connects.')),
     h('div', { className: 'card' }, s.apps.map(a => h('div', { className: 'fields' },
@@ -147,7 +148,7 @@ export function appPage() {
       h('span', {}, 'Website'), bind(a, 'web', { placeholder: 'https://staging.example.com', 'aria-label': 'Website' }), h('p', { className: 'help' }, 'Only for browser phones: the address where your web app opens.')))),
     h('p', {}, h('button', { onclick: () => { s.apps.push(newApp()); appPage(); } }, icon('plus'), 'Add another app')),
     h('div', { className: 'card' }, h('div', { className: 'fields' }, h('span', {}, 'Test backend'), bind(s, 'backend', { placeholder: 'https://staging.example.com', 'aria-label': 'Test backend' }),
-      h('p', { className: 'help' }, 'Optional. Online, or on this Mac such as http://localhost:3000. Every phone then reaches it through its own IP address.'))),
+      h('p', { className: 'help' }, `Optional. Online, or on ${theMac()} such as http://localhost:3000. Every phone then reaches it through its own IP address.`))),
     h('p', { className: 'soft', style: 'margin:0' }, 'Fill in only what you have. The iPhone app has to be built for a simulator: apps from the App Store don\u2019t run there, which is Apple\u2019s rule.'));
 }
 

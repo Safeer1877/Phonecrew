@@ -32,9 +32,9 @@ type tab struct {
 	session  string   // of that one
 	agent    string
 	place    *Place
-	shift    bool                 // held down
-	watchers map[chan []byte]bool // who gets moving pictures
-	switched chan struct{}        // closed when another page came on the screen
+	shift    bool                // held down
+	watchers map[chan []byte]int // who gets moving pictures, and how good ones, see looksOf
+	switched chan struct{}       // closed when another page came on the screen
 }
 
 type answer struct {
@@ -51,7 +51,7 @@ func openTab(ctx context.Context, endpoint, home string) (*tab, error) {
 		return nil, err
 	}
 	ws.SetReadLimit(64 << 20) // pictures come this way
-	t := &tab{ws: ws, home: home, ended: make(chan struct{}), waiting: map[int]chan answer{}, watchers: map[chan []byte]bool{}, switched: make(chan struct{})}
+	t := &tab{ws: ws, home: home, ended: make(chan struct{}), waiting: map[int]chan answer{}, watchers: map[chan []byte]int{}, switched: make(chan struct{})}
 	go t.listen()
 	var v struct{ Product string }
 	err = t.browser(ctx, "Browser.getVersion", nil, &v)
@@ -310,16 +310,27 @@ func (t *tab) show(ctx context.Context, target string) error {
 	return nil
 }
 
+// film starts the moving pictures, or starts them again, which sends the first
+// one at once. They are as good as the slowest watcher can take.
 func (t *tab) film(ctx context.Context) error {
-	return t.page(ctx, "Page.startScreencast", fields{"format": "jpeg", "quality": 80, "maxWidth": webWidth * webSharp, "maxHeight": webHeight * webSharp}, nil)
+	t.mu.Lock()
+	level := 0
+	for _, l := range t.watchers {
+		level = max(level, l)
+	}
+	t.mu.Unlock()
+	k := looksOf[level]
+	t.page(ctx, "Page.stopScreencast", nil, nil)
+	return t.page(ctx, "Page.startScreencast", fields{"format": "jpeg", "quality": k.quality,
+		"maxWidth": int(webWidth * webSharp * k.size), "maxHeight": int(webHeight * webSharp * k.size)}, nil)
 }
 
 // watch gives moving pictures, as JPEG files, until stop is called. Pictures
-// come only when something moves.
-func (t *tab) watch(ctx context.Context) (pictures <-chan []byte, stop func(), err error) {
+// come only when something moves. look changes how good they are.
+func (t *tab) watch(ctx context.Context) (pictures <-chan []byte, look func(level int) error, stop func(), err error) {
 	w := make(chan []byte, 1)
 	t.mu.Lock()
-	t.watchers[w] = true
+	t.watchers[w] = 0
 	t.mu.Unlock()
 	stop = sync.OnceFunc(func() {
 		t.mu.Lock()
@@ -332,12 +343,21 @@ func (t *tab) watch(ctx context.Context) (pictures <-chan []byte, stop func(), e
 			t.page(ctx, "Page.stopScreencast", nil, nil)
 		}
 	})
-	t.page(ctx, "Page.stopScreencast", nil, nil) // starting again sends the first picture at once
 	if err := t.film(ctx); err != nil {
 		stop()
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
-	return w, stop, nil
+	look = func(level int) error {
+		t.mu.Lock()
+		if _, watching := t.watchers[w]; !watching {
+			t.mu.Unlock()
+			return nil
+		}
+		t.watchers[w] = level
+		t.mu.Unlock()
+		return t.film(ctx)
+	}
+	return w, look, stop, nil
 }
 
 func (t *tab) open(ctx context.Context, link string) error {
