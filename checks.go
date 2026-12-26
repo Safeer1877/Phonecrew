@@ -25,8 +25,8 @@ type Check struct {
 
 var checks = []Check{
 	{"check:works", "Does it open", "Opens the app and watches it for a few seconds. Fails when it crashes, stays empty or shows an error page.", (*tester).works},
-	{"check:sign-in", "Sign in", "Opens the app and signs in with each phone's own login. Fails when the app doesn't let it in.", (*tester).signIn},
-	{"check:signed-in", "Still signed in", "Opens the app and makes sure that it doesn't ask for a login again.", (*tester).stillIn},
+	{"check:sign-in", "Sign in", "Opens the app and signs in with each phone’s own login. Fails when the app doesn’t let it in.", (*tester).signIn},
+	{"check:signed-in", "Still signed in", "Opens the app and makes sure that it doesn’t ask for a login again.", (*tester).stillIn},
 	{"check:explore", "Explore the app", "Signs in, then walks through the app by itself and takes a picture of every screen it finds. It leaves alone what sounds like sending, paying, deleting or signing out.", (*tester).explore},
 }
 
@@ -267,7 +267,7 @@ func (h *tester) enter(ctx context.Context) (needed bool, err error) {
 		return true, err
 	}
 	if !gone || refusals >= 8 {
-		return true, h.do(ctx, "The app lets it in", func(func(x, y float64)) error { return h.refused(ctx, "still on the sign-in screen after 30 seconds") })
+		return true, h.do(ctx, "Check the login", func(func(x, y float64)) error { return h.refused(ctx, "still on the sign-in screen after 30 seconds") })
 	}
 	return true, nil
 }
@@ -296,8 +296,46 @@ func (h *tester) fill(ctx context.Context, what string, field *device.Element) e
 				}
 			}
 		}
-		return h.sess.Type(ctx, text)
+		if err := h.sess.Type(ctx, text); err != nil {
+			return err
+		}
+		return h.typed(ctx, field, text)
 	})
+}
+
+// typed makes sure that a text got into its field. A phone that is very busy
+// can miss the tap on the field, and then the text goes nowhere.
+func (h *tester) typed(ctx context.Context, field *device.Element, text string) error {
+	for range 2 {
+		empty := false
+		if _, err := h.wait(ctx, 1500*time.Millisecond, func(t []device.Element) bool {
+			i := slices.IndexFunc(t, func(e device.Element) bool {
+				return isField(e) && abs(e.Frame.Y-field.Frame.Y) < .02 && abs(e.Frame.X-field.Frame.X) < .02
+			})
+			empty = i >= 0 && t[i].Value == field.Value && (t[i].Value == "" || t[i].Value == t[i].Label)
+			return !empty
+		}); err != nil {
+			return err
+		}
+		if !empty {
+			return nil
+		}
+		if err := h.pressOn(ctx, field); err != nil {
+			return err
+		}
+		if err := pause(ctx, time.Second); err != nil {
+			return err
+		}
+		for range []rune(text) { // in case it is there, and the field keeps that to itself
+			if err := h.key(ctx, "Backspace"); err != nil {
+				return nil
+			}
+		}
+		if err := h.sess.Type(ctx, text); err != nil {
+			return err
+		}
+	}
+	return nil // some fields never tell what is in them
 }
 
 // submit presses the button of a form, or Enter when it has none.

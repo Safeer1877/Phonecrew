@@ -22,6 +22,7 @@ type request struct {
 	// Of runs:
 	Pictures string `json:"pictures,omitempty"` // "end" for only one of how it ended, otherwise one before every step
 	Start    bool   `json:"start,omitempty"`    // switch on the phones that are off first
+	Stop     bool   `json:"stop,omitempty"`     // and switch those off again afterwards
 	By       string `json:"by,omitempty"`       // you, ai or clock
 	// Of locate:
 	Place string `json:"place,omitempty"`
@@ -38,6 +39,7 @@ type job struct {
 	cancel context.CancelFunc
 	began  int // where its part of the log begins
 	since  time.Time
+	run    string // the result it writes, if any
 	done   chan struct{}
 	err    error // set when done is closed
 }
@@ -67,7 +69,7 @@ func (s *Server) start(in request) (*job, error) {
 	if s.changing {
 		return nil, errChanging
 	}
-	phones, err := s.c.Select(strings.Join(in.Only, ","))
+	phones, err := s.c.Select(joined(in.Only))
 	if err != nil {
 		return nil, err
 	}
@@ -128,7 +130,7 @@ func (s *Server) do(ctx context.Context, j *job, f *Fleet) {
 }
 
 func (s *Server) describeJob(j *job) jobState {
-	out := jobState{ID: j.ID, Name: j.Name, News: s.log.latest(j.ID), Phones: []string{}, Began: j.since}
+	out := jobState{ID: j.ID, Name: j.Name, Run: j.run, News: s.log.latest(j.ID), Phones: []string{}, Began: j.since}
 	for _, p := range j.phones {
 		out.Phones = append(out.Phones, p.Name)
 	}
@@ -156,7 +158,7 @@ func (s *Server) plan(in request, phones []*Phone) (*job, error) {
 	}
 	j := &job{phones: phones}
 	play := func(name, routine, flow string) func(context.Context, *Fleet) error {
-		return func(ctx context.Context, f *Fleet) error { return s.play(ctx, f, in, name, phones, routine, flow) }
+		return func(ctx context.Context, f *Fleet) error { return s.play(ctx, f, j, in, name, phones, routine, flow) }
 	}
 	switch in.Action {
 	case "start":
@@ -176,10 +178,15 @@ func (s *Server) plan(in request, phones []*Phone) (*job, error) {
 	case "run":
 		switch {
 		case in.Routine != "":
+			if s.c.Scenarios[in.Routine] == nil {
+				return nil, fmt.Errorf("there is no routine called %s", in.Routine)
+			}
 			j.Name, j.work = "Running "+in.Routine+" on "+who, play(in.Routine, in.Routine, "")
 		case checkCalled(in.Script) != nil:
 			c := checkCalled(in.Script)
 			j.Name, j.work = c.Name+" on "+who, play(c.Name, "", c.ID)
+		case strings.HasPrefix(in.Script, checkPrefix):
+			return nil, fmt.Errorf("there is no check called %s", in.Script)
 		case in.Script != "":
 			if _, err := s.scripts.Read(in.Script); err != nil {
 				return nil, err
@@ -203,7 +210,7 @@ func (s *Server) plan(in request, phones []*Phone) (*job, error) {
 			if err := writeFile(file, []byte(text), 0o600); err != nil {
 				return err
 			}
-			return s.play(ctx, f, in, "Steps tried out", phones, "", file)
+			return s.play(ctx, f, j, in, "Steps tried out", phones, "", file)
 		}
 	case "locate":
 		at, err := readPlace(in.Place)
@@ -275,7 +282,7 @@ func (s *Server) stopRemoved(ctx context.Context, f *Fleet, erase bool) error {
 }
 
 // play runs scripts and writes down what came of it.
-func (s *Server) play(ctx context.Context, f *Fleet, in request, name string, phones []*Phone, routine, flow string) error {
+func (s *Server) play(ctx context.Context, f *Fleet, j *job, in request, name string, phones []*Phone, routine, flow string) error {
 	steps, err := f.plan(phones, routine, flow)
 	if err != nil {
 		return err
@@ -293,9 +300,13 @@ func (s *Server) play(ctx context.Context, f *Fleet, in request, name string, ph
 		return err
 	}
 	f.live = s.live
-	err = func() error {
+	s.mu.Lock()
+	j.run = f.rec.run.ID
+	s.mu.Unlock()
+	var woken []*Phone
+	err = func() (err error) {
 		if in.Start {
-			if err := s.wakeUp(ctx, f, phones); err != nil {
+			if woken, err = s.wakeUp(ctx, f, phones); err != nil {
 				return err
 			}
 		}
@@ -303,23 +314,27 @@ func (s *Server) play(ctx context.Context, f *Fleet, in request, name string, ph
 		defer done()
 		return f.Run(ctx, phones, routine, flow)
 	}()
-	return errors.Join(err, s.runs.end(f.rec, err))
+	err = errors.Join(err, s.runs.end(f.rec, err))
+	if in.Stop && len(woken) > 0 {
+		s.live.forget(woken)
+		err = errors.Join(err, f.Down(context.WithoutCancel(ctx), woken, false))
+	}
+	return err
 }
 
 // wakeUp starts the phones that are off, for a run that nobody watches.
-func (s *Server) wakeUp(ctx context.Context, f *Fleet, phones []*Phone) error {
-	var off []*Phone
+func (s *Server) wakeUp(ctx context.Context, f *Fleet, phones []*Phone) (off []*Phone, err error) {
 	for _, p := range phones {
 		if state, err := f.device(p).State(ctx, p); err != nil {
-			return err
+			return nil, err
 		} else if state == Off {
 			off = append(off, p)
 		}
 	}
 	if len(off) == 0 {
-		return nil
+		return nil, nil
 	}
-	err := f.Up(ctx, off, false)
+	err = f.Up(ctx, off, false)
 	s.refresh() // the live connections go only to phones that are known to be on
-	return err
+	return off, err
 }

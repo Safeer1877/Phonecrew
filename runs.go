@@ -89,6 +89,7 @@ type runs struct {
 
 	mu   sync.Mutex
 	open map[string]*recorder
+	last *RunLine
 }
 
 func (r *runs) begin(name, by string, again request, phones []*Phone) (*recorder, error) {
@@ -140,7 +141,7 @@ func (r *runs) end(rec *recorder, err error) error {
 		run.Result, run.Why = failed, err.Error()
 	}
 	data, merr := json.Marshal(run)
-	id := run.ID
+	id, line := run.ID, run.line()
 	rec.mu.Unlock()
 	if merr != nil {
 		return merr
@@ -148,6 +149,7 @@ func (r *runs) end(rec *recorder, err error) error {
 	err = writeFile(filepath.Join(rec.dir, "run.json"), data, 0o600)
 	r.mu.Lock()
 	delete(r.open, id)
+	r.last = line
 	r.mu.Unlock()
 	r.tidy()
 	r.changed()
@@ -219,13 +221,25 @@ func (r *runs) list() []RunLine {
 		if err != nil {
 			continue // Phonecrew was stopped in the middle of it
 		}
-		line := RunLine{ID: run.ID, Name: run.Name, By: run.By, Began: run.Began, Ended: run.Ended, Result: run.Result, Why: run.Why, Count: map[string]int{}}
-		for _, p := range run.Phones {
-			line.Count[p.Result]++
-		}
-		out = append(out, line)
+		out = append(out, *run.line())
 	}
 	return out
+}
+
+func (run *Run) line() *RunLine {
+	line := &RunLine{ID: run.ID, Name: run.Name, By: run.By, Began: run.Began, Ended: run.Ended, Result: run.Result, Why: run.Why, Count: map[string]int{}}
+	for _, p := range run.Phones {
+		line.Count[p.Result]++
+	}
+	return line
+}
+
+// newest is the result that came last, for the page to show at a glance. It is
+// remembered, because the page asks often.
+func (r *runs) newest() *RunLine {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.last
 }
 
 func (r *runs) delete(id string) error {
@@ -302,10 +316,7 @@ func (r *recorder) picture(phone string, screen []byte) (name string, number int
 	draw.ApproxBiLinear.Scale(small, small.Bounds(), full, b, draw.Src, nil)
 	shape := newOutline(small)
 	r.mu.Lock()
-	if number = 1 + slices.IndexFunc(r.screens, shape.same); number == 0 {
-		r.screens = append(r.screens, shape)
-		number = len(r.screens)
-	}
+	number = r.screenOf(phone, shape)
 	r.number++
 	name = fmt.Sprintf("%s-%03d.jpg", phone, r.number)
 	r.mu.Unlock()
@@ -340,8 +351,8 @@ func newOutline(img image.Image) *outline {
 	return o
 }
 
-// same tells whether two pictures show the same screen, maybe with other words.
-func (o *outline) same(on *outline) bool {
+// like tells how much of two pictures is the same, in percent.
+func (o *outline) like(on *outline) int {
 	both, either := 0, 0
 	for i := range o {
 		if o[i] && on[i] {
@@ -351,7 +362,36 @@ func (o *outline) same(on *outline) bool {
 			either++
 		}
 	}
-	return both*100 >= either*60
+	if either == 0 {
+		return 100
+	}
+	return both * 100 / either
+}
+
+// typingRE finds the steps that fill in a screen and don't leave it.
+var typingRE = regexp.MustCompile(`^(Type |Clear the field|Hide the keyboard|inputText|eraseText|hideKeyboard)`)
+
+// screenOf gives a picture the number of the screen it shows, maybe with other
+// words on it. A form that was just filled in is still the same screen, although
+// there may be a keyboard over it now.
+func (r *recorder) screenOf(phone string, shape *outline) int {
+	if i := slices.IndexFunc(r.run.Phones, func(p *RunPhone) bool { return p.Name == phone }); i >= 0 {
+		steps := r.run.Phones[i].Steps
+		if n := len(steps); n > 0 && steps[n-1].Screen > 0 && typingRE.MatchString(steps[n-1].What) && shape.like(r.screens[steps[n-1].Screen-1]) >= 20 {
+			return steps[n-1].Screen
+		}
+	}
+	best, number := 60, 0
+	for i, o := range r.screens {
+		if like := shape.like(o); like >= best && (number == 0 || like > best) {
+			best, number = like, i+1
+		}
+	}
+	if number == 0 {
+		r.screens = append(r.screens, shape)
+		number = len(r.screens)
+	}
+	return number
 }
 
 func (r *recorder) last(phone string, screen []byte) {

@@ -17,8 +17,9 @@ import (
 )
 
 const mcpGuide = `These tools control a fleet of simulated phones for testing apps. Each phone has a group, a role, its own login and its own IP address.
-Start with list_phones. To use a phone by hand: read_screen, then tap or type_text, then read_screen again. Use type_login for usernames and passwords; you never see them.
-To do the same on many phones, or again later, save the steps with save_script and play them with run_script. Work on many phones takes minutes: when a tool answers "still working", call get_progress.`
+Start with list_phones. For a quick test of all roles, use run_script with a ready-made check: check:sign-in signs in on every phone with its own login, check:works tells whether the app opens and stays open, check:signed-in whether it still knows the user, check:explore walks through the app by itself.
+To use a phone by hand: read_screen, then tap or type_text, then read_screen again, or wait_for a text. Use type_login for usernames and passwords; you never see them.
+To do the same on many phones, or again later, save the steps with save_script and play them with run_script. Work on many phones takes minutes: when a tool answers "still working", call get_progress. get_result tells what every phone did, step by step.`
 
 // mcpWait is how long a tool call may take before it answers "still working".
 // AI apps give up on calls that take much longer.
@@ -56,12 +57,35 @@ type (
 	}
 	runIn struct {
 		Phones  []string `json:"phones,omitempty" jsonschema:"names of phones or groups; leave out for all phones"`
-		Script  string   `json:"script,omitempty" jsonschema:"a script from list_phones; leave out to play each group's own script"`
+		Script  string   `json:"script,omitempty" jsonschema:"a script or check from list_phones, such as check:sign-in; leave out to play each group's own script"`
 		Routine string   `json:"routine,omitempty" jsonschema:"or a routine from list_phones: several scripts in order"`
+		Start   bool     `json:"start,omitempty" jsonschema:"switch on phones that are off first"`
+	}
+	linkIn struct {
+		Phones []string `json:"phones,omitempty" jsonschema:"names of phones or groups; leave out for all phones"`
+		Link   string   `json:"link" jsonschema:"a web address, or a link that your app opens"`
+	}
+	waitIn struct {
+		Phone   string `json:"phone" jsonschema:"name of one phone"`
+		Text    string `json:"text" jsonschema:"what has to come up on the screen"`
+		Seconds int    `json:"seconds,omitempty" jsonschema:"how long to wait at most, 15 unless you say so, 40 at most"`
+	}
+	resultIn struct {
+		ID    string `json:"id,omitempty" jsonschema:"a result from an earlier answer; leave out for the newest one"`
+		Phone string `json:"phone,omitempty" jsonschema:"only this phone, with every step it did"`
+	}
+	netIn struct {
+		Phones []string `json:"phones,omitempty" jsonschema:"names of phones or groups; leave out for all phones"`
+		State  string   `json:"state" jsonschema:"normal, slow or offline"`
+	}
+	placeIn struct {
+		Phones []string `json:"phones,omitempty" jsonschema:"names of phones or groups; leave out for all phones"`
+		Lat    float64  `json:"latitude" jsonschema:"from -90 to 90"`
+		Lon    float64  `json:"longitude" jsonschema:"from -180 to 180"`
 	}
 	stepIn struct {
-		Do   string `json:"do" jsonschema:"open, open-fresh (signed out), tap, type, username, password, see, not-see, find (scroll to), clear, back, hide-keys, photo or link"`
-		Text string `json:"text,omitempty" jsonschema:"needed for tap, type, see, not-see, find, photo and link"`
+		Do   string `json:"do" jsonschema:"open, open-fresh (signed out), tap, type, username, password, see, not-see, find (scroll to), clear, enter, back, hide-keys, photo, link or spot"`
+		Text string `json:"text,omitempty" jsonschema:"needed for tap, type, see, not-see, find, photo, link and spot, which is a place such as 50%,30%"`
 	}
 	saveIn struct {
 		Name      string   `json:"name" jsonschema:"letters, numbers, spaces and dashes"`
@@ -90,16 +114,28 @@ func (s *Server) mcpServer() *mcp.Server {
 		func(ctx context.Context, in phonesIn) (string, error) {
 			return s.work(ctx, request{Action: "start", Only: in.Phones})
 		})
-	tool(srv, "stop_phones", "Switch phones off. Android phones with Google services forget everything when they go off.", removes,
+	tool(srv, "stop_phones", "Switch phones off. They keep their apps and sign-ins, unless the setup says that Android phones start clean every time.", removes,
 		func(ctx context.Context, in phonesIn) (string, error) {
 			return s.work(ctx, request{Action: "stop", Only: in.Phones})
 		})
-	tool(srv, "run_script", "Play a script or a routine on phones and wait for the result.", changes,
+	tool(srv, "run_script", "Play a script, a ready-made check or a routine on phones, and wait for the result of each phone.", changes,
 		func(ctx context.Context, in runIn) (string, error) {
-			return s.work(ctx, request{Action: "run", Only: in.Phones, Script: in.Script, Routine: in.Routine})
+			return s.work(ctx, request{Action: "run", Only: in.Phones, Script: in.Script, Routine: in.Routine, Start: in.Start, By: "ai"})
 		})
 	tool(srv, "get_progress", "Wait for the work that was started last and tell what happened.", looks,
 		func(ctx context.Context, _ noInput) (string, error) { return s.progress(ctx) })
+	tool(srv, "get_result", "Tell what every phone did in a run, and why some failed. With a phone, every step it did.", looks,
+		func(_ context.Context, in resultIn) (string, error) { return s.result(in) })
+	tool(srv, "open_link", "Open a web address or a link of your app on phones.", changes,
+		func(ctx context.Context, in linkIn) (string, error) {
+			return s.work(ctx, request{Action: "open", Only: in.Phones, Link: in.Link})
+		})
+	tool(srv, "set_network", "Make the way to the backend slow or cut it off, to see how the app copes. Set it back to normal afterwards.", changes,
+		func(_ context.Context, in netIn) (string, error) { return "Set.", s.setNetwork(in.Phones, in.State) })
+	tool(srv, "set_place", "Tell phones where they are on the map. They keep it, also after a restart.", changes,
+		func(ctx context.Context, in placeIn) (string, error) {
+			return s.work(ctx, request{Action: "locate", Only: in.Phones, Place: Place{in.Lat, in.Lon}.String()})
+		})
 	tool(srv, "cancel_work", "Stop everything that is going on now: scripts, and the starting of phones.", changes,
 		func(context.Context, noInput) (string, error) { s.cancel(0); return "Stopping.", nil })
 
@@ -108,6 +144,7 @@ func (s *Server) mcpServer() *mcp.Server {
 			elements, err := s.live.read(ctx, in.Phone)
 			return describeScreen(elements), err
 		})
+	tool(srv, "wait_for", "Wait until a text comes up on a phone's screen.", looks, s.waitFor)
 	mcp.AddTool(srv, &mcp.Tool{Name: "see_screen", Description: "See a phone's screen as a picture. read_screen is quicker for finding what to tap.", Annotations: looks},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in phoneIn) (*mcp.CallToolResult, any, error) {
 			picture, err := s.picture(ctx, in.Phone)
@@ -189,10 +226,16 @@ func (s *Server) describe() string {
 	var b strings.Builder
 	for _, p := range st.Phones {
 		fmt.Fprintf(&b, "%s: %s, group %s, role %s, IP %s, %s", p.Name, cmp.Or(p.State, "state unknown"), p.Group, p.Role, p.IP, p.Platform)
+		if p.Network != netNormal {
+			fmt.Fprintf(&b, ", network %s", p.Network)
+		}
 		if p.Note != "" {
 			fmt.Fprintf(&b, " (last: %s)", p.Note)
 		}
 		b.WriteByte('\n')
+	}
+	for _, c := range st.Checks {
+		fmt.Fprintf(&b, "%s: %s\n", c.ID, c.About)
 	}
 	fmt.Fprintf(&b, "Scripts: %s\nRoutines: %s\n", listOr(st.Scripts, "none"), listOr(st.Routines, "none"))
 	for _, j := range st.Jobs {
@@ -239,10 +282,84 @@ func (s *Server) await(ctx context.Context, t *job) (string, error) {
 		return t.Name + ": still working. Call get_progress to wait for the result.\n" + s.log.of(t.ID, t.began), nil
 	}
 	text := s.log.of(t.ID, t.began)
+	if t.run != "" {
+		if told, err := s.result(resultIn{ID: t.run}); err == nil {
+			return told, nil // a phone that fails is a result, not a mistake of the caller
+		}
+	}
 	if t.err != nil {
 		return "", fmt.Errorf("%s did not work: %w\n%s", t.Name, t.err, text)
 	}
 	return t.Name + ": done.\n" + text, nil
+}
+
+// result tells a run in words.
+func (s *Server) result(in resultIn) (string, error) {
+	if in.ID == "" {
+		last := s.runs.newest()
+		if last == nil {
+			return "", errors.New("nothing has been run yet")
+		}
+		in.ID = last.ID
+	}
+	run, err := s.runs.get(in.ID)
+	if err != nil {
+		return "", err
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s: %s", run.Name, run.Result)
+	if run.Why != "" {
+		fmt.Fprintf(&b, " (%s)", run.Why)
+	}
+	fmt.Fprintf(&b, "\nResult %s, from %s. Pictures of every step: %s, under Results.\n", run.ID, run.Began.Format("2 January 15:04"), s.url())
+	found := in.Phone == ""
+	for _, p := range run.Phones {
+		if in.Phone != "" && p.Name != in.Phone {
+			continue
+		}
+		found = true
+		fmt.Fprintf(&b, "%s (%s): %s in %.0f s", p.Name, p.Role, p.Result, p.Seconds)
+		if p.Why != "" {
+			fmt.Fprintf(&b, ". %s", p.Why)
+		}
+		b.WriteByte('\n')
+		if in.Phone == "" {
+			continue
+		}
+		for i, step := range p.Steps {
+			fmt.Fprintf(&b, "  %d. %s: %s in %.1f s", i+1, step.What, step.Result, step.Seconds)
+			if step.Why != "" {
+				fmt.Fprintf(&b, ". %s", step.Why)
+			}
+			b.WriteByte('\n')
+		}
+	}
+	if !found {
+		return "", fmt.Errorf("%s was not part of this run", in.Phone)
+	}
+	return b.String(), nil
+}
+
+func (s *Server) waitFor(ctx context.Context, in waitIn) (string, error) {
+	if in.Text == "" {
+		return "", errors.New("say which text to wait for")
+	}
+	limit := time.Duration(min(40, cmp.Or(max(0, in.Seconds), 15))) * time.Second
+	for began := time.Now(); ; {
+		elements, err := s.live.read(ctx, in.Phone)
+		if err != nil {
+			return "", err
+		}
+		if e := findElement(elements, in.Text); e != nil && onScreen(e.Frame) {
+			return fmt.Sprintf("It is there after %.1f s.", time.Since(began).Seconds()), nil
+		}
+		if time.Since(began) > limit {
+			return "", fmt.Errorf("%q did not come up in %s. On the screen:\n%s", in.Text, limit, describeScreen(elements))
+		}
+		if err := pause(ctx, 400*time.Millisecond); err != nil {
+			return "", err
+		}
+	}
 }
 
 func (s *Server) picture(ctx context.Context, phone string) ([]byte, error) {

@@ -518,7 +518,9 @@ func TestAIApps(t *testing.T) {
 	want("save_script", map[string]any{"name": "look.yaml", "steps": steps}, "Saved", false)
 	want("save_script", map[string]any{"name": "look.yaml", "steps": steps}, "already a script", true)
 	d.s.live.readAt = map[string]time.Time{} // don't wait for the screen reader
-	want("run_script", map[string]any{"phones": []string{"bosses"}, "script": "look"}, "done", false)
+	want("run_script", map[string]any{"phones": []string{"bosses"}, "script": "look"}, "bosses-1 (bosses): passed", false)
+	want("get_result", map[string]any{"phone": "bosses-1"}, "look: passed", false)
+	want("get_result", map[string]any{"phone": "nobody"}, "nobody was not part of this run", true)
 	want("read_script", map[string]any{"name": "lok"}, "there is no script called lok", true)
 
 	d.must(d.s.scripts.Save("hang.yaml", "appId: x\n---\n- back\n"))
@@ -527,7 +529,16 @@ func TestAIApps(t *testing.T) {
 	want("run_script", map[string]any{"phones": []string{"bosses"}, "script": "hang.yaml"}, "still working", false)
 	want("cancel_work", nil, "Stopping", false)
 	mcpWait = wait
-	want("get_progress", nil, "did not work", true)
+	want("get_progress", nil, "hang: stopped", false)
+	want("list_phones", nil, "check:sign-in: Opens the app and signs in", false)
+	want("run_script", map[string]any{"phones": []string{"bosses"}, "script": "check:nothing"}, "there is no check called", true)
+	want("wait_for", map[string]any{"phone": "bosses-1", "text": "Clock in"}, "It is there", false)
+	want("wait_for", map[string]any{"phone": "bosses-1", "text": "Fly", "seconds": -5}, "did not come up", true)
+	want("set_network", map[string]any{"state": "offline"}, "Set.", false)
+	want("list_phones", nil, "network offline", false)
+	want("set_network", map[string]any{"state": "wet"}, "normal, slow or offline", true)
+	want("set_place", map[string]any{"phones": []string{"guards"}, "latitude": 91, "longitude": 0}, "a place is a latitude", true)
+	want("open_link", map[string]any{"phones": []string{"bosses"}, "link": "example.com"}, "Opening a link on bosses: done.", false)
 
 	tools, err := ai.ListTools(ctx, nil)
 	d.must(err)

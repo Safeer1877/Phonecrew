@@ -162,6 +162,7 @@ func (l *Live) scripting(phones []*Phone) (done func()) {
 	}
 }
 
+// free waits until Android's screen reader may be somebody else's.
 func (l *Live) free(ctx context.Context, p *Phone) error {
 	if p.Platform != "android" {
 		return nil

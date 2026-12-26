@@ -130,3 +130,6 @@ func (n *news) now() (int64, <-chan struct{}) {
 	defer n.mu.Unlock()
 	return n.version, n.next
 }
+
+// joined writes names the way Select reads them.
+func joined(names []string) string { return strings.Join(names, ",") }

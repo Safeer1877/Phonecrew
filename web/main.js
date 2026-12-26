@@ -5,7 +5,10 @@ import { state, api, isOn, onNews, refresh, follow, leave } from './store.js';
 import { closePhone, checkPanel, onPanel, opened } from './panel.js';
 import { phonesPage, updatePhones, choose, chosen } from './phones.js';
 import { load, teamPage, appPage } from './setup.js';
-import { scriptsPage, openScript } from './scripts.js';
+import { testsPage, updateTests, openScript, openTimes } from './tests.js';
+import { resultsPage, updateResults, showResult } from './results.js';
+import { settingsPage } from './settings.js';
+import { foldSide, folded, onLook } from './look.js';
 import { activityPage, updateActivity, unseen, sawAll } from './activity.js';
 import { speedPage, updateSpeed } from './speed.js';
 import { connectPage } from './connect.js';
@@ -16,18 +19,19 @@ import { find } from './finder.js';
 // In the order of a day: use the phones, give them jobs, see what happened. Then
 // what changes now and then, and what is done once.
 const TABS = {
-  phones: ['Phones', 'phones'], scripts: ['Scripts', 'scripts'], activity: ['Activity', 'activity'],
-  team: ['Team', 'team'], app: ['App', 'app'], speed: ['Speed test', 'speed'], ai: ['Connect AI', 'ai'],
+  phones: ['Phones', 'phones'], tests: ['Tests', 'scripts'], results: ['Results', 'results'], activity: ['Activity', 'activity'],
+  team: ['Team', 'team'], app: ['App', 'app'], speed: ['Speed test', 'speed'], ai: ['Connect AI', 'ai'], settings: ['Settings', 'settings'],
 };
 const FIRST_OF_PART = ['team', 'speed'];
 let tab = 'phones';
 
-function go(name, how) {
+export function go(name, how) {
   tab = name;
   $('main').className = '';
   $('main').scrollTop = 0;
   const pages = { phones: () => state.ready ? phonesPage(go) : welcomePage(), activity: activityPage, speed: speedPage, ai: connectPage,
-    team: () => load().then(() => teamPage(how)), app: () => load().then(appPage), scripts: () => load().then(() => how?.add ? openScript() : scriptsPage()) };
+    team: () => load().then(() => teamPage(how)), app: () => load().then(appPage), settings: () => load().catch(() => {}).then(settingsPage),
+    tests: () => load().then(() => how?.steps ? openScript(null, how.steps) : how?.add ? openScript() : how?.times ? openTimes() : testsPage()), results: () => how?.id ? showResult(how.id) : resultsPage() };
   Promise.resolve(pages[name]()).catch(e => $('main').replaceChildren(h('p', {}, e.message)));
   drawSide();
 }
@@ -36,13 +40,16 @@ let sideShape = '';
 function drawSide() {
   if (tab === 'activity') sawAll();
   const on = state.phones.filter(isOn).length, bad = unseen(), marks = { phones: on ? String(on) : '', activity: bad ? String(bad) : '' };
+  if (tab === 'results') sessionStorage.setItem('result', state.latest?.id ?? '');
+  const failed = state.latest?.count.failed, fresh = state.latest && sessionStorage.getItem('result') !== state.latest.id;
+  if (failed && fresh) marks.results = String(failed);
   const next = JSON.stringify([tab, marks, state.ready]);
   if (next === sideShape) return;
   sideShape = next;
   $('nav').replaceChildren(...Object.entries(TABS).flatMap(([k, [text, sign]]) => [
     FIRST_OF_PART.includes(k) && h('hr'),
-    h('button', { type: 'button', title: text, 'aria-current': k === tab ? 'page' : 'false', disabled: !state.ready && k !== 'phones' && k !== 'app', onclick: () => go(k) }, icon(sign), h('span', {}, text),
-      marks[k] && h('small', { className: k === 'activity' ? 'bad' : '', title: k === 'activity' ? many(bad, 'new problem') : many(on, 'phone') + ' on' }, marks[k])),
+    h('button', { type: 'button', title: text, 'aria-current': k === tab ? 'page' : 'false', disabled: !state.ready && !['phones', 'app', 'settings'].includes(k), onclick: () => go(k) }, icon(sign), h('span', {}, text),
+      marks[k] && h('small', { className: k === 'phones' ? '' : 'bad', title: { phones: many(on, 'phone') + ' on', results: many(failed, 'phone') + ' failed', activity: many(bad, 'new problem') }[k] }, marks[k])),
   ]).filter(Boolean));
 }
 
@@ -61,11 +68,21 @@ function update() {
   updatePhones(go);
   if (tab === 'activity') updateActivity();
   if (tab === 'speed') updateSpeed();
+  if (tab === 'results') updateResults();
+  if (tab === 'tests') updateTests();
   drawSide();
   if (tab === 'phones' && state.ready) tourOnce();
 }
 onNews(update);
 onPanel(() => updatePhones(go));
+onLook(() => updatePhones(go));
+addEventListener('go', e => go(e.detail.name, e.detail.how)); // for pages that lead to another one
+
+const drawFold = () => { const text = folded() ? 'Wider side bar' : 'Narrow side bar'; $('#fold').title = text + ' (\u2318B)'; $('#fold').setAttribute('aria-label', text); };
+$('#fold').append(icon('fold'));
+$('#fold').addEventListener('click', foldSide);
+onLook(drawFold);
+drawFold();
 
 $('#find').append(icon('find'), h('span', {}, 'Find anything'), h('span', { className: 'gap' }), h('kbd', {}, '\u2318K'));
 $('#find').addEventListener('click', () => find(go, TABS));
@@ -82,6 +99,7 @@ $('#quit').addEventListener('click', act(async () => {
 document.addEventListener('keydown', e => {
   const typing = e.target.closest?.('input:not([type=checkbox]), select, textarea, dialog');
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); if (state.ready) find(go, TABS); return; }
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'b') { e.preventDefault(); foldSide(); return; }
   if (typing || document.querySelector('dialog[open], #tour') || tab !== 'phones') return;
   if (e.key === 'Escape') { if (chosen.size) choose([]); else if (opened) closePhone(); }
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'a') { e.preventDefault(); choose(state.phones.map(p => p.name)); }

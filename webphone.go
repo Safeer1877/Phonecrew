@@ -132,6 +132,10 @@ func (d *webDevice) Up(ctx context.Context, p *Phone) error {
 	args := []string{"--headless=new", "--remote-debugging-port=0", "--user-data-dir=" + dir, "--no-first-run", "--no-default-browser-check",
 		"--disable-extensions", "--disable-sync", "--disable-background-networking", "--disable-component-update", "--disable-default-apps", "--disable-features=Translate,MediaRouter,OptimizationHints,OptimizationGuideModelDownloading,CertificateTransparencyComponentUpdater,InterestFeedContentSuggestions", "--disable-domain-reliability", "--disable-client-side-phishing-detection", "--metrics-recording-only", "--no-pings",
 		"--password-store=basic", "--use-mock-keychain", "--mute-audio", "--hide-scrollbars", "--hide-crash-restore-bubble", fmt.Sprintf("--window-size=%d,%d", webWidth, webHeight)}
+	// The browser's own sharpness has to be that of the phone. Otherwise a picture
+	// that is taken while a page loads can leave it with the wrong one, and from
+	// then on every tap lands at half its place.
+	args = append(args, fmt.Sprintf("--force-device-scale-factor=%d", webSharp))
 	if p.Proxy != nil {
 		if p.Proxy.User != nil {
 			return errors.New("browser phones can't sign in to a proxy, use one without a password")

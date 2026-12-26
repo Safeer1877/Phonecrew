@@ -18,6 +18,7 @@ type Settings struct {
 	AVD      string           `json:"avd"`
 	OwnIDs   bool             `json:"ownIds"`            // Android: each phone gets its own ANDROID_ID
 	Sleep    int              `json:"sleepAfterMinutes"` // Android: 0 for never
+	Fresh    bool             `json:"fresh"`             // Android: start clean every time
 	Apps     []AppSetting     `json:"apps"`
 	Groups   []GroupSetting   `json:"groups"`
 	Routines []RoutineSetting `json:"routines"`
@@ -29,14 +30,16 @@ type AppSetting struct {
 	IOSPath     string `json:"iosPath"`
 	AndroidID   string `json:"androidId"`
 	AndroidPath string `json:"androidPath"`
+	Web         string `json:"web"` // the address for browser phones
 }
 
 type GroupSetting struct {
 	Name         string         `json:"name"`
 	Was          string         `json:"was"` // the name before this edit
 	Platform     string         `json:"platform"`
-	Google       bool           `json:"google"` // Android: Google services needed
-	Push         bool           `json:"push"`   // iPhone: keep push on
+	Google       bool           `json:"google"`   // Android: Google services needed
+	Push         bool           `json:"push"`     // iPhone: keep push on
+	Complete     bool           `json:"complete"` // iPhone: with all of Apple's services
 	Count        int            `json:"count"`
 	App          string         `json:"app"`
 	Script       string         `json:"script"`
@@ -64,14 +67,14 @@ const (
 
 // settingsOf shows a fleet file to the page.
 func settingsOf(raw *Config) Settings {
-	s := Settings{Backend: raw.Backend, Device: raw.IOS.Device, AVD: raw.Android.AVD, OwnIDs: raw.Android.OwnIDs,
+	s := Settings{Backend: raw.Backend, Device: raw.IOS.Device, AVD: raw.Android.AVD, OwnIDs: raw.Android.OwnIDs, Fresh: raw.Android.Fresh,
 		Apps: []AppSetting{}, Groups: []GroupSetting{}, Routines: []RoutineSetting{}}
 	s.Sleep = defaultSleep
 	if m := raw.Android.SleepAfterMinutes; m != nil {
 		s.Sleep = *m
 	}
 	for _, name := range sortedKeys(raw.Apps) {
-		a, app := raw.Apps[name], AppSetting{Name: name}
+		a, app := raw.Apps[name], AppSetting{Name: name, Web: raw.Apps[name].Web}
 		if a.IOS != nil {
 			app.IOSID, app.IOSPath = a.IOS.ID, a.IOS.Path
 		}
@@ -83,7 +86,7 @@ func settingsOf(raw *Config) Settings {
 	for _, g := range raw.Groups {
 		engine := g.Engine
 		setDefault(&engine, raw.Android.Engine)
-		out := GroupSetting{Name: g.Name, Was: g.Name, Platform: g.Platform, Push: g.Push,
+		out := GroupSetting{Name: g.Name, Was: g.Name, Platform: g.Platform, Push: g.Push, Complete: g.Complete,
 			Google: g.Platform == "android" && engine != "redroid", Count: g.Count, App: g.App,
 			Script: scriptName(g.Flow), ShareAccount: g.ShareAccount, AccountsFile: g.AccountsFile, Accounts: []LoginSetting{}}
 		for _, a := range g.Accounts {
@@ -121,7 +124,7 @@ func (s Settings) apply(raw *Config) error {
 	raw.Backend = strings.TrimSpace(s.Backend)
 	raw.IOS.Device = strings.TrimSpace(s.Device)
 	raw.Android.AVD, raw.Android.OwnIDs = strings.TrimSpace(s.AVD), s.OwnIDs
-	raw.Android.SleepAfterMinutes = &s.Sleep
+	raw.Android.SleepAfterMinutes, raw.Android.Fresh = &s.Sleep, s.Fresh
 
 	raw.Apps = map[string]App{}
 	for _, a := range s.Apps {
@@ -134,7 +137,7 @@ func (s Settings) apply(raw *Config) error {
 		if _, twice := raw.Apps[a.Name]; twice {
 			return fmt.Errorf("two apps are called %s", a.Name)
 		}
-		var app App
+		app := App{Web: strings.TrimSpace(a.Web)}
 		if a.IOSID != "" || a.IOSPath != "" {
 			app.IOS = &Build{ID: a.IOSID, Path: a.IOSPath}
 		}
@@ -153,7 +156,7 @@ func (s Settings) apply(raw *Config) error {
 		g := old[in.Was] // keeps settings the page doesn't show
 		g.Name, g.Platform, g.Count, g.App = in.Name, in.Platform, in.Count, in.App
 		g.Flow, g.ShareAccount = scriptPath(in.Script), in.ShareAccount
-		g.Engine, g.Push = "", in.Platform == "ios" && in.Push
+		g.Engine, g.Push, g.Complete = "", in.Platform == "ios" && in.Push, in.Platform == "ios" && in.Complete
 		if in.Platform == "android" {
 			g.Engine = "redroid"
 			if in.Google {

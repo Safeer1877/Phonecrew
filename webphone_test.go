@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -199,5 +200,40 @@ func TestBrowserPhones(t *testing.T) {
 	r.must(r.Down(ctx, r.c.phones, true))
 	if left, _ := os.ReadDir(d.home()); len(left) != 0 {
 		t.Errorf("left behind: %v", left)
+	}
+}
+
+// Pictures are taken all the time, also while a page loads. Taps have to land
+// where they were meant to all the same.
+func TestTapsLandWhilePicturesAreTaken(t *testing.T) {
+	r := newWebRig(t)
+	ctx := context.Background()
+	p := r.c.phones[0]
+	r.must(r.Up(ctx, r.c.phones[:1], true))
+	d := r.device(p).(*webDevice)
+	page, err := d.tab(ctx, p)
+	r.must(err)
+	for i := range 8 {
+		var pictures sync.WaitGroup
+		for k := range 3 {
+			pictures.Go(func() {
+				time.Sleep(time.Duration(k*25) * time.Millisecond)
+				if _, err := page.picture(ctx, "jpeg"); err != nil {
+					t.Error("no picture: ", err)
+				}
+			})
+		}
+		r.must(page.open(ctx, "about:blank"))
+		r.must(page.open(ctx, d.start(p)))
+		pictures.Wait()
+		r.must(page.run(ctx, `window.at = -1; addEventListener("touchstart", e => { at = e.changedTouches[0].clientX }, true)`, nil))
+		for _, phase := range []device.Phase{device.Down, device.Up} {
+			r.must(page.touch(ctx, device.Touch{Phase: phase, X: .5, Y: .3}))
+		}
+		var at float64
+		r.must(page.run(ctx, "at", &at))
+		if abs(at-webWidth/2) > 1.5 {
+			t.Fatalf("try %d: a tap at %d landed at %.0f", i+1, webWidth/2, at)
+		}
 	}
 }

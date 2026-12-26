@@ -5,12 +5,20 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Phonecrew</title>
 <link rel="icon" href="logo.svg">
+<script>
+// Before anything is drawn, so that no other colours flash up. See look.js.
+{
+  const theme = localStorage.getItem('theme'), root = document.documentElement.dataset;
+  root.theme = theme === 'light' || theme === 'dark' ? theme : matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  root.side = localStorage.getItem('side') ?? (innerWidth < 1080 ? 'narrow' : 'wide');
+}
+</script>
 <link rel="stylesheet" href="style.css">
 <script type="module" src="main.js"></script>
 </head>
 <body>
 <div id="side">
-  <div class="brand"><img src="logo.svg" alt="" width="30" height="30"><b>Phonecrew</b></div>
+  <div class="brand"><img src="logo.svg" alt="" width="30" height="30"><b>Phonecrew</b><button id="fold" class="plain square small"></button></div>
   <button id="find"></button>
   <nav aria-label="Pages"></nav>
   <div class="gap"></div>

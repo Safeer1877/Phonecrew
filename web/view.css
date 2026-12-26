@@ -1,0 +1,20 @@
+/* A browser phone, live. The colours are the page's own. */
+:root { --ground: #fff; --raise: #f1f2f4; --ink: #000; --soft: #5a6067; --line: #dfe1e4; }
+:root[data-theme=dark] { --ground: #000; --raise: #1a1b1d; --ink: #fff; --soft: #a0a5ab; --line: #2b2d30; }
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { display: flex; flex-direction: column; overflow: hidden; background: var(--ground); color: var(--ink); font: 13.5px/1.4 "Avenir Next", system-ui, sans-serif; user-select: none; -webkit-user-select: none; }
+#stage { flex: 1; min-height: 0; display: grid; place-items: center; padding: 14px 18px 8px; }
+#phone { position: relative; padding: 9px; border-radius: 46px; background: #000; box-shadow: 0 0 0 1.5px #55595f, 0 0 0 4px #17181a, 0 0 0 5px #3c3f44; outline: none; touch-action: none; cursor: pointer; }
+#phone:focus { box-shadow: 0 0 0 1.5px #55595f, 0 0 0 4px #17181a, 0 0 0 6px #ffcf00; }
+canvas { display: block; border-radius: 37px; background: #fff; }
+#veil { position: absolute; inset: 9px; display: grid; place-items: center; border-radius: 37px; background: #111214; color: #b9bdc2; text-align: center; padding: 20px; }
+#veil[hidden] { display: none; }
+#phone i { position: absolute; width: 34px; height: 34px; margin: -17px; border-radius: 50%; background: #00000038; box-shadow: 0 0 0 1.5px #ffffffb0; pointer-events: none; transition: opacity .2s, transform .2s; }
+#phone i.up { opacity: 0; transform: scale(1.5); }
+#keys { display: flex; justify-content: center; gap: 6px; padding: 6px 0 16px; }
+#keys button { width: 46px; height: 36px; display: grid; place-items: center; border: 1px solid var(--line); border-radius: 10px; background: none; color: var(--ink); cursor: pointer; }
+#keys button:hover { background: var(--raise); }
+#keys button:focus-visible { outline: 3px solid #2f7fd1; }
+svg { width: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+@media (prefers-reduced-motion: reduce) { #phone i { transition: none; } }

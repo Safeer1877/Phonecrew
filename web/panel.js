@@ -1,7 +1,8 @@
 // One phone, live, and the phones that do the same.
 
 import { $, h, button, icon, pick, many, toast } from './dom.js';
-import { state, api, isOn, phone } from './store.js';
+import { state, api, work, isOn, phone, to } from './store.js';
+import { dark, onLook } from './look.js';
 
 export let opened = null;
 let copying = [], back = null; // the crew to go back to after helping one phone
@@ -39,15 +40,49 @@ function draw(p) {
   $('#panel').replaceChildren(
     h('div', { className: 'bar' }, h('span', { className: 'title' }, p.name), h('span', { className: 'soft' }, p.login), h('span', { className: 'gap' }),
       h('button', { className: 'plain square', 'aria-label': 'Close ' + p.name, title: 'Close', onclick: closePhone }, icon('close'))),
+    h('div', { id: 'tape' }),
     h('div', { id: 'together' }),
     p.login ? h('div', { className: 'bar' }, button('Type username', () => api('type-login', { phone: p.name, field: 'username' })),
       button('Type password', () => api('type-login', { phone: p.name, field: 'password' })), h('span', { className: 'soft' }, 'Each phone types its own.')) : '',
-    h('iframe', { src: '/live/?device=' + encodeURIComponent(p.name), title: p.name + ' live', onload: e => {
-      // The viewer has its own list of phones. Hide it, so this panel always shows the phone it names.
-      e.target.contentDocument.head.append(h('style', {}, '.sbar { display: none !important; }'));
-    } }));
+    h('iframe', { src: (p.platform === 'web' ? '/view.html' : '/live/') + `?theme=${dark() ? 'dark' : 'light'}&device=` + encodeURIComponent(p.name), title: p.name + ' live', onload: dress }));
   $('#panel').hidden = false;
   shape = '';
+}
+
+// dress gives the viewer the colours of the page. The one for real phones is a
+// library's, with its own list of phones: that is hidden, so this panel always
+// shows the phone it names.
+function dress() {
+  const inside = $('#panel iframe')?.contentDocument;
+  if (!inside?.head) return;
+  inside.defaultView.postMessage({ theme: dark() ? 'dark' : 'light' }, location.origin);
+  inside.documentElement.classList.toggle('light', !dark());
+  if (!inside.querySelector('#dress')) inside.head.append(h('style', { id: 'dress' }, `.sbar { display: none !important; }
+    :root { --card: #000; --stage1: #000; --stage2: #000; --dockbg: #0d0e0f; --text: #fff; --t2: #c9cdd1; }
+    :root.light { --card: #fff; --stage1: #fff; --stage2: #fff; --dockbg: #fff; --text: #000; --t2: #33373b; }
+    .dock { box-shadow: 0 0 0 1px var(--sep-strong) !important; } .dev { box-shadow: 0 0 0 1.5px #55595f, 0 0 0 4px #17181a, 0 0 0 5px #3c3f44 !important; }`));
+}
+onLook(key => { if (key === 'theme') dress(); });
+
+/* ---------- Recording ---------- */
+
+let tapeShape = '';
+function drawTape() {
+  const box = $('#tape'), p = phone(opened);
+  if (!box || !p) return;
+  const next = opened + p.recorded;
+  if (next === tapeShape && box.children.length) return;
+  tapeShape = next;
+  box.replaceChildren(p.recorded ? h('div', { className: 'taping', role: 'status' }, h('i', {}), h('b', {}, 'Recording'), h('span', { className: 'soft' }, 'Take your time between taps.'), h('span', { className: 'gap' }),
+    button('Done', async () => {
+      const { steps } = await api('recorded', { phone: opened });
+      if (!steps.length) return toast('Nothing was done, so there is nothing to keep.');
+      to('tests', { steps });
+    }, { className: 'small main' })) :
+    h('div', { className: 'bar' }, button('Record a script', async () => {
+      await api('record', { phone: opened });
+      if (state.app) await work('launch', [opened]); // every phone can begin there too
+    }, { title: 'Do it once by hand. It becomes a script that every phone can play, each with its own login.' }), h('span', { className: 'soft' }, 'Do it once, then let all phones do it.')));
 }
 
 /* ---------- The phones that do the same ---------- */
@@ -58,6 +93,7 @@ export const behind = name => copies(name) && crew()?.behind[name] || '';
 
 let shape = '';
 function drawCrew() {
+  drawTape();
   const box = $('#together');
   if (!box) return;
   const rest = state.phones.filter(q => q.name !== opened && isOn(q)), groups = [...new Set(rest.map(q => q.group))];
@@ -71,7 +107,7 @@ function drawCrew() {
     ...(rest.length ? [['all', rest.length === 1 ? rest[0].name : `All ${rest.length} others`]] : []), ...(groups.length > 1 ? groups.map(g => ['g:' + g, 'All ' + g]) : [])];
   box.replaceChildren(...[
     rest.length > 0 && h('div', { className: 'bar' }, h('label', {}, 'Does the same', pick(now, who, v => { together(of[v] ?? copying); })),
-      copying.length > 0 && !late.length && h('span', { className: 'well' }, icon('tick'), copying.length === 1 ? 'With you' : `All ${copying.length} with you`)),
+      copying.length > 0 && !late.length && h('span', { className: 'with' }, icon('tick'), copying.length === 1 ? 'With you' : `All ${copying.length} with you`)),
     back && h('div', { className: 'bar' }, button(`Back to all ${back.length + 1} together`, () => openPhone(back[0], [...back.slice(1), opened]), { className: 'main' }), h('span', { className: 'soft' }, 'Now only this phone moves.')),
     late.length > 0 && h('div', { className: 'late', role: 'status' },
       h('div', {}, h('b', {}, late.length === 1 ? '1 phone is behind' : `${late.length} phones are behind`), h('span', { className: 'gap' }),

@@ -145,3 +145,14 @@ func nameToTap(v *view, x, y float64) string {
 func holds(r device.Rect, x, y float64) bool {
 	return x >= r.X && x <= r.X+r.W && y >= r.Y && y <= r.Y+r.H
 }
+
+// tapes tells which phones are being recorded.
+func (l *Live) tapes() map[string]bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	out := map[string]bool{}
+	for name, c := range l.crews {
+		out[name] = c.taped()
+	}
+	return out
+}

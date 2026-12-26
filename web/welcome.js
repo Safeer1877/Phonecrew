@@ -4,8 +4,11 @@
 import { $, h, act, button, counter } from './dom.js';
 import { api, work, refresh } from './store.js';
 
-const KINDS = { ios: 'iPhones', android: 'Android phones' };
-const wanted = { ios: 2, android: 2 };
+const KINDS = { ios: 'iPhones', android: 'Android phones', web: 'Browser phones' };
+const NAMES = { ios: 'iphones', android: 'androids', web: 'browsers' };
+const GET = { ios: 'Get Xcode', android: 'Get Android Studio', web: 'Get Chrome' };
+const wanted = { ios: 2, android: 2, web: 0 };
+let website = '';
 let ready = null;
 
 export async function welcomePage() {
@@ -24,22 +27,27 @@ export async function welcomePage() {
     kinds.replaceChildren(...Object.keys(KINDS).map(k => {
       const r = ready?.[k];
       return h('div', { className: 'kind' }, h('h2', {}, KINDS[k]),
-        r?.ok ? counter(wanted[k], { min: 0, max: k === 'ios' ? 20 : 16, what: KINDS[k], change: n => { wanted[k] = n; start.disabled = !total(); start.textContent = say(); line(stage); } }) :
-          r?.link ? h('a', { href: r.link, target: '_blank', rel: 'noreferrer' }, k === 'ios' ? 'Get Xcode' : 'Get Android Studio') : h('span', {}),
-        h('p', { className: 'soft' }, !r ? 'Checking this Mac\u2026' : r.ok ? (k === 'ios' ? r.device : 'Light copies of \u201c' + r.device + '\u201d from Android Studio') : r.do));
+        r?.ok ? counter(wanted[k], { min: 0, max: { ios: 20, android: 16, web: 30 }[k], what: KINDS[k], change: n => { wanted[k] = n; start.disabled = !total(); start.textContent = say(); line(stage); if (k === 'web') draw(); } }) :
+          r?.link ? h('a', { href: r.link, target: '_blank', rel: 'noreferrer' }, GET[k]) : h('span', {}),
+        h('p', { className: 'soft' }, !r ? 'Checking this Mac\u2026' : r.ok ? ({ ios: r.device, android: 'Light copies of \u201c' + r.device + '\u201d from Android Studio', web: 'Your website in small ' + r.device + ' windows. Not real phones, but the lightest.' })[k] : r.do),
+        k === 'web' && r?.ok && wanted.web > 0 && h('input', { value: website, placeholder: 'https://staging.example.com', 'aria-label': 'Address of your website', oninput: e => { website = e.target.value; } }));
     }));
     const say = () => total() === 1 ? 'Start 1 phone' : total() ? `Start ${total()} phones` : 'Start phones';
     const start = button(say(), async () => {
       const s = await api('settings');
-      s.device = ready.ios.device;
-      s.groups = can.filter(k => wanted[k]).map(k => ({ name: k === 'ios' ? 'iphones' : 'androids', platform: k, count: wanted[k], google: k === 'android' }));
+      if (ready.ios.ok) s.device = ready.ios.device;
+      if (can.includes('web') && wanted.web) {
+        if (!website.trim()) throw new Error('Type the address of your website for the browser phones.');
+        s.apps = [{ name: 'app', web: website.trim() }];
+      }
+      s.groups = can.filter(k => wanted[k]).map(k => ({ name: NAMES[k], platform: k, count: wanted[k], google: k === 'android', app: s.apps[0]?.name ?? '' }));
       await api('settings', s);
       await work('start');
       const land = () => refresh();
       if (document.startViewTransition) await document.startViewTransition(land).finished.catch(() => {}); else await land();
     }, { className: 'main go', disabled: !total() });
-    bar.replaceChildren(...[start, ready && can.length < 2 && h('button', { onclick: act(welcomePage) }, 'Check again')].filter(Boolean));
-    note.textContent = ready && !can.length ? 'The phones come from Apple and Google. Get one of these first, both are free.' :
+    bar.replaceChildren(...[start, ready && can.length < 3 && h('button', { onclick: act(welcomePage) }, 'Check again')].filter(Boolean));
+    note.textContent = ready && !can.length ? 'The phones come from Apple, Google and your browser. Get one of these first, all are free.' :
       'The first start takes a few minutes, because Phonecrew first prepares one light phone of each kind to copy. Later starts are much quicker.';
   }
 }

@@ -26,12 +26,13 @@ type Ready struct {
 type Welcome struct {
 	IPhone  Ready `json:"ios"`
 	Android Ready `json:"android"`
+	Web     Ready `json:"web"`
 }
 
 func readiness(ctx context.Context) Welcome {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	return Welcome{IPhone: iPhoneReady(ctx), Android: androidReady()}
+	return Welcome{IPhone: iPhoneReady(ctx), Android: androidReady(), Web: webReady()}
 }
 
 func iPhoneReady(ctx context.Context) Ready {
@@ -92,6 +93,14 @@ func bestIPhone(list string) (device string, models []string, do string) {
 		return "", nil, "In Xcode, open Settings, Components, and get an iOS version."
 	}
 	return device, models, ""
+}
+
+func webReady() Ready {
+	program := findBrowser()
+	if program == "" {
+		return Ready{Do: "Install Google Chrome, Microsoft Edge or Brave. It doesn't have to be your own browser.", Link: "https://www.google.com/chrome/"}
+	}
+	return Ready{OK: true, Device: filepath.Base(program)}
 }
 
 func androidReady() Ready {

@@ -15,6 +15,8 @@ export function h(tag, props, ...children) {
 }
 
 const SHAPES = {
+  results: 'M3 3.5h14v13H3zM6.5 10l2.5 2.5 4.5-5', settings: 'M3 6h8M15 6h2M3 14h2M9 14h8M13 6a2 2 0 1 0 0-.01M7 14a2 2 0 1 0 0-.01', fold: 'M3 4h14v12H3zM8 4v12', view: 'M3 5h14M3 10h14M3 15h14M7 3.5v3M13 8.5v3M9 13.5v3',
+  more: 'M4.5 10h.01M10 10h.01M15.5 10h.01', clock: 'M10 17.5a7.5 7.5 0 1 0 0-15 7.5 7.5 0 0 0 0 15zM10 5.8V10l3 2', record: 'M10 17a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM10 12.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5', download: 'M10 3v9M6 8.5l4 4 4-4M4 16.5h12',
   phones: 'M3 5.5h4v9H3zM13 5.5h4v9h-4zM7.5 2.5h5v15h-5z', scripts: 'M4 5h.01M4 10h.01M4 15h.01M8 5h9M8 10h9M8 15h6',
   activity: 'M2.5 10h3.2l2.3-6 4 12 2.3-6h3.2', team: 'M7.5 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM2 17c0-3 2.3-5 5.5-5s5.5 2 5.5 5M13.5 3.4a3 3 0 0 1 0 5.2M15.5 12.6c1.6.8 2.5 2.4 2.5 4.4',
   app: 'M3 3.5h6v6H3zM12 3.5h5v6h-5zM3 12.5h6v4H3zM12 12.5h5v4h-5z', speed: 'M3 15a7.5 7.5 0 1 1 14 0M10 12.5l3.2-4.2', ai: 'M4 4h12v9H9.5L6 16.5V13H4z',
@@ -32,12 +34,13 @@ export function icon(name) {
 }
 
 let toastTimer;
-export function toast(text) {
+// toast says something for a moment. With undo, there is a button to take it back.
+export function toast(text, undo) {
   const box = $('#toast');
-  box.textContent = text;
+  box.replaceChildren(...[h('span', {}, text), undo && h('button', { type: 'button', onclick: () => { box.hidden = true; act(undo)(); } }, 'Undo')].filter(Boolean));
   box.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { box.hidden = true; }, 3000 + text.length * 45);
+  toastTimer = setTimeout(() => { box.hidden = true; }, (undo ? 8000 : 3000) + text.length * 45);
 }
 
 // act runs something a button asked for and shows what went wrong, if anything.
@@ -75,13 +78,33 @@ export function counter(value, { min = 1, max = 50, what, disabled, small, chang
   return h('span', { className: 'count' }, less, n, more);
 }
 
+// menu opens a list beside the button that was pressed. fill gives what is in it,
+// and is asked again whenever something in it was changed.
+export function menu(from, label, fill) {
+  const open = document.querySelector('.menu');
+  if (open) { open.hidePopover(); if (open.from === from) return; }
+  if (performance.now() - (from.shut ?? -1e9) < 300) return; // the press that closed it was on its own button
+  const box = h('div', { className: 'menu', popover: 'auto', role: 'dialog', 'aria-label': label, ontoggle: e => { if (e.newState === 'closed') { box.remove(); from.shut = performance.now(); from.setAttribute('aria-expanded', 'false'); } } });
+  box.from = from;
+  const draw = () => box.replaceChildren(...[fill(draw, () => box.hidePopover())].flat(Infinity).filter(Boolean));
+  draw();
+  document.body.append(box);
+  box.showPopover();
+  from.setAttribute('aria-expanded', 'true');
+  const at = from.getBoundingClientRect(), size = box.getBoundingClientRect(), below = at.bottom + 6 + size.height < innerHeight;
+  box.style.left = Math.max(8, Math.min(at.left, innerWidth - size.width - 8)) + 'px';
+  if (below) box.style.top = at.bottom + 6 + 'px'; else box.style.bottom = innerHeight - at.top + 6 + 'px';
+  box.querySelector('button, input')?.focus({ focusVisible: false });
+}
+
 // ask shows a question. It gives the text, or true when there is no field, and
 // null when the person changed their mind.
-export function ask({ title, text, field, value = '', ok, risk }) {
+export function ask({ title, text, field, value = '', earlier = [], ok, risk }) {
   return new Promise(done => {
     const input = field && h('input', { value, placeholder: field, 'aria-label': title });
+    const before = earlier.length > 0 && h('div', { className: 'chips', style: 'margin-bottom:14px' }, earlier.map(t => h('button', { type: 'button', className: 'small', onclick: () => { input.value = t; input.focus(); } }, t)));
     const box = h('dialog', { onclose: () => { box.remove(); done(box.returnValue === 'ok' ? (input ? input.value.trim() : true) : null); } },
-      h('form', { method: 'dialog' }, h('h2', {}, title), text && h('p', { className: 'soft' }, text), input,
+      h('form', { method: 'dialog' }, h('h2', {}, title), text && h('p', { className: 'soft' }, text), input, before,
         h('div', { className: 'row' }, h('button', { value: '', type: 'button', className: 'plain', onclick: () => box.close('') }, 'Cancel'),
           h('button', { value: 'ok', className: risk ? 'risk' : 'main' }, ok))));
     document.body.append(box);

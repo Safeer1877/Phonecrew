@@ -19,11 +19,16 @@ import (
 type Relay struct {
 	servers []*http.Server
 	counts  map[string]*atomic.Int64
+	network *network
 	wg      sync.WaitGroup
 }
 
 func StartRelay(c *Config, phones []*Phone) (*Relay, error) {
-	r := &Relay{counts: map[string]*atomic.Int64{}}
+	return openRelay(c, phones, &network{state: map[string]string{}})
+}
+
+func openRelay(c *Config, phones []*Phone, n *network) (*Relay, error) {
+	r := &Relay{counts: map[string]*atomic.Int64{}, network: n}
 	if err := c.keepPorts(); err != nil {
 		return nil, err
 	}
@@ -38,7 +43,7 @@ func StartRelay(c *Config, phones []*Phone) (*Relay, error) {
 		}
 		count := &atomic.Int64{}
 		r.counts[p.Name] = count
-		srv := &http.Server{Handler: relayHandler(c, p, count), ReadHeaderTimeout: 30 * time.Second}
+		srv := &http.Server{Handler: relayHandler(c, p, count, n), ReadHeaderTimeout: 30 * time.Second}
 		r.servers = append(r.servers, srv)
 		r.wg.Add(1)
 		go func() {
@@ -78,7 +83,7 @@ type buffers struct{ pool sync.Pool }
 func (b *buffers) Get() []byte  { return b.pool.Get().(*[32 << 10]byte)[:] }
 func (b *buffers) Put(p []byte) { b.pool.Put((*[32 << 10]byte)(p)) }
 
-func relayHandler(c *Config, p *Phone, count *atomic.Int64) http.Handler {
+func relayHandler(c *Config, p *Phone, count *atomic.Int64, n *network) http.Handler {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.MaxIdleConnsPerHost = 32  // apps ask for many things at once, and new connections are slow
 	transport.DisableCompression = true // pass bodies on exactly as sent
@@ -127,7 +132,7 @@ func relayHandler(c *Config, p *Phone, count *atomic.Int64) http.Handler {
 			return
 		}
 		count.Add(1)
-		proxy.ServeHTTP(w, req)
+		n.through(p.Name, proxy, w, req)
 	})
 }
 

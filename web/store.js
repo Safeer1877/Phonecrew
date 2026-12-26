@@ -1,6 +1,6 @@
 // What the server knows, kept up to date.
 
-export let state = { version: 0, phones: [], scripts: [], routines: [], jobs: [], past: [], crews: [] };
+export let state = { version: 0, phones: [], scripts: [], routines: [], jobs: [], past: [], crews: [], checks: [], times: [], latest: null };
 
 export async function api(path, body, method, signal) {
   const r = await fetch('/api/' + path, body === undefined && !method ? { signal } :
@@ -18,7 +18,13 @@ export const work = (action, only, more) => api('do', { action, only: only ?? []
 export const isOn = p => p?.state === 'on' || p?.state === 'asleep'; // a phone that is asleep wakes when it is used
 export const phone = name => state.phones.find(p => p.name === name);
 export const jobOf = name => state.jobs.find(j => j.phones.includes(name));
-export const scriptLabel = s => s.replace(/\.yaml$/, '');
+export const checkOf = s => state.checks.find(c => c.id === s);
+export const scriptLabel = s => checkOf(s)?.name ?? s.replace(/\.yaml$/, '');
+// playable lists everything that phones can play, for a select.
+export const playable = () => [...state.checks.map(c => [c.id, c.name]), ...state.scripts.map(s => [s, scriptLabel(s)])];
+
+// to leads to another page.
+export const to = (name, how) => dispatchEvent(new CustomEvent('go', { detail: { name, how } }));
 
 const listeners = [];
 export const onNews = fn => { listeners.push(fn); };

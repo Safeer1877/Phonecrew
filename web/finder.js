@@ -2,7 +2,8 @@
 // can do, without knowing where it is.
 
 import { h, icon, act } from './dom.js';
-import { state, work, isOn, phone, scriptLabel } from './store.js';
+import { state, work, isOn, phone, playable } from './store.js';
+import { foldSide, look, setLook } from './look.js';
 import { openPhone } from './panel.js';
 import { choose, whom } from './phones.js';
 import { tour } from './tour.js';
@@ -19,10 +20,13 @@ export function find(go, tabs) {
       ...(on.length ? [['phones', 'Control ' + who + (on.length > 1 ? ' together' : ''), '', () => openPhone(on[0], on.slice(1))]] : []),
       ...groups.map(g => ['team', 'Choose ' + g, 'group', () => { go('phones'); choose(state.phones.filter(p => p.group === g).map(p => p.name)); }]),
       ...state.phones.filter(isOn).map(p => ['phones', 'Open ' + p.name, p.login || p.role, () => { go('phones'); openPhone(p.name); }]),
-      ...(on.length ? [...state.scripts.map(s => ['scripts', `Play ${scriptLabel(s)} on ${who}`, 'script', () => work('run', some, { script: s })]),
-        ...state.routines.map(r => ['scripts', 'Play ' + r, 'routine', () => work('run', [], { routine: r })])] : []),
+      ...(on.length ? [...playable().map(([s, text]) => ['play', `Run ${text} on ${who}`, s.startsWith('check:') ? 'ready-made' : 'script', () => work('run', some, { script: s })]),
+        ...state.routines.map(r => ['play', 'Run ' + r, 'routine', () => work('run', [], { routine: r })])] : []),
+      ['scripts', 'Write a new script', '', () => go('tests', { add: true })], ['clock', 'Run something every day', '', () => go('tests', { times: true })],
       ['find', 'Show me around', '', () => { go('phones'); tour(); }],
     ] : []),
+    ...['light', 'dark', 'system'].filter(t => t !== look('theme')).map(t => ['settings', { light: 'White theme', dark: 'Black theme', system: 'Theme of the Mac' }[t], '', () => setLook('theme', t)]),
+    ['fold', 'Fold or unfold the side bar', '\u2318B', foldSide],
   ];
   let hits = [], at = 0;
   const input = h('input', { placeholder: 'What do you want to do?', 'aria-label': 'Find anything', role: 'combobox', 'aria-expanded': 'true', 'aria-controls': 'hits', oninput: () => { at = 0; draw(); }, onkeydown: e => {

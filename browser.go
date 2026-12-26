@@ -32,7 +32,7 @@ type tab struct {
 	session  string   // of that one
 	agent    string
 	place    *Place
-	shift    bool // held down
+	shift    bool                 // held down
 	watchers map[chan []byte]bool // who gets moving pictures
 	switched chan struct{}        // closed when another page came on the screen
 }
@@ -389,11 +389,22 @@ func (t *tab) picture(ctx context.Context, format string) ([]byte, error) {
 	if format == "jpeg" {
 		params["quality"] = 85
 	}
+	// It takes some 50 ms. But when the page changes at that moment, the browser
+	// refuses, or never answers at all. The next try then works.
 	var r struct{ Data string }
-	if err := t.page(ctx, "Page.captureScreenshot", params, &r); err != nil {
-		return nil, err
+	var err error
+	for _, patience := range []time.Duration{2 * time.Second, 5 * time.Second, 15 * time.Second} {
+		once, cancel := context.WithTimeout(ctx, patience)
+		err = t.page(once, "Page.captureScreenshot", params, &r)
+		cancel()
+		if err == nil {
+			return base64.StdEncoding.DecodeString(r.Data)
+		}
+		if err := pause(ctx, 100*time.Millisecond); err != nil {
+			return nil, err
+		}
 	}
-	return base64.StdEncoding.DecodeString(r.Data)
+	return nil, err
 }
 
 func (t *tab) back(ctx context.Context) error {
@@ -516,7 +527,25 @@ func (w *webSession) Press(ctx context.Context, b device.Button) error {
 	}
 	return device.ErrUnsupported
 }
+
+// webTyping tells whether a field is ready for typing.
+const webTyping = `(() => {
+	let e = document.activeElement;
+	while (e?.shadowRoot?.activeElement) e = e.shadowRoot.activeElement;
+	return !!e && (e.isContentEditable || /^(INPUT|TEXTAREA|IFRAME)$/.test(e.tagName));
+})()`
+
+// Type waits for the field that was just pressed, because a busy Mac takes a
+// moment to get there, and what is typed before that is lost.
 func (w *webSession) Type(ctx context.Context, text string) error {
+	for began := time.Now(); time.Since(began) < 3*time.Second; {
+		if ready := false; w.run(ctx, webTyping, &ready) != nil || ready {
+			break
+		}
+		if err := pause(ctx, 50*time.Millisecond); err != nil {
+			return err
+		}
+	}
 	return w.page(ctx, "Input.insertText", fields{"text": text}, nil)
 }
 func (w *webSession) Key(ctx context.Context, k device.Key) error { return w.key(ctx, k) }

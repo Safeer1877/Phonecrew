@@ -44,6 +44,8 @@ type Server struct {
 	screens *screens
 	live    *Live
 	runs    *runs
+	times   *schedules
+	network *network
 	news    *news
 	look    chan struct{} // asks watch for a fresh look at the phones
 
@@ -87,6 +89,11 @@ func NewServer(ctx context.Context, file string, port int) (*Server, error) {
 	s.screens = newScreens(s)
 	s.live = newLive(s)
 	s.runs = &runs{dir: filepath.Join(dir, ".phonecrew", "runs"), changed: s.news.happened, open: map[string]*recorder{}}
+	if ended := s.runs.list(); len(ended) > 0 {
+		s.runs.last = &ended[0]
+	}
+	s.times = newSchedules(filepath.Join(dir, ".phonecrew", "schedules.json"))
+	s.network = &network{state: map[string]string{}}
 	return s, nil
 }
 
@@ -133,7 +140,7 @@ func (s *Server) use(c *Config, problem error) {
 	var fleet *Fleet
 	var relay *Relay
 	if c != nil {
-		if relay, problem = StartRelay(c, c.phones); problem != nil {
+		if relay, problem = openRelay(c, c.phones, s.network); problem != nil {
 			relay = nil
 		}
 		fleet = NewFleet(c, s.log.report(0))
@@ -183,6 +190,7 @@ func (s *Server) url() string { return fmt.Sprintf("http://localhost:%d", s.port
 // Serve runs until the page's Quit button, Ctrl-C, or an error.
 func (s *Server) Serve(ln net.Listener) error {
 	go s.watch()
+	go s.clock()
 	srv := &http.Server{Handler: s.handler(), ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		<-s.base.Done()
@@ -295,6 +303,20 @@ func (s *Server) handler() http.Handler {
 		steps, err := s.live.recorded(in.Phone)
 		return map[string]any{"steps": steps}, err
 	})
+	post(mux, "/api/network", func(_ context.Context, in struct {
+		Only  []string
+		State string
+	}) (any, error) {
+		return nil, s.setNetwork(in.Only, in.State)
+	})
+	post(mux, "/api/times", func(_ context.Context, in Schedule) (any, error) {
+		defer s.news.happened()
+		return nil, s.saveTime(in)
+	})
+	mux.HandleFunc("DELETE /api/times/{id}", func(w http.ResponseWriter, r *http.Request) {
+		defer s.news.happened()
+		reply(w, nil, s.times.delete(r.PathValue("id")))
+	})
 	post(mux, "/api/follow", func(_ context.Context, in struct {
 		Phone  string
 		Phones []string
@@ -305,6 +327,7 @@ func (s *Server) handler() http.Handler {
 	post(mux, "/api/type-login", func(ctx context.Context, in struct{ Phone, Field string }) (any, error) {
 		return nil, s.live.typeLogin(ctx, in.Phone, in.Field)
 	})
+	mux.HandleFunc("GET /api/film/{phone}", s.live.film)
 	mux.Handle("/live/", http.StripPrefix("/live", http.HandlerFunc(s.live.serve)))
 	mux.Handle("/mcp", s.mcp())
 	return s.guard(mux)
@@ -388,6 +411,9 @@ type phoneState struct {
 	State    State  `json:"state"`   // empty until it is known
 	Note     string `json:"note"`    // the last thing that happened
 	Picture  int    `json:"picture"` // goes up with every new picture of its screen, 0 without any
+	Network  string `json:"network"` // normal, slow or offline: its way to the backend
+	Place    string `json:"place"`   // where it believes to be, empty when nobody said
+	Recorded bool   `json:"recorded"`
 }
 
 type jobState struct {
@@ -396,6 +422,7 @@ type jobState struct {
 	News   string    `json:"news"`
 	Phones []string  `json:"phones"`
 	Began  time.Time `json:"began"`
+	Run    string    `json:"run,omitempty"` // its result
 }
 
 // pastJob is a piece of work that has ended.
@@ -413,8 +440,11 @@ type stateReply struct {
 	Phones   []phoneState `json:"phones"`
 	Scripts  []string     `json:"scripts"`
 	Routines []string     `json:"routines"`
-	Jobs     []jobState   `json:"jobs"` // going on now
-	Past     []pastJob    `json:"past"` // newest first
+	Checks   []Check      `json:"checks"` // ready-made ones
+	Times    []Schedule   `json:"times"`
+	Latest   *RunLine     `json:"latest"` // the newest result
+	Jobs     []jobState   `json:"jobs"`   // going on now
+	Past     []pastJob    `json:"past"`   // newest first
 	Crews    []CrewState  `json:"crews"`
 	Free     int          `json:"free"`
 	Removed  int          `json:"removed"` // phones that exist but are no longer in the setup
@@ -461,9 +491,13 @@ func (s *Server) state() stateReply {
 	scripts, err := s.scripts.List()
 	program, _ := program()
 	notes, pictures, crews := s.log.last(), s.screens.counts(), s.live.state()
+	taped, places := s.live.tapes(), map[string]Place{}
+	if c := s.config(); c != nil {
+		places = loadLocations(c.dir)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	out := stateReply{Version: version, Ready: s.c != nil, Problem: cmp.Or(s.problem, s.trouble), Phones: []phoneState{}, Scripts: scripts,
+	out := stateReply{Checks: checks, Times: s.times.all(), Latest: s.runs.newest(), Version: version, Ready: s.c != nil, Problem: cmp.Or(s.problem, s.trouble), Phones: []phoneState{}, Scripts: scripts,
 		Routines: []string{}, Jobs: []jobState{}, Past: append([]pastJob{}, s.past...), Crews: crews, Free: s.free, Removed: s.removed, Speed: slices.Clone(s.speed),
 		Result:  SpeedResult{speedHeadline(s.speed), s.speedNote},
 		Connect: connectInfo{program, s.file}}
@@ -478,10 +512,15 @@ func (s *Server) state() stateReply {
 	}
 	out.Routines = append(out.Routines, sortedKeys(s.c.Scenarios)...)
 	for _, p := range s.c.phones {
-		out.App = out.App || p.App.ID != ""
+		out.App = out.App || p.App.ID != "" || p.Engine == "web"
+		place := ""
+		if at, ok := places[p.Name]; ok {
+			place = at.String()
+		}
 		out.Phones = append(out.Phones, phoneState{Name: p.Name, Group: p.Group, Role: p.Role, Platform: p.Platform,
 			Google: p.Engine == "emulator", Login: p.Account.Username, IP: p.IP.String(), Address: p.BackendURL(),
-			State: s.states[p.Name], Note: notes[p.Name], Picture: pictures[p.Name]})
+			State: s.states[p.Name], Note: notes[p.Name], Picture: pictures[p.Name],
+			Network: s.network.of(p.Name), Place: place, Recorded: taped[p.Name]})
 	}
 	return out
 }
