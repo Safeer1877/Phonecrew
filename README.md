@@ -10,9 +10,9 @@
 
 <table align="center">
 <tr>
-<td align="center" width="33%"><a href="https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.4.0.dmg"><img src="docs/images/download-mac.png" width="250" alt="Download for Mac"></a></td>
-<td align="center" width="33%"><a href="https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.4.0-windows.zip"><img src="docs/images/download-windows.png" width="250" alt="Download for Windows"></a></td>
-<td align="center" width="33%"><a href="https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.4.0-linux.tar.gz"><img src="docs/images/download-linux.png" width="250" alt="Download for Linux"></a></td>
+<td align="center" width="33%"><a href="https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.4.1.dmg"><img src="docs/images/download-mac.png" width="250" alt="Download for Mac"></a></td>
+<td align="center" width="33%"><a href="https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.4.1-windows.zip"><img src="docs/images/download-windows.png" width="250" alt="Download for Windows"></a></td>
+<td align="center" width="33%"><a href="https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.4.1-linux.tar.gz"><img src="docs/images/download-linux.png" width="250" alt="Download for Linux"></a></td>
 </tr>
 <tr>
 <td valign="top"><b>Everything.</b> Runs iPhones, Android phones and browser phones, and lets your other computers use them.</td>
@@ -27,7 +27,7 @@
 </table>
 
 <p align="center">
-  <sub>Version 1.4.0, free, under the <a href="#license">Apache License 2.0</a>. <a href="https://github.com/Safeer1877/Phonecrew/tree/downloads#check-the-files">Check a download</a></sub>
+  <sub>Version 1.4.1, free, under the <a href="#license">Apache License 2.0</a>. <a href="https://github.com/Safeer1877/Phonecrew/tree/downloads#check-the-files">Check a download</a></sub>
 </p>
 
 <p align="center">
@@ -97,7 +97,7 @@ Claude, ChatGPT and other AI apps can start, watch and use the phones.
 
 **On a Mac**
 
-1. [Download Phonecrew](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.4.0.dmg), open the file, and drag Phonecrew onto the
+1. [Download Phonecrew](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.4.1.dmg), open the file, and drag Phonecrew onto the
    **Applications** folder.
 2. Open Phonecrew. It appears in your browser.
 3. Choose how many phones you want, and press **Start**. The first start takes a few
@@ -111,7 +111,7 @@ Claude, ChatGPT and other AI apps can start, watch and use the phones.
 
 **On Windows**
 
-1. [Download Phonecrew](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.4.0-windows.zip), take **Phonecrew.exe** out of the zip file, and
+1. [Download Phonecrew](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.4.1-windows.zip), take **Phonecrew.exe** out of the zip file, and
    open it. The first time, Windows says that it protected your PC, because Phonecrew is
    not signed with a paid certificate: press **More info**, then **Run anyway**.
 2. Phonecrew appears in your browser and asks for the code of the computer with your
@@ -120,7 +120,7 @@ Claude, ChatGPT and other AI apps can start, watch and use the phones.
 
 **On Linux**
 
-1. [Download Phonecrew](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.4.0-linux.tar.gz), unpack it, and run `./phonecrew` in Terminal.
+1. [Download Phonecrew](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.4.1-linux.tar.gz), unpack it, and run `./phonecrew` in Terminal.
    It appears in your browser, and keeps its files in the folder where you run it.
 2. Choose how many browser phones you want, type the address of your web app, and press
    **Start**. To use the phones of another computer, press **Control them from here**.
@@ -182,7 +182,8 @@ The same button may lead a supervisor to another page than a guard. Such a phone
 
 Four checks are ready to run: does the app open, can everyone sign in, are they still
 signed in, and a walk through the app that leaves alone what sounds like sending, paying,
-deleting or signing out. They understand apps in about 35 languages.
+deleting or signing out. They understand apps in about 35 languages,
+close cookie notices, and get past an introduction to the sign-in.
 
 Each run says which phones passed, which failed and why, with a picture of every
 step. You can run only the failed ones again. The last 100 runs are kept, and a run can

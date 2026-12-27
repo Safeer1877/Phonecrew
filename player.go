@@ -137,6 +137,16 @@ func (h *tester) wait(ctx context.Context, limit time.Duration, wanted func([]de
 			}
 			continue
 		}
+		if b := cookieButton(things); err == nil && b != nil {
+			h.f.say(h.p, "closed the notice about cookies with “%s”", cut(b.Label, 40))
+			if err := h.pressOn(ctx, b); err != nil {
+				return false, err
+			}
+			if err := pause(ctx, 700*time.Millisecond); err != nil {
+				return false, err
+			}
+			continue
+		}
 		if time.Since(began) > limit {
 			return false, err
 		}
