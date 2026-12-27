@@ -105,6 +105,9 @@ func bestIPhone(list string) (device string, models []string, do string) {
 
 func webReady() Ready {
 	program := findBrowser()
+	if why, link := noBrowserHere(program); why != "" {
+		return Ready{Do: why, Link: link}
+	}
 	if program == "" {
 		return Ready{Do: "Browser phones need a browser. Phonecrew can get one for testing, apart from your own.", Get: "browser"}
 	}

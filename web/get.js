@@ -70,4 +70,4 @@ export function updateGetting() {
 export const needs = (ready, far, id = '') => [h('p', { className: 'soft' }, ready.do),
   ready.get && getting(ready.get, ready.get === 'browser' ? 'Get a browser' : 'Get Android', id),
   ready.fix && !far && button('Switch it on', async () => { await api('here/virtual', {}); toast('Say yes to the question from Windows. Then restart the computer.'); }),
-  ready.link && h('a', { href: ready.link, target: '_blank', rel: 'noreferrer' }, 'Get Xcode')];
+  ready.link && h('a', { href: ready.link, target: '_blank', rel: 'noreferrer' }, ready.link.includes('apple') ? 'Get Xcode' : 'Get Google Chrome')];

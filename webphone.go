@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -223,6 +224,34 @@ func (d *webDevice) Up(ctx context.Context, p *Phone) error {
 	return t.single(ctx) // a page of last time may have come late
 }
 
+const (
+	notForRoot   = "browsers refuse to run for the user root. Start Phonecrew as an ordinary user"
+	onlyPackages = "this Linux keeps programs outside its own packages from protecting themselves. Install Google Chrome as a package, then try again"
+)
+
+// appArmorRule says 1 where that is so, as in Ubuntu since 23.10.
+var appArmorRule = "/proc/sys/kernel/apparmor_restrict_unprivileged_userns"
+
+// noBrowserHere tells why a browser would refuse to start, before phones are
+// sent to this computer. The program is "" where there is none yet.
+func noBrowserHere(program string) (why, link string) {
+	if runtime.GOOS != "linux" {
+		return "", ""
+	}
+	if own, err := exec.LookPath(os.Getenv("PHONECREW_BROWSER")); err == nil && own == program {
+		return "", "" // whoever chose one knows
+	}
+	if os.Geteuid() == 0 {
+		return sentence(notForRoot), ""
+	}
+	if rule, _ := os.ReadFile(appArmorRule); strings.TrimSpace(string(rule)) == "1" && (program == "" || program == ownBrowser()) {
+		return sentence(onlyPackages), "https://www.google.com/chrome/"
+	}
+	return "", ""
+}
+
+func sentence(s string) string { return strings.ToUpper(s[:1]) + s[1:] + "." }
+
 // browserProblem says why a browser closed, and what to do about what happens on
 // servers and fresh Linux computers.
 func browserProblem(logFile string) string {
@@ -230,9 +259,9 @@ func browserProblem(logFile string) string {
 	said := string(data)
 	switch {
 	case strings.Contains(said, "no-sandbox is not supported"), strings.Contains(said, "--no-sandbox") && os.Geteuid() == 0:
-		return "browsers refuse to run for the user root. Start Phonecrew as an ordinary user"
+		return notForRoot
 	case strings.Contains(said, "No usable sandbox"):
-		return "this Linux keeps programs outside its own packages from protecting themselves. Install Google Chrome or Chromium as a package, then try again"
+		return onlyPackages
 	case strings.Contains(said, "error while loading shared libraries"):
 		_, lib, _ := strings.Cut(said, "error while loading shared libraries: ")
 		lib, _, _ = strings.Cut(lib, ":")

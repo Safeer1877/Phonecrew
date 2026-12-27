@@ -242,3 +242,34 @@ func TestTapsLandWhilePicturesAreTaken(t *testing.T) {
 		}
 	}
 }
+
+// Phones are not sent to a computer whose browsers would refuse to start.
+func TestWhereNoBrowserStarts(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("only Linux has these rules")
+	}
+	needBrowser(t)
+	if why, _ := noBrowserHere(findBrowser()); why != "" {
+		t.Errorf("the browser that somebody chose is refused: %s", why)
+	}
+	t.Setenv("PHONECREW_BROWSER", "")
+	really := appArmorRule
+	defer func() { appArmorRule = really }()
+	appArmorRule = filepath.Join(t.TempDir(), "rule")
+	if err := os.WriteFile(appArmorRule, []byte("1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if os.Geteuid() == 0 {
+		for _, program := range []string{"", "/usr/bin/google-chrome"} {
+			if why, _ := noBrowserHere(program); !strings.Contains(why, "ordinary user") {
+				t.Errorf("as root with %q: %q", program, why)
+			}
+		}
+		return
+	}
+	for program, want := range map[string]bool{"": true, ownBrowser(): true, "/usr/bin/google-chrome": false} {
+		if why, link := noBrowserHere(program); (why != "") != want || (link != "") != want {
+			t.Errorf("with %q: %q %s", program, why, link)
+		}
+	}
+}

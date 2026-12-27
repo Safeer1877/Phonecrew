@@ -111,8 +111,11 @@ func getBrowser(ctx context.Context, say func(Progress)) error {
 }
 
 func browserOffer(ctx context.Context) *Offer {
-	if ready := webReady(); ready.OK {
+	switch ready := webReady(); {
+	case ready.OK:
 		return &Offer{Has: ready.Device}
+	case ready.Get == "": // another one wouldn't start here either
+		return &Offer{Lacks: true, Problem: ready.Do}
 	}
 	o := &Offer{Lacks: true}
 	p, err := findChrome(ctx)
