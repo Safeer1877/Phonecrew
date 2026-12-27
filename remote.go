@@ -386,6 +386,8 @@ type hereReply struct {
 	Connect connectInfo `json:"connect"`
 	Far     *farReply   `json:"far"`
 	Note    string      `json:"note"`
+	Lent    *lentState  `json:"lent"`    // what this computer does for another one
+	Joining []bondState `json:"joining"` // computers that this one asked
 }
 
 type farReply struct {
@@ -402,7 +404,7 @@ func (m *remote) here() hereReply {
 	program, _ := program()
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	out := hereReply{Name: computerName(), System: systemName, Version: version, Connect: connectInfo{program, m.s.file}, Note: m.note}
+	out := hereReply{Name: computerName(), System: systemName, Version: version, Connect: connectInfo{program, m.s.file}, Note: m.note, Lent: m.s.lent.state(), Joining: m.s.bonds.state()}
 	if m.far != nil {
 		host, _, _ := net.SplitHostPort(cmp.Or(m.at, m.far.Addresses[0]))
 		out.Far = &farReply{Name: m.far.Name, System: m.far.System, Version: m.far.Version, Address: strings.Trim(host, "[]"),

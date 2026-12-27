@@ -47,6 +47,7 @@ type GroupSetting struct {
 	ShareAccount bool           `json:"shareAccount"`
 	AccountsFile string         `json:"accountsFile"` // set in the file by hand, shown only
 	Proxies      []string       `json:"proxies"`      // one for each phone, or none
+	Computer     string         `json:"computer"`     // that runs the phones: a name, "this", or "" for whichever has room
 }
 
 type LoginSetting struct {
@@ -89,7 +90,7 @@ func settingsOf(raw *Config) Settings {
 		setDefault(&engine, raw.Android.Engine)
 		out := GroupSetting{Name: g.Name, Was: g.Name, Platform: g.Platform, Push: g.Push, Complete: g.Complete,
 			Google: g.Platform == "android" && engine != "redroid", Count: g.Count, App: g.App,
-			Script: scriptName(g.Flow), ShareAccount: g.ShareAccount, AccountsFile: g.AccountsFile, Accounts: []LoginSetting{}, Proxies: append([]string{}, g.Proxies...)}
+			Computer: g.Computer, Script: scriptName(g.Flow), ShareAccount: g.ShareAccount, AccountsFile: g.AccountsFile, Accounts: []LoginSetting{}, Proxies: append([]string{}, g.Proxies...)}
 		for _, a := range g.Accounts {
 			out.Accounts = append(out.Accounts, LoginSetting(a))
 		}
@@ -156,7 +157,7 @@ func (s Settings) apply(raw *Config) error {
 	for _, in := range s.Groups {
 		g := old[in.Was] // keeps settings the page doesn't show
 		g.Name, g.Platform, g.Count, g.App = in.Name, in.Platform, in.Count, in.App
-		g.Flow, g.ShareAccount = scriptPath(in.Script), in.ShareAccount
+		g.Flow, g.ShareAccount, g.Computer = scriptPath(in.Script), in.ShareAccount, in.Computer
 		g.Engine, g.Push, g.Complete = "", in.Platform == "ios" && in.Push, in.Platform == "ios" && in.Complete
 		if in.Platform == "android" {
 			g.Engine = "redroid"

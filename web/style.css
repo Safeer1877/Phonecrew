@@ -403,6 +403,30 @@ dialog.finder { width: min(560px, 92vw); padding: 8px; margin-top: 14vh; }
 .invite .big { display: block; margin: 12px 0; font: 600 clamp(20px, 5cqw, 34px)/1.2 ui-monospace, "SF Mono", "Cascadia Mono", Menlo, monospace; letter-spacing: .02em; user-select: all; -webkit-user-select: all; }
 .invite label { margin-bottom: 12px; flex-wrap: wrap; }
 .facts { display: grid; grid-template-columns: auto 1fr; gap: 7px 22px; margin: 0 0 16px; }
+.machines { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 400px), 1fr)); gap: 14px; margin-bottom: 14px; align-items: start; }
+.machine { margin: 0; }
+.machine header { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; }
+.machine header > div { flex: 1; min-width: 0; }
+.machine header > svg { width: 24px; height: 24px; }
+.machine h2, .machine header small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.machine header small { color: var(--soft); font-size: 13px; }
+.machine .state { display: flex; align-items: center; gap: 7px; font-size: 13px; color: var(--soft); white-space: nowrap; }
+.machine .state i { width: 9px; height: 9px; border-radius: 50%; background: var(--good); }
+.machine:is(.away, .old) .state i { background: var(--bad); }
+.machine .bad { display: flex; gap: 9px; margin: 0 0 12px; padding: 9px 12px; border-radius: 9px; background: var(--bad-bg); font-size: 13.5px; }
+.machine dl { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 22px; margin: 0 0 14px; }
+.machine dl > div { display: grid; grid-template-columns: auto 1fr; align-items: baseline; }
+.machine dt { color: var(--soft); font-size: 13px; }
+.machine dd { margin: 0; text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
+.machine .meter { grid-column: 1 / -1; }
+.machine.away dl { opacity: .55; }
+.machine .runs { margin: 0; font-size: 13.5px; }
+.machine details { margin-top: 10px; font-size: 13.5px; }
+.machine .has { margin-top: 12px; grid-template-columns: 110px minmax(0, 1fr); }
+.machine > .row { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); font-size: 13px; }
+.adding form input { flex: 0 1 300px; font: 600 15px/1.2 ui-monospace, "SF Mono", "Cascadia Mono", Menlo, monospace; text-transform: uppercase; }
+.asked p { margin: 0; }
+code { font: .92em ui-monospace, "SF Mono", "Cascadia Mono", Menlo, monospace; background: var(--well); padding: 2px 6px; border-radius: 5px; }
 body.alone { display: block; }
 .alone main { height: 100%; }
 .join { max-width: 700px; align-items: center; }

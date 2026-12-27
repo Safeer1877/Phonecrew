@@ -42,7 +42,7 @@ export function go(name, how) {
 let sideShape = '';
 function drawSide() {
   if (tab === 'activity') sawAll();
-  const on = state.phones.filter(isOn).length, bad = unseen(), marks = { phones: on ? String(on) : '', activity: bad ? String(bad) : '' };
+  const on = state.phones.filter(isOn).length, bad = unseen(), sick = state.computers.filter(c => c.problems.length).length, marks = { phones: on ? String(on) : '', activity: bad ? String(bad) : '', computers: sick ? String(sick) : '' };
   if (tab === 'results') sessionStorage.setItem('result', state.latest?.id ?? '');
   const failed = state.latest?.count.failed, fresh = state.latest && sessionStorage.getItem('result') !== state.latest.id;
   if (failed && fresh) marks.results = String(failed);
@@ -52,7 +52,7 @@ function drawSide() {
   $('nav').replaceChildren(...Object.entries(TABS).flatMap(([k, [text, sign]]) => [
     FIRST_OF_PART.includes(k) && h('hr'),
     h('button', { type: 'button', title: text, 'aria-label': [text, marks[k]].filter(Boolean).join(' '), 'aria-current': k === tab ? 'page' : 'false', disabled: !state.ready && !['phones', 'app', 'computers', 'settings'].includes(k), onclick: () => go(k) }, icon(sign), h('span', {}, text),
-      marks[k] && h('small', { className: k === 'phones' ? '' : 'bad', title: { phones: many(on, 'phone') + ' on', results: many(failed, 'phone') + ' failed', activity: many(bad, 'new problem') }[k] }, marks[k])),
+      marks[k] && h('small', { className: k === 'phones' ? '' : 'bad', title: { phones: many(on, 'phone') + ' on', results: many(failed, 'phone') + ' failed', activity: many(bad, 'new problem'), computers: many(sick, 'computer has', 'computers have') + ' a problem' }[k] }, marks[k])),
   ]).filter(Boolean));
 }
 
@@ -136,6 +136,12 @@ addEventListener('beforeunload', e => { if (!$('#unsaved')?.hidden) e.preventDef
 
 /* ---------- Other computers ---------- */
 
+// What a computer that used the code is asking for.
+const WANTS = {
+  '': 'It wants to control these phones, with their setup and logins.',
+  lend: 'It wants to run phones for you.',
+  use: 'It wants this computer to run its phones. Allow it only if you trust its owner: their scripts and websites then run here.',
+};
 let knocks = '';
 // drawKnocks asks, on whatever page the person is, whether a computer may come in.
 function drawKnocks() {
@@ -143,7 +149,7 @@ function drawKnocks() {
   if (next === knocks) return;
   knocks = next;
   $('#knocks').hidden = !list.length;
-  $('#knocks').replaceChildren(...list.map(k => h('div', {}, icon('computers'), h('span', {}, h('b', {}, k.name), ` (${k.system}, ${k.address}) used your code and wants to control these phones.`), h('span', { className: 'gap' }),
+  $('#knocks').replaceChildren(...list.map(k => h('div', {}, icon('computers'), h('span', {}, h('b', {}, k.name), ` (${k.system}, ${k.address}) used your code. `, WANTS[k.for]), h('span', { className: 'gap' }),
     button('Refuse', () => api('door/answer', { id: k.id, yes: false })), button('Allow', () => api('door/answer', { id: k.id, yes: true }), { className: 'main' }))));
 }
 
@@ -173,7 +179,7 @@ async function keepFar() {
 lookHere().catch(() => {}).then(() => refresh().catch(() => {})).then(() => {
   drawFar();
   keepFar();
-  go('phones');
+  go(location.hash === '#computers' || state.lent && !state.ready ? 'computers' : 'phones');
   follow(async () => {
     const ok = await lookHere().then(() => true, () => false);
     drawFar();

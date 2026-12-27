@@ -6,7 +6,7 @@
 // phones, or everyone.
 
 import { $, h, act, ask, button, counter, icon, many, menu, pick, pickone, toast } from './dom.js';
-import { state, api, work, isOn, phone, jobOf, playable, scriptLabel, left, to } from './store.js';
+import { state, api, work, isOn, phone, jobOf, playable, scriptLabel, left, to, several } from './store.js';
 import { look as style, setLook, kept, keep } from './look.js';
 import { opened, openPhone, together, copies, behind, coming, ownScreen } from './panel.js';
 
@@ -34,6 +34,7 @@ function press(e, name) {
   }
   if (e.metaKey || e.ctrlKey || e.shiftKey || chosen.size && !chosen.has(name)) return toggle(name);
   if (isOn(p)) return openPhone(name, whom());
+  if (p.state === 'away') return toast(`${name} is on ${p.computer || 'a computer'}, which can\u2019t be reached now. See Computers.`, () => to('computers'), 'Computers');
   if (p.state === 'off' && !jobOf(name)) return act(() => work('start', [name]))();
 }
 
@@ -135,7 +136,7 @@ function viewMenu() {
   const flip = (key, text) => h('label', {}, text, h('input', { type: 'checkbox', checked: style(key), onchange: e => { setLook(key, e.target.checked); if (key === 'pictures') live(); fit(); } }));
   return [h('h3', {}, 'Size'), pickone(style('size'), [['fit', 'Fit all'], ['small', 'S'], ['medium', 'M'], ['large', 'L']], v => { setLook('size', v); fit(); }, 'Size of the phones'),
     flip('pictures', 'Show the screens'), flip('frames', 'Show the phones around them'),
-    h('h3', {}, 'Under each phone'), flip('name', 'Name'), flip('login', 'Login'), flip('role', 'Role'), flip('ip', 'IP address')];
+    h('h3', {}, 'Under each phone'), flip('name', 'Name'), flip('login', 'Login'), flip('role', 'Role'), flip('ip', 'IP address'), several() && flip('computer', 'Computer')];
 }
 
 // fit makes the phones as large as they can be without scrolling.
@@ -184,7 +185,7 @@ function tile(p) {
   const t = { img: h('img', { alt: '', hidden: true, draggable: false }), face: h('span', { className: 'face' }), signs: h('span', { className: 'signs' }), name: h('b', {}, p.name), about: h('small', {}), note: h('small', {}) };
   t.screen = h('button', { type: 'button', className: 'screen', onclick: e => press(e, p.name) }, h('span', { className: 'glass' }, t.img, t.face, t.signs));
   t.tick = h('button', { type: 'button', className: 'tick', role: 'checkbox', 'aria-label': 'Choose ' + p.name, title: 'Choose', onclick: () => toggle(p.name) }, icon('tick'));
-  t.root = h('div', { className: 'phone', 'data-name': p.name }, t.screen, t.tick, h('div', { className: 'cap', title: [p.name, p.login, p.ip].filter(Boolean).join('\n') }, t.name, t.about, t.note));
+  t.root = h('div', { className: 'phone', 'data-name': p.name }, t.screen, t.tick, h('div', { className: 'cap', title: [p.name, p.login, p.ip, p.computer && 'on ' + p.computer].filter(Boolean).join('\n') }, t.name, t.about, t.note));
   tiles.set(p.name, t);
   return t.root;
 }
@@ -205,6 +206,7 @@ const FACES = { spin: () => h('i', { className: 'spin' }), play: () => icon('pla
 function look(p) {
   const job = jobOf(p.name), bad = p.note.startsWith('FAILED: ') ? p.note.slice(8) : '';
   if (p.state === 'off') return job && /^Start|^Speed/.test(job.name) && !bad ? ['spin', p.note === 'starting' ? 'Starting' : 'Waiting'] : bad ? ['warn', job ? 'Failed' : 'Try again', bad] : ['play', 'Start'];
+  if (p.state === 'away') return ['warn', 'Away'];
   if (bad) return ['', 'Failed', bad];
   if (behind(p.name)) return ['warn', 'Behind', behind(p.name)];
   if (copies(p.name)) return ['', coming(p.name) ? 'Moving' : ownScreen(p.name) ? 'Own screen' : 'With you'];
@@ -215,7 +217,7 @@ function look(p) {
 
 export function updatePhones(go) {
   if (!$('#floor')) return;
-  const next = JSON.stringify([state.jobs.length > 0, state.phones.map(p => [p.name, p.login, p.ip])]);
+  const next = JSON.stringify([state.jobs.length > 0, state.phones.map(p => [p.name, p.login, p.ip, p.computer])]);
   if (next !== shape) {
     shape = next;
     for (const name of chosen) if (!phone(name)) chosen.delete(name);
@@ -225,14 +227,14 @@ export function updatePhones(go) {
   }
   for (const p of state.phones) {
     const t = tiles.get(p.name), on = isOn(p), [sign, word, why] = look(p), face = sign + word;
-    t.root.className = ['phone', p.platform, on ? p.state : 'off', why && (behind(p.name) ? 'behind' : 'failed'), copies(p.name) && 'copies', chosen.has(p.name) && 'chosen', opened === p.name && 'open'].filter(Boolean).join(' ');
+    t.root.className = ['phone', p.platform, on ? p.state : 'off', p.state === 'away' && 'away', why && (behind(p.name) ? 'behind' : 'failed'), copies(p.name) && 'copies', chosen.has(p.name) && 'chosen', opened === p.name && 'open'].filter(Boolean).join(' ');
     if (t.last !== face) { t.last = face; t.face.replaceChildren(...[sign && FACES[sign](), h('span', {}, word)].filter(Boolean)); }
-    t.screen.setAttribute('aria-label', `${p.name}, ${on ? p.state : 'off'}. ${on ? 'Open' : 'Start'}`);
-    t.screen.title = p.state === 'asleep' ? 'Asleep, so it does not keep the processor busy. It wakes when you use it.' : '';
+    t.screen.setAttribute('aria-label', `${p.name}, ${on || p.state === 'away' ? p.state : 'off'}. ${on ? 'Open' : p.state === 'away' ? 'Its computer can\u2019t be reached' : 'Start'}`);
+    t.screen.title = p.state === 'away' ? `${p.computer} can\u2019t be reached. Its phones go on there, and come back here when it does.` : p.state === 'asleep' ? 'Asleep, so it does not keep the processor busy. It wakes when you use it.' : '';
     const signs = [p.recorded && ['rec', 'Recording'], p.network !== 'normal' && ['', p.network === 'slow' ? 'Slow network' : 'No network']].filter(Boolean);
     if (t.signed !== signs.join()) { t.signed = signs.join(); t.signs.replaceChildren(...signs.map(([c, text]) => h('span', { className: c }, text))); }
     t.name.hidden = !style('name');
-    t.about.textContent = [style('login') && p.login, style('role') && p.role, (style('ip') || style('login') && !p.login) && p.ip].filter(Boolean).join(', ');
+    t.about.textContent = [style('login') && p.login, style('role') && p.role, (style('ip') || style('login') && !p.login) && p.ip, several() && style('computer') && p.computer].filter(Boolean).join(', ');
     t.about.hidden = !t.about.textContent;
     t.note.textContent = why ?? '';
     t.note.className = why ? 'why' : '';
@@ -330,7 +332,7 @@ function drawDesk() {
   const desk = $('#desk');
   if (!desk) return;
   const some = whom(), them = some.length ? some.map(phone) : state.phones;
-  const on = them.filter(isOn), off = them.length - on.length, free = !them.some(p => jobOf(p.name));
+  const on = them.filter(isOn), off = them.filter(p => p.state === 'off').length, free = !them.some(p => jobOf(p.name));
   const next = JSON.stringify([some, on.map(p => p.name), them.length, free, state.app, state.scripts, state.routines, play, them.map(p => p.network), opened && on.every(p => p.name === opened || copies(p.name))]);
   if (next === deskShape && desk.children.length) return;
   deskShape = next;
@@ -345,7 +347,7 @@ function drawDesk() {
     h('div', { className: 'whom', 'aria-live': 'polite' },
       h('div', {}, some.length ? many(some.length, 'phone') + ' chosen' : 'Everyone', h('small', {}, some.length ? some.join(', ') : 'Drag over phones to choose some')),
       some.length > 0 && h('button', { className: 'plain square small', title: 'Let go of all (Esc)', 'aria-label': 'Let go of all', onclick: () => choose([]) }, icon('close'))),
-    button(off && off < them.length ? 'Start ' + off : 'Start', () => work('start', list(them.filter(p => !isOn(p)))), look('start', off > 0 && free)),
+    button(off && off < them.length ? 'Start ' + off : 'Start', () => work('start', list(them.filter(p => p.state === 'off'))), look('start', off > 0 && free)),
     button(held ? `Controlling ${on.length}` : on.length > 1 ? `Control ${on.length} together` : 'Control', async () => { const [first, ...rest] = on.map(p => p.name); openPhone(first, rest); }, { ...look('control', on.length > 0 && !held), title: 'Use one phone by hand, and the others do the same' }),
     state.app && h('span', { className: 'run' }, run, button('Run', () => work('run', list(on), { [play[0] === 'r' ? 'routine' : 'script']: play.slice(2) }), { ...look('run', on.length > 0 && free), title: 'The phones do it by themselves. What came of it is under Results.' })),
     state.app && button('Open app', () => work('launch', list(on)), { disabled: !on.length || !free }),

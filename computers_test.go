@@ -192,7 +192,15 @@ func TestPlacesAndAbsence(t *testing.T) {
 		return strings.Join(out, " ")
 	}
 	main.s.fleet.memory = main.memory
-	helper.s.lent.gage.last.Free, helper.s.lent.gage.at = 90, time.Now().Add(time.Hour)
+	gage := helper.s.lent.gage
+	for busy := true; busy; time.Sleep(10 * time.Millisecond) {
+		gage.mu.Lock()
+		if busy = gage.busy; !busy {
+			gage.last.Free, gage.at = 90, time.Now().Add(time.Hour)
+		}
+		gage.mu.Unlock()
+	}
+	main.until("it says so", func() bool { return main.computers()[1].Free == 90 })
 	main.must(main.finish(request{Action: "start", Only: []string{"guards"}}))
 	if got := at(); got != "here there here?" {
 		t.Errorf("the phones live %s", got)

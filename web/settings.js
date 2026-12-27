@@ -2,7 +2,7 @@
 // phones are made.
 
 import { $, h, ask, button, keys, pickone, toast } from './dom.js';
-import { state, api, here, work, refresh, theMac } from './store.js';
+import { state, api, here, work, refresh, theMac, anywhere } from './store.js';
 import { draft, bind, page, forget, load, later } from './setup.js';
 import { look, setLook } from './look.js';
 import { needs } from './get.js';
@@ -21,7 +21,7 @@ export async function drawHas() {
 export async function settingsPage() {
   later(settingsPage);
   const [{ version }, earlier] = await Promise.all([api('hello'), api('earlier').catch(() => [])]);
-  if (!models) api('welcome').then(w => { models = w.ios.models ?? []; $('#models')?.replaceChildren(...models.map(m => h('option', { value: m }))); }).catch(() => {});
+  if (!models) api('welcome').then(w => { models = anywhere(w).ios.models ?? []; $('#models')?.replaceChildren(...models.map(m => h('option', { value: m }))); }).catch(() => {});
   const s = draft, flip = (key, on = true, off = false) => h('input', { type: 'checkbox', checked: s[key] === on, onchange: e => { s[key] = e.target.checked ? on : off; } });
   const card = (title, ...parts) => h('div', { className: 'card' }, h('h2', { style: 'margin-bottom:14px' }, title), parts);
   queueMicrotask(() => drawHas().catch(e => { $('#has')?.replaceChildren(h('p', { className: 'bad' }, e.message)); }));

@@ -789,8 +789,8 @@ type gate struct {
 	said time.Time // when the main computer last spoke of it
 }
 
-// oneMachine is for tests, where both computers are the same one and want the
-// same ports. Real iPhones can't be led to another port.
+// oneMachine is for tests, where both computers are the same one and would want
+// the same ports. Real iPhones can't be led to another port.
 var oneMachine = false
 
 // gate opens one, or returns the one that is open. If another program has the
@@ -801,7 +801,10 @@ func (w *workshop) gate(port int, elsewhere bool) (*gate, error) {
 		return g, nil
 	}
 	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
-	if err != nil && elsewhere {
+	if err == nil && oneMachine { // the main computer needs it again when its setup changes
+		ln.Close()
+	}
+	if (err != nil || oneMachine) && elsewhere {
 		ln, err = net.Listen("tcp", "127.0.0.1:0")
 	}
 	if err != nil {
@@ -944,6 +947,7 @@ func (l *ownListener) Addr() net.Addr { return &net.TCPAddr{} }
 
 // lentState is what this computer does for another one.
 type lentState struct {
+	ID     string `json:"id"`
 	Name   string `json:"name"`
 	Here   bool   `json:"here"` // the main computer is there now
 	Paused bool   `json:"paused"`
@@ -957,7 +961,7 @@ func (w *workshop) state() *lentState {
 	defer w.mu.Unlock()
 	switch {
 	case w.main != "":
-		return &lentState{Name: w.name, Here: time.Since(w.seen) < awayAfter, Paused: w.saved.Paused, Phones: len(w.phones), On: w.on}
+		return &lentState{ID: w.main, Name: w.name, Here: time.Since(w.seen) < awayAfter, Paused: w.saved.Paused, Phones: len(w.phones), On: w.on}
 	case w.saved.Main != "":
 		return &lentState{Name: w.saved.Name, Gone: true}
 	}

@@ -2,7 +2,7 @@
 // logins can wait until there is a phone to look at.
 
 import { $, h, act, button, counter } from './dom.js';
-import { state, api, work, refresh, here, theMac } from './store.js';
+import { state, api, work, refresh, here, theMac, anywhere } from './store.js';
 import { needs, updateGetting } from './get.js';
 
 const KINDS = { ios: 'iPhones', android: 'Android', web: 'Browser phones' };
@@ -16,11 +16,11 @@ export async function welcomePage() {
   const stage = h('div', { className: 'stage', 'aria-hidden': 'true' }), kinds = h('div', { className: 'kinds' }), bar = h('div', { className: 'row' }), note = h('p', { className: 'last' });
   $('main').className = '';
   $('main').replaceChildren(h('div', { className: 'hello' }, h('h1', {}, `A whole crew of phones, on ${theMac()}`), h('p', {}, 'Say how many you want. You can add more at any time.'), stage, kinds, bar, note,
-    !here.far && h('p', { className: 'last' }, 'Are your phones on another computer? ', h('a', { href: '/here/join.html' }, 'Control them from here'))));
+    !here.far && h('p', { className: 'last' }, 'Are your phones on another computer? ', h('a', { href: '/here/join.html' }, 'Control them from here'), h('br', {}), 'Is this computer here to help another one? ', h('a', { href: '/here/join.html?for=lend' }, 'Let it run phones for that one'))));
   draw();
   requestAnimationFrame(() => requestAnimationFrame(() => line(stage))); // from one phone to all of them
   await (again = async () => {
-    ready = await api('welcome');
+    ready = anywhere(await api('welcome'));
     if (!ready.ios.ok && !ready.android.ok && ready.web.ok) wanted.web ||= 2; // something to begin with
     draw();
     line(stage);
@@ -34,7 +34,7 @@ export async function welcomePage() {
         r?.ok ? counter(wanted[k], { min: 0, max: { ios: 20, android: 16, web: 30 }[k], what: KINDS[k], change: n => { wanted[k] = n; start.disabled = !total(); start.textContent = say(); line(stage); if (k === 'web') draw(); } }) :
           h('span', {}),
         r && !r.ok ? needs(r, here.far) :
-          h('p', { className: 'soft' }, !r ? `Checking ${theMac()}\u2026` : ({ ios: r.device, android: r.studio ? 'Light copies of \u201c' + r.device + '\u201d from Android Studio' : r.device + ' with Google\u2019s services', web: 'Your website in small ' + r.device + ' windows. Not real phones, but the lightest.' })[k]),
+          h('p', { className: 'soft' }, !r ? `Checking ${theMac()}\u2026` : ({ ios: r.device, android: r.studio ? 'Light copies of \u201c' + r.device + '\u201d from Android Studio' : r.device + ' with Google\u2019s services', web: 'Your website in small ' + r.device + ' windows. Not real phones, but the lightest.' })[k] + (r.on ? ` On ${r.on}.` : '')),
         k === 'web' && r?.ok && wanted.web > 0 && h('input', { value: website, placeholder: 'https://staging.example.com', 'aria-label': 'Address of your website', oninput: e => { website = e.target.value; } }));
     }));
     const say = () => total() === 1 ? 'Start 1 phone' : total() ? `Start ${total()} phones` : 'Start phones';

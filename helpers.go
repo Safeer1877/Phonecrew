@@ -406,7 +406,7 @@ func (h *helper) pulse() {
 	h.mu.Lock()
 	was, before := h.here, h.last
 	h.here, h.missed, h.seen, h.delay, h.last, h.since = true, 0, time.Now(), time.Since(began), &out, out.Last
-	news := !was || differs(before, &out) || time.Since(h.told) > 5*time.Second && *gaugeOf(before) != out.gauge
+	news := !was || differs(before, &out) || time.Since(h.told) > 30*time.Second && *gaugeOf(before) != out.gauge
 	if news {
 		h.told = time.Now()
 	}

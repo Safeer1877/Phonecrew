@@ -44,7 +44,7 @@ func iPhoneReady(ctx context.Context) Ready {
 	const store = "https://apps.apple.com/app/xcode/id497799835"
 	if _, err := exec.LookPath("xcrun"); err != nil {
 		if runtime.GOOS != "darwin" {
-			return Ready{Do: "They run on a Mac only. If you have one, control its phones from here."}
+			return Ready{Do: "They run on a Mac only. If you have one, join it under Computers."}
 		}
 		return Ready{Do: "Install Xcode from the App Store and open it once.", Link: store}
 	}
