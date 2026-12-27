@@ -9,15 +9,15 @@ switch phones off, but not delete them, and it can't change the setup.
 What an AI reads on a screen does go to the company that runs the AI, so use
 test accounts and test data.
 
-The **Connect AI** tab shows the exact commands for your Mac, ready to copy.
+The **Connect AI** tab shows the exact commands for your computer, ready to copy.
 Phonecrew doesn't have to be open: the AI app starts it in the background.
 
-The AI app can also run on a laptop that [controls your Mac](computers.md): take the
+The AI app can also run on a laptop that [controls your phones](computers.md): take the
 command from the **Connect AI** tab there.
 
 ## Claude and Codex
 
-These run on your Mac, so one step is enough:
+These run on your computer, so one step is enough:
 
 - **Claude Code** and **Codex:** run the command from the page in Terminal.
 - **Claude desktop app:** open **Settings, Developer, Edit Config**, add the
@@ -29,9 +29,9 @@ app on everyone, and tell me what failed and why."*
 
 ## ChatGPT
 
-ChatGPT runs on OpenAI's computers and can't reach your Mac by itself. OpenAI's
+ChatGPT runs on OpenAI's computers and can't reach your computer by itself. OpenAI's
 [Secure MCP Tunnel](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels)
-connects the two without opening your Mac to the internet.
+connects the two without opening your computer to the internet.
 
 > These steps come from OpenAI's guide and have not been tried with phonecrew.
 > The guide doesn't say which ChatGPT plans allow it, so check that yours lets

@@ -1,19 +1,22 @@
 <p align="center">
-  <img src="docs/images/banner.png" alt="Phonecrew. A whole crew of test phones on one Mac.">
+  <img src="docs/images/banner.png" alt="Phonecrew. A whole crew of test phones on one page.">
 </p>
 
 <p align="center">
-  Run many light iPhone and Android simulators at the same time, each with its own
-  role, login and IP address, and control them all from a page in your browser.
+  Run many light iPhones, Android phones and browser phones at the same time, each with its own
+  role, login and IP address, and control them all from one page. On Windows, Mac and
+  Linux, on one computer or on many.
 </p>
 
 <p align="center">
-  <a href="https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.4.1.dmg"><img src="docs/images/download.png" width="260" alt="Download for Mac"></a>
+  <b><a href="https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.5.0-windows.zip">Download for Windows</a></b> &nbsp;&nbsp;&nbsp;
+  <b><a href="https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.5.0.dmg">Download for Mac</a></b> &nbsp;&nbsp;&nbsp;
+  <b><a href="https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.5.0-linux.tar.gz">Download for Linux</a></b>
 </p>
 
 <p align="center">
-  <sub>Version 1.4.1, 82 MB. Needs a Mac with Apple silicon and macOS 15 or newer.<br>
-  On a Windows or Linux laptop you can <a href="#use-it-from-another-computer">control the phones of your Mac</a>.</sub>
+  <sub>Version 1.5.0. Windows 10 or 11, Linux, or a Mac with Apple silicon and macOS 15 or newer.<br>
+  Use one computer, or <a href="#many-computers-one-control-room">join many into one</a>.</sub>
 </p>
 
 <p align="center">
@@ -81,25 +84,32 @@ Claude, ChatGPT and other AI apps can start, watch and use the phones.
 
 ## Get started
 
-1. **Install.** [Download Phonecrew](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.4.1.dmg), open the file, and drag Phonecrew onto
-   the **Applications** folder.
+1. **Install.**
+   - **Windows:** [download the zip file](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.5.0-windows.zip), and take **Phonecrew.exe** out of it.
+   - **Mac:** [download the app](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.5.0.dmg), open the file, and drag Phonecrew onto the
+     **Applications** folder.
+   - **Linux:** [download the archive](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.5.0-linux.tar.gz), unpack it, and run `./phonecrew`.
+     There is one for [ARM computers](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.5.0-linux-arm64.tar.gz) too.
 2. **Open.** Phonecrew appears in your browser.
-3. **Start.** Choose how many iPhones and Android phones you want, and press
-   **Start**. The first start takes a few minutes. Then the page leads you to the
-   next step: your app, your logins, your first script.
+3. **Start.** Choose how many phones you want, and press **Start**. The first start takes a few
+   minutes. Then the page leads you to the next step: your app, your logins, your first
+   script.
 
 > [!IMPORTANT]
-> The first time, your Mac says it could not verify Phonecrew, because it is not
-> signed with a paid Apple developer account. Press **Done**, then go to **System
-> Settings, Privacy & Security** and press **Open Anyway**.
+> Phonecrew is not signed with paid Apple or Microsoft certificates, so your computer warns
+> you the first time. **On Windows,** press **More info**, then **Run anyway**. **On a Mac,**
+> press **Done**, then go to **System Settings, Privacy & Security** and press **Open Anyway**.
 
-**What you need for the phones**
+**What runs where**
 
-| Phones | Where they come from |
-| --- | --- |
-| iPhones | Apple's Xcode, free in the App Store. |
-| Browser phones | Google Chrome, which most Macs have. They are for web apps only: a browser in the size of a phone, light and quick to start. **They are not real phones**, so test on the other kinds too. |
-| Android phones | One phone from Android Studio, also free. Make it once in its **Device Manager**, with a **Google APIs** system image, and keep the **Android Emulator** at version 37.3.10 or newer. Phonecrew makes light copies and leaves the original as it is. |
+| Phones | Windows | Linux | Mac | What they need |
+| --- | --- | --- | --- | --- |
+| Android phones | Yes | Yes | Yes | Nothing to install. Phonecrew fetches Google's tools when you accept Google's terms, a download of about 2 GB. If you have Android Studio, it uses that. The processor must be able to run virtual machines, which most can. |
+| Browser phones | Yes | Yes | Yes | A browser such as Google Chrome. If there is none, Phonecrew fetches one. They are for web apps only: a browser in the size of a phone, light and quick to start. **They are not real phones**, so test on the other kinds too. |
+| iPhones | | | Yes | Apple's Xcode, free in the App Store. Apple allows them only on a Mac. Join one, and you can use its iPhones from Windows and Linux. |
+
+Computers with an ARM processor: a Mac runs all three, Linux only browser phones, and there is no
+Phonecrew for Windows on ARM.
 
 Give Phonecrew your app as a file, or the address of a website, which opens in Safari on
 iPhones and in Chrome on Android phones. Your app needs a small change to use separate
@@ -137,7 +147,7 @@ The same button may lead a supervisor to another page than a guard. Such a phone
 - **Routines** play scripts in order: supervisors confirm the team, everyone starts
   work, then managers approve the hours.
 - **Set times** run a check, script or routine by itself on the days you choose,
-  while Phonecrew is open. It keeps your Mac awake for them, and can open by itself
+  while Phonecrew is open. It keeps your computer awake for them, and can open by itself
   when you log in.
 
 <picture>
@@ -180,26 +190,32 @@ the Phones page add and remove phones.
 
 ### Make it yours
 
-White or black, or like your Mac. The side bar folds away with **⌘B**, **⌘K** finds
+White or black, or like your computer. The side bar folds away with **⌘B**, and **⌘K** finds
 any phone, script or page, and the **View** button sets the size of the phones and
 what stands under them.
 
-## Use it from another computer
+## Many computers, one control room
 
-Let the Mac do the work, and use its phones from a Windows, Linux or Mac laptop in the
-same network or VPN. The laptop needs no Xcode and no Android Studio, only Phonecrew.
+When one computer is too small, add more: a PC under the desk, a colleague's laptop, a
+server in the cloud, a Mac for the iPhones. Their phones appear on your page as if they
+were all on yours, and do the same as the phone in your hand.
 
-1. On the Mac, go to **Computers**, switch it on, and press **Add a computer**.
-2. Open Phonecrew on the laptop, and type the code that the Mac shows.
-3. On the Mac, press **Allow**.
+1. On your computer, open **Computers**, press **Add a computer** and **Show a code**.
+2. On the other one, open Phonecrew, choose **Run phones for another computer**, and type
+   the code. A server without a screen does it with `phonecrew lend`.
+3. On yours, press **Allow**.
 
-**Get it for [Windows](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.4.1-windows.zip) or [Linux](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.4.1-linux.tar.gz)**, about 8 MB each. A Mac laptop uses the same app
-as the Mac. [Control your phones from another computer](docs/computers.md) tells what to
-expect, how it is protected, and what is not tried yet.
+New phones go where there is most room. **Computers** shows how many phones each one runs, how busy
+it is, and what is wrong. When a computer goes away, its phones wait, and come back with
+it. You can also **control** a strong computer from a light laptop, in the same way.
+
+Everything between them is encrypted, with no server in the middle. They only have to reach
+each other: in one network, in a VPN, or because one has an address on the internet.
+[Phonecrew on several computers](docs/computers.md) tells more, also what is not tried yet.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/computers-dark.png">
-  <img src="docs/images/computers-light.png" alt="The Computers page with the code for a laptop, and a laptop that is connected">
+  <img src="docs/images/computers-light.png" alt="The Computers page with three computers. Each shows how many phones are on, and how much memory, processor and disk is free">
 </picture>
 
 ## Ask an AI to do it
@@ -225,12 +241,14 @@ The AI never sees the passwords. It can switch phones off, but not delete them.
 | **Staying signed in** | 🟡&nbsp;Partly | Browser phones: 30 were still signed in after being switched off and on. iPhones and Android phones keep their storage too, but this is not confirmed on a Mac yet. |
 | **Android** | 🟡&nbsp;Not&nbsp;yet | On that Mac, Google's emulator 37.1.11 freezes while starting. Google lists a fix for freezes at the start in 37.3.10, which has not been tried there yet. |
 | **10 to 15 phones** | 🟡&nbsp;Not&nbsp;yet | Never more than 5 real iPhones at once, and none with Android. |
-| **From another computer** | 🟡&nbsp;Not&nbsp;yet | Works between Phonecrews on one cloud computer, and the Windows program works in Wine, a stand-in for Windows. Not tried on a real Windows computer, over Wi-Fi, or with a real Mac. |
+| **Linux** | 🟡&nbsp;Partly | Browser phones work on a cloud computer. A real Android 14 phone works there too: Phonecrew fetched Google's tools, prepared the phone, started it, and installed and opened an app, without Android Studio. That computer can't run virtual machines, so it took half an hour, needed longer time limits, and says nothing about the speed. |
+| **Windows** | 🟡&nbsp;Not&nbsp;yet | The program starts and shows its page in Wine, a stand-in for Windows. Nobody has tried it on a real Windows computer yet. |
+| **Many computers** | 🟡&nbsp;Partly | Four Phonecrews on one cloud computer worked together. Seven phones on three of them did the same, and were level after about 0.3 seconds. Not tried between real computers, over Wi-Fi or a VPN. |
 | **Google sign-in, ChatGPT** | 🟡&nbsp;Not&nbsp;yet | Built, but nobody has tried them. |
 
 [Every feature, and how it was tried](docs/proven.md) has the whole list.
 
-How many phones stay smooth depends on your Mac and your app. The **Speed test** tab
+How many phones stay smooth depends on your computers and your app. The **Speed test** tab
 adds them one by one and tells you. Phones that wait cost little, but phones that all
 work at the same moment share one processor.
 
@@ -245,7 +263,7 @@ work at the same moment share one processor.
   it, so an Android phone with Google services falls asleep after 3 minutes
   without use, and wakes when you open it or run something on it. While it sleeps
   it gets no push messages. Change this in **Settings**.
-- **It protects your Mac.** Phones start a few at a time. Before each one it
+- **It protects your computer.** Phones start a few at a time. Before each one it
   checks the memory, and it adds none when less than 20% is free or macOS says it
   is about to run out.
 
@@ -268,10 +286,10 @@ Measured by GitHub's test computers, which are weaker than a 2021 MacBook Pro, t
 ## Good to know
 
 <details>
-<summary><b>Your Mac is low on memory</b></summary>
+<summary><b>The computer is low on memory</b></summary>
 <br>
 
-Close apps you don't need, such as browser windows with many tabs, and press **Start** again. **Start anyway** skips the check, but the whole Mac may become slow.
+Close apps you don't need, such as browser windows with many tabs, and press **Start** again. **Start anyway** skips the check, but the whole computer may become slow. Or add another computer.
 
 </details>
 
@@ -287,8 +305,8 @@ The reason is in red under the phone. The **Activity** tab shows what each job d
 <summary><b>Android phones don't start</b></summary>
 <br>
 
-First update the **Android Emulator** in Android Studio, under **Settings, Android
-SDK, SDK Tools**. Older ones can freeze while they start. When the emulator still
+First look at **Settings, What phones need**: it says what is missing on this computer, and
+updates Google's **Android Emulator**. Older ones can freeze while they start. When the emulator still
 closes, Phonecrew tries up to six ways to start it, the last one just like Android
 Studio does it, and remembers the one that works. That can take several minutes, once.
 If none works, **Activity** shows where the emulator hangs.
@@ -319,12 +337,12 @@ as it does on your phone is left alone.
 <summary><b>Where your data is</b></summary>
 <br>
 
-Your setup, logins, scripts and reports stay on your Mac, in the folder
+Your setup, logins, scripts and reports stay on your computer, in the folder
 **Phonecrew** in your home folder. The logins are readable only by you.
 Phones keep their apps, accounts and data when you switch them off, quit, restart
-the Mac or update Phonecrew. Before a change that would make a phone new, Phonecrew
+the computer or update Phonecrew. Before a change that would make a phone new, Phonecrew
 asks you. The page
-works only on this Mac, and only with a secret key in its address, unless you let
+works only on this computer, and only with a secret key in its address, unless you let
 another computer in on the **Computers** page. Nothing runs
 in the background after you press **Quit** with the phones switched off.
 
@@ -339,15 +357,16 @@ an AI that you connect sees what is on the screens.
 <summary><b>Update, free disk space, or remove Phonecrew</b></summary>
 <br>
 
-- **To update,** drag the newer Phonecrew onto Applications and open it. Your setup
-  is kept.
+- **To update,** press **Quit**, put the newer Phonecrew in the place of the old one, and
+  open it. Your setup is kept. Update joined computers too.
 - **To free disk space,** press **Delete all phones** at the end of
   **Settings**. Your own simulators and Android Studio phones are never touched.
   Logs of old runs are in `Phonecrew/.phonecrew/reports`; delete them when you
   like. Of the results with pictures, in `runs` next to it, only the last 100 stay.
 - **To remove it,** delete all phones as above, press **Quit**, and delete Phonecrew,
-  the **Phonecrew** folder in your home folder, and
-  `~/Library/Application Support/Phonecrew`.
+  the **Phonecrew** folder in your home folder, and the folder with its tools:
+  `~/Library/Application Support/Phonecrew` on a Mac, `%LOCALAPPDATA%\Phonecrew` on
+  Windows, `~/.local/share/phonecrew` on Linux.
 
 </details>
 
@@ -357,7 +376,7 @@ an AI that you connect sees what is on the screens.
 | --- | --- |
 | [Prepare your app](docs/your-app.md) | Builds, separate IP addresses, signing in |
 | [Let an AI use the phones](docs/ai.md) | Claude, Codex and ChatGPT, and what an AI can do |
-| [Control your phones from another computer](docs/computers.md) | A Windows, Linux or Mac laptop as the control room of your Mac |
+| [Phonecrew on several computers](docs/computers.md) | Join PCs, Macs and servers, or control them from a laptop |
 | [Phonecrew in Terminal](docs/terminal.md) | Every command, and what scripts can use |
 | [All settings](fleet.example.yaml) | The setup file, with an explanation of each line |
 | [Android containers](docs/android-containers.md) | Android phones without Google services |
@@ -370,7 +389,7 @@ Download this repository (**Code, Download ZIP**), unpack it, and open
 **`Start Phonecrew.command`**. It downloads about 250 MB of tools, builds the
 program, and keeps everything, your setup too, inside that folder.
 `release/build.sh` makes the `.dmg` on a Linux computer, and
-`release/build-laptops.sh` the programs for Windows and Linux laptops.
+`release/build-others.sh` the programs for Windows and Linux.
 
 </details>
 

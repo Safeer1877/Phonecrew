@@ -1,13 +1,20 @@
 Use Phonecrew on Windows
 1. Take Phonecrew.exe out of the zip file, for example to your desktop.
 2. Open it. Phonecrew appears in your browser.
-3. Type the code from the computer with your phones. That one shows it on its
-   Computers page.
+3. Choose the phones you want, and press Start. What Android phones need,
+   Phonecrew gets from Google after you agree to Google's terms.
+
+You can also use this computer together with others: to control the phones of
+another one, or to run phones for it. See the Computers page.
 
 The first time, Windows says that it protected your PC. That is because
 Phonecrew is not signed with a paid certificate.
 1. Press More info.
 2. Press Run anyway.
 
-To stop, press Quit on the page. To remove Phonecrew, delete Phonecrew.exe and
-the folder Phonecrew in your user folder.
+To stop, press Quit on the page.
+
+To remove Phonecrew, press Delete all phones in Settings, then Quit. Delete
+Phonecrew.exe, the folder Phonecrew in your user folder, and the folder
+%LOCALAPPDATA%\Phonecrew with the tools for the phones. You can paste that name
+into the address bar of the File Explorer.

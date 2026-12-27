@@ -20,8 +20,8 @@ alone, `ios: {keep: [web, widgets]}` in `fleet.yaml` is enough.
 
 ## Separate IPs
 
-Each phone talks to its own port on your Mac. Phonecrew passes the request to
-your backend, online or on the Mac, with that phone's IP in the `X-Phone-IP`
+Each phone talks to its own port on your computer. Phonecrew passes the request to
+your backend, online or on that computer, with that phone's IP in the `X-Phone-IP`
 header, and also in the usual `X-Forwarded-For` and `X-Real-IP`. Prefer
 `X-Phone-IP` for an online backend, because hosting services often rewrite the
 other two.
@@ -46,7 +46,7 @@ app uses its usual address. If an app never uses the relay, a script run prints 
 [`e2e`](../e2e) are small working examples for both.
 
 An app that you can't change, such as a downloaded one, still runs and can be
-scripted, but its phones all show your Mac's own IP.
+scripted, but its phones all show your computer's own IP.
 
 The relay also carries live connections (WebSockets), and adjusts redirects and
 cookies so logins keep working. It can't change full addresses written inside
@@ -81,5 +81,5 @@ frame. Two kinds of apps need your help:
   read its buttons, and the check says that nothing readable came up. You can still
   use such phones together by hand.
 
-The logins are stored in `fleet.yaml` on your Mac, readable only by you. Reports
+The logins are stored in `fleet.yaml` on your computer, readable only by you. Reports
 and pictures can contain what was typed, passwords included. Git ignores both.

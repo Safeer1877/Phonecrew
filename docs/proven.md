@@ -1,6 +1,6 @@
 # What is proven, feature by feature
 
-This list says how each part of Phonecrew 1.4.1 was tried. "Works" in one column says
+This list says how each part of Phonecrew 1.5.0 was tried. "Works" in one column says
 nothing about the others.
 
 - **On a real Mac:** by its user, on a 2021 MacBook Pro with 32 GB of memory, with
@@ -41,7 +41,37 @@ nothing about the others.
 | Results in a terminal | Not tried | Works | Works |
 | AI apps through MCP | Not tried | Works, with a test program in place of the AI | Works |
 | ChatGPT through a tunnel | Not tried | Not tried | |
-| Another computer controls the phones | Not tried | Works on one computer, the Windows program in Wine | Works |
+| Android tools fetched by Phonecrew, without Android Studio | Not tried | A real Android 14 with emulator 37.3.10 in the cloud: fetched, prepared, started | Works |
+| A browser fetched by Phonecrew | Not tried | Works | Works |
+
+## On Windows and Linux
+
+| | Tried in the cloud | Real computer of a user |
+| --- | --- | --- |
+| Linux: browser phones | Works | Not tried |
+| Linux: Android phones | One real Android 14: start, picture, install and open an app. With longer time limits, because that computer can't run virtual machines and is many times slower | Not tried |
+| Linux on ARM | The program was built, but never started | Not tried |
+| Windows: the program starts, shows its page and joins others | Works in Wine, a stand-in for Windows | Not tried |
+| Windows: browser phones and Android phones | Not tried | Not tried |
+| Windows: file windows, opening at login, keeping awake, switching on virtual machines | Not tried | Not tried |
+
+## Over several computers
+
+Tried with four Phonecrews on one Linux computer in the cloud, each with its own name, folder
+and phones, and with real browser phones. So nothing here says how fast a real network is.
+
+| | Status |
+| --- | --- |
+| Join with a code from either side, also on a server without a screen | Works |
+| New phones go where there is room, a group set to one computer, a phone stays where it is | Works |
+| Seven phones on three computers do the same together | Works, all level after about 0.3 seconds |
+| Live picture of a phone two computers away | Works |
+| Checks, scripts, results, status and pictures over all of them, on the page and in a terminal | Works |
+| A computer goes away and comes back: its phones wait, and go on | Works |
+| Take a break, go on, remove, delete its phones | Works |
+| Control the phones from a laptop | Works on one computer, the Windows program in Wine |
+| iPhones and Android phones on another computer | Works with stand-ins only |
+| Two real computers, Wi-Fi, VPN, firewalls, a server over the internet | Not tried |
 
 Something in the "Not tried" cells that you did try? What you saw, with the log from the
 **Activity** page, is worth a lot here.
