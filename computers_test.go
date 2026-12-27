@@ -102,6 +102,27 @@ func TestCountAfterJoining(t *testing.T) {
 	count("with one that nobody wrote down")
 }
 
+// A phone that ran before the first computer joined is switched off here when
+// its group moves there, so it doesn't go on unseen.
+func TestMoveToTheFirstComputer(t *testing.T) {
+	main := newDesk(t, crewOfThree)
+	main.must(main.finish(request{Action: "start"}))
+	c := main.lends(newHelper(t, "ios", "android"), false)
+	main.setup(strings.ReplaceAll(farCrew, "%s", c.Name))
+	main.must(main.finish(request{Action: "start"}))
+	all, err := filepath.Glob(filepath.Join(main.state, "ios", "*"))
+	main.must(err)
+	for _, one := range all {
+		if data, _ := os.ReadFile(one); strings.HasPrefix(string(data), "Booted ") && !strings.Contains(one, "phonecrew.lent.") {
+			t.Errorf("%s is still on here", filepath.Base(one))
+		}
+	}
+	main.s.refresh()
+	if all := main.computers(); all[0].On != 0 || all[0].Phones != 0 || all[1].On != 3 || all[1].Phones != 3 {
+		t.Errorf("the control room says %d of %d here and %d of %d there", all[0].On, all[0].Phones, all[1].On, all[1].Phones)
+	}
+}
+
 // A computer that was just allowed gets a moment to answer before the page says
 // that it can't be reached.
 func TestNewComputerConnects(t *testing.T) {
