@@ -155,7 +155,10 @@ func (f *Fleet) settle(ctx context.Context, phones []*Phone) map[*Phone]error {
 			}
 			var exists bool
 			if to, exists = found[p.Engine+" "+p.Name]; !exists {
-				to = f.roomiest(rooms, p)
+				var fits bool
+				if to, fits = f.roomiest(rooms, p); !fits {
+					continue // this computer's tools say what is missing, and later another one may have it
+				}
 			}
 		}
 		if known {
@@ -236,8 +239,9 @@ func (f *Fleet) rooms(ctx context.Context) []room {
 	return out
 }
 
-// roomiest chooses where a new phone fits best, and takes the room.
-func (f *Fleet) roomiest(rooms []room, p *Phone) string {
+// roomiest chooses where a new phone fits best, and takes the room. It fits
+// nowhere if no computer has the tools for it.
+func (f *Fleet) roomiest(rooms []room, p *Phone) (at string, fits bool) {
 	need := needMB(p, f.c.Android)
 	best := -1
 	for i, r := range rooms {
@@ -246,11 +250,11 @@ func (f *Fleet) roomiest(rooms []room, p *Phone) string {
 		}
 	}
 	if best < 0 {
-		return here // whose tools say what is missing
+		return here, false
 	}
 	rooms[best].memoryMB -= need
 	rooms[best].on++
-	return rooms[best].at
+	return rooms[best].at, true
 }
 
 // canRun tells which kinds of phones a computer has everything for.

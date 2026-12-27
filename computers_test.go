@@ -423,3 +423,47 @@ func TestSpeedOverComputers(t *testing.T) {
 		t.Errorf("an AI is told:\n%s", says)
 	}
 }
+
+// A phone that no computer has the tools for says what is missing, breaks
+// nothing else, and finds its place once such a computer is there.
+func TestNoComputerForIt(t *testing.T) {
+	main, helper := newDesk(t, crewOfThree), newHelper(t, "android")
+	c := main.lends(helper, false)
+	main.setup(strings.ReplaceAll(farCrew, `computer: "%s", `, ""))
+	path := os.Getenv("PATH")
+	tools := t.TempDir() // all but Apple's
+	for _, dir := range filepath.SplitList(path) {
+		if files, _ := os.ReadDir(dir); strings.Contains(dir, "testdata") {
+			for _, f := range files {
+				if f.Name() != "xcrun" {
+					main.must(os.Symlink(filepath.Join(dir, f.Name()), filepath.Join(tools, f.Name())))
+				}
+			}
+			t.Setenv("PATH", tools+string(filepath.ListSeparator)+strings.Replace(path, dir+string(filepath.ListSeparator), "", 1))
+		}
+	}
+	if err := main.finish(request{Action: "start"}); err == nil {
+		t.Error("iPhones without a Mac")
+	}
+	main.s.refresh()
+	st := main.look()
+	if st.Problem != "" || !strings.Contains(st.Phones[0].Note, "iPhones run on a Mac only") || st.Phones[0].State != Off {
+		t.Errorf("problem %q, %+v", st.Problem, st.Phones[0])
+	}
+	if p := st.Phones[2]; p.State != On {
+		t.Errorf("the Android phone: %+v", p)
+	}
+	main.must(main.finish(request{Action: "stop"}))
+
+	t.Setenv("PATH", path)
+	helper.s.lent.gage.mu.Lock()
+	helper.s.lent.gage.can = &Welcome{IPhone: Ready{OK: true}, Android: Ready{OK: true}}
+	helper.s.lent.gage.mu.Unlock()
+	main.until("it can run iPhones", func() bool { r := main.computers()[1].Ready; return r != nil && r.IPhone.OK })
+	main.memory = func(context.Context) (Memory, error) { return Memory{FreePercent: 21}, nil }
+	main.s.fleet.memory = main.memory
+	main.must(main.finish(request{Action: "start"}))
+	if at := main.s.fleet.home(main.s.fleet.c.phones[0]); at != c.ID {
+		t.Errorf("the iPhone lives on %q", at)
+	}
+}

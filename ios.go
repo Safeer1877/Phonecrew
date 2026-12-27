@@ -62,8 +62,16 @@ func (d *iosDevice) change(ctx context.Context, args ...string) (string, error) 
 	return strings.TrimSpace(out), err
 }
 
+// noMac tells that this computer can't have iPhones at all.
+func noMac() error {
+	if _, err := exec.LookPath("xcrun"); err != nil { // every Mac has it
+		return errors.New("iPhones run on a Mac only. If you have one, join it under Computers")
+	}
+	return nil
+}
+
 func (d *iosDevice) Names(ctx context.Context) ([]string, error) {
-	if _, err := exec.LookPath("xcrun"); err != nil {
+	if noMac() != nil {
 		return nil, nil // Android only
 	}
 	sims, err := d.sims.get(ctx)
@@ -76,6 +84,9 @@ func (d *iosDevice) Names(ctx context.Context) ([]string, error) {
 
 // find returns nil when this phone has not been created yet.
 func (d *iosDevice) find(ctx context.Context, p *Phone) (*simulator, error) {
+	if noMac() != nil {
+		return nil, nil
+	}
 	sims, err := d.sims.get(ctx)
 	if err != nil {
 		return nil, err
@@ -117,6 +128,9 @@ func (d *iosDevice) Use(context.Context, *Phone) (func(), error) { return func()
 // slimmed and started once. macOS shares the files of a copy with the master,
 // so a copy takes little disk space, and it skips the slow first start.
 func (d *iosDevice) Up(ctx context.Context, p *Phone) error {
+	if err := noMac(); err != nil {
+		return err
+	}
 	sim, err := d.find(ctx, p)
 	if err != nil {
 		return err
