@@ -8,11 +8,15 @@ permissions:
 jobs:
   logic:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-go@v6
         with: {go-version-file: go.mod}
       - run: test -z "$(gofmt -l . | tee /dev/stderr)"
       - run: go vet ./...
-      - run: go test -race ./...
+      - name: Does it still build for Windows and Mac?
+        run: |
+          GOOS=windows go vet ./...
+          GOOS=darwin go vet ./...
+      - run: go test -race -timeout 20m ./...

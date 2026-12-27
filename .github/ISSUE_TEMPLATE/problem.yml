@@ -1,0 +1,61 @@
+name: Report a problem
+description: Something doesn't work, or you are stuck.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Everybody can read this. Leave out logins, private addresses and names, also in the log and in pictures.
+        A security problem goes [here](https://github.com/Safeer1877/Phonecrew/security/policy) instead.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, step by step, what you expected, and what came instead. A picture helps.
+    validations:
+      required: true
+  - type: dropdown
+    id: system
+    attributes:
+      label: Where does Phonecrew run?
+      options:
+        - Windows 11
+        - Windows 10
+        - Mac
+        - Linux, Intel or AMD
+        - Linux, ARM
+        - Several computers (name them below)
+    validations:
+      required: true
+  - type: dropdown
+    id: phones
+    attributes:
+      label: Which phones?
+      multiple: true
+      options:
+        - iPhones
+        - Android phones
+        - Browser phones
+        - It happens before any phone starts
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version of Phonecrew
+      description: It is at the end of Settings.
+      placeholder: 1.5.0
+    validations:
+      required: true
+  - type: input
+    id: computer
+    attributes:
+      label: Your computer
+      description: Processor, memory, and the exact version of the system.
+      placeholder: Intel Core i7-12700, 32 GB, Windows 11 24H2
+  - type: textarea
+    id: log
+    attributes:
+      label: The log
+      description: Open Activity, press Copy the full log, and paste it here. Take out what is private first.
+      render: text

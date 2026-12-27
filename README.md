@@ -27,7 +27,8 @@
 </table>
 
 <p align="center">
-  <sub>Version 1.5.0, free, under the <a href="#license">Apache License 2.0</a>. <a href="https://github.com/Safeer1877/Phonecrew/tree/downloads#check-the-files">Check a download</a></sub>
+  <sub>Version 1.5.0, free, under the <a href="#license">Apache License 2.0</a>. <a href="https://github.com/Safeer1877/Phonecrew/tree/downloads#check-the-files">Check a download</a><br>
+  <a href="https://phonecrew.vercel.app"><b>phonecrew.vercel.app</b></a></sub>
 </p>
 
 <p align="center">
@@ -36,7 +37,8 @@
   <a href="#many-computers-one-control-room">Many computers</a> &nbsp;&nbsp;&nbsp;
   <a href="#ask-an-ai-to-do-it">Use it with AI</a> &nbsp;&nbsp;&nbsp;
   <a href="#what-is-proven-so-far">What is proven</a> &nbsp;&nbsp;&nbsp;
-  <a href="#guides">Guides</a>
+  <a href="#guides">Guides</a> &nbsp;&nbsp;&nbsp;
+  <a href="#help-ideas-and-contributing">Contribute</a>
 </p>
 
 <br>
@@ -120,6 +122,9 @@ Claude, ChatGPT and other AI apps can start, watch and use the phones.
 | Browser phones | Yes | Yes | Yes | A browser such as Google Chrome. If there is none, Phonecrew fetches one. They are for web apps only: a browser in the size of a phone, light and quick to start. **They are not real phones**, so test on the other kinds too. |
 | iPhones | | | Yes | Apple's Xcode, free in the App Store. Apple allows them only on a Mac. Join one, and you can use its iPhones from Windows and Linux. |
 
+**Yes** says what Phonecrew is built for. What has really run so far, and on which computer, is under
+[What is proven so far](#what-is-proven-so-far).
+
 Computers with an ARM processor: a Mac runs all three, Linux only browser phones, and there is no
 Phonecrew for Windows on ARM.
 
@@ -172,7 +177,7 @@ The same button may lead a supervisor to another page than a guard. Such a phone
 
 Four checks are ready to run: does the app open, can everyone sign in, are they still
 signed in, and a walk through the app that leaves alone what sounds like sending, paying,
-deleting or signing out. They understand apps in about 35 languages,
+deleting or signing out. They know the words of about 35 languages, 12 of which were tried,
 close cookie notices, and get past an introduction to the sign-in.
 
 Each run says which phones passed, which failed and why, with a picture of every
@@ -313,6 +318,7 @@ Close apps you don't need, such as browser windows with many tabs, and press **S
 <br>
 
 The reason is in red under the phone. The **Activity** tab shows what each job did, and copies the full log.
+If the reason doesn't help you, [report it](#help-ideas-and-contributing).
 
 </details>
 
@@ -396,32 +402,15 @@ an AI that you connect sees what is on the screens.
 | [All settings](fleet.example.yaml) | The setup file, with an explanation of each line |
 | [Android containers](docs/android-containers.md) | Android phones without Google services |
 
-<details>
-<summary><b>Build it yourself</b></summary>
-<br>
+## Help, ideas and contributing
 
-Download this repository (**Code, Download ZIP**), unpack it, and open
-**`Start Phonecrew.command`**. It downloads about 250 MB of tools, builds the
-program, and keeps everything, your setup too, inside that folder.
-`release/build.sh` makes the `.dmg` on a Linux computer, and
-`release/build-others.sh` the programs for Windows and Linux.
-
-</details>
-
-<details>
-<summary><b>Tests</b></summary>
-<br>
-
-- `go test -race ./...` checks the program's logic in a few minutes, with
-  stand-ins for the phone tools. It runs on every push.
-- `node demo/record.js` makes the films of this page again, with the made-up staff app in
-  `demo/app`.
-- `e2e/check.sh iphone`, `emulator` or `containers` runs the whole cycle on real
-  simulated phones, with a small app and backend made for it. GitHub can do this
-  too: open **Actions**, choose **Real phones**, then **Run workflow**. It uses
-  your GitHub minutes, and Mac minutes cost about ten times more than Linux ones.
-
-</details>
+| You want to | Go here |
+| --- | --- |
+| Report a bug, or ask for help | [Report a problem](https://github.com/Safeer1877/Phonecrew/issues/new?template=problem.yml) |
+| Suggest something | [Share an idea](https://github.com/Safeer1877/Phonecrew/issues/new?template=idea.yml) |
+| Say what worked or didn't on your computer | [Tell what you tried](https://github.com/Safeer1877/Phonecrew/issues/new?template=tried.yml). No code needed, and most useful now: real Windows computers, Android phones, and two computers over a network. |
+| Change the program, the guides or the website | [How to contribute](CONTRIBUTING.md): build it, test it, and send a pull request. |
+| Report a security problem | [Privately, not as an issue](SECURITY.md) |
 
 ## Built on
 

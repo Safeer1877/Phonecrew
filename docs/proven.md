@@ -73,5 +73,6 @@ and phones, and with real browser phones. So nothing here says how fast a real n
 | iPhones and Android phones on another computer | Works with stand-ins only |
 | Two real computers, Wi-Fi, VPN, firewalls, a server over the internet | Not tried |
 
-Something in the "Not tried" cells that you did try? What you saw, with the log from the
-**Activity** page, is worth a lot here.
+Something in the "Not tried" cells that you did try?
+[Tell what you saw](https://github.com/Safeer1877/Phonecrew/issues/new?template=tried.yml), with the
+log from the **Activity** page. It is worth a lot here.
