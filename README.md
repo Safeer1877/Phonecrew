@@ -8,11 +8,11 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.4.0.dmg"><img src="docs/images/download.png" width="260" alt="Download for Mac"></a>
+  <a href="https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.4.1.dmg"><img src="docs/images/download.png" width="260" alt="Download for Mac"></a>
 </p>
 
 <p align="center">
-  <sub>Version 1.4.0, 82 MB. Needs a Mac with Apple silicon and macOS 15 or newer.<br>
+  <sub>Version 1.4.1, 82 MB. Needs a Mac with Apple silicon and macOS 15 or newer.<br>
   On a Windows or Linux laptop you can <a href="#use-it-from-another-computer">control the phones of your Mac</a>.</sub>
 </p>
 
@@ -81,7 +81,7 @@ Claude, ChatGPT and other AI apps can start, watch and use the phones.
 
 ## Get started
 
-1. **Install.** [Download Phonecrew](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.4.0.dmg), open the file, and drag Phonecrew onto
+1. **Install.** [Download Phonecrew](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.4.1.dmg), open the file, and drag Phonecrew onto
    the **Applications** folder.
 2. **Open.** Phonecrew appears in your browser.
 3. **Start.** Choose how many iPhones and Android phones you want, and press
@@ -130,7 +130,7 @@ The same button may lead a supervisor to another page than a guard. Such a phone
 - **Ready-made checks:** does the app open, can everyone sign in, are they still
   signed in, and a walk through the whole app that leaves alone what sounds like
   sending, paying, deleting or signing out. They understand apps in about 35
-  languages.
+  languages, close cookie notices, and get past an introduction to the sign-in.
 - **Record:** press **Record a script** on an open phone, use it, and save. Every
   other phone can then do the same with its own login.
 - **Build:** put steps in order, and try them on one phone first.
@@ -193,7 +193,7 @@ same network or VPN. The laptop needs no Xcode and no Android Studio, only Phone
 2. Open Phonecrew on the laptop, and type the code that the Mac shows.
 3. On the Mac, press **Allow**.
 
-**Get it for [Windows](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.4.0-windows.zip) or [Linux](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.4.0-linux.tar.gz)**, about 8 MB each. A Mac laptop uses the same app
+**Get it for [Windows](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.4.1-windows.zip) or [Linux](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.4.1-linux.tar.gz)**, about 8 MB each. A Mac laptop uses the same app
 as the Mac. [Control your phones from another computer](docs/computers.md) tells what to
 expect, how it is protected, and what is not tried yet.
 

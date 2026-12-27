@@ -428,22 +428,24 @@ func TestDialogs(t *testing.T) {
 		toys[1].set(func() { toys[1].dialog = "" }) // by hand
 		h.until("no phone behind", 20*time.Second, func() bool { return len(d.behind()) == 0 && onPage("home")(toys[1]) })
 	})
-	t.Run("one that only the leader has is skipped by the others", func(t *testing.T) {
-		d, toys := newCrew(t, 3, func(i int, p *toy) {
-			if i == 0 {
-				p.dialog = "Would you like to save this password?"
+	for name, pace := range map[string]time.Duration{"one that only the leader has is skipped by the others": time.Second, "also when the leader goes on at once": 100 * time.Millisecond} {
+		t.Run(name, func(t *testing.T) {
+			d, toys := newCrew(t, 3, func(i int, p *toy) {
+				if i == 0 {
+					p.dialog = "Would you like to save this password?"
+				}
+			})
+			h := d.hand()
+			h.tap(236)
+			h.until("closed", 5*time.Second, func() bool { _, _, did := toys[0].get(); return did == "Not Now" })
+			time.Sleep(pace)
+			h.tap(95)
+			h.until("clocked in", 15*time.Second, every(toys, onPage("clock")))
+			if _, _, did := toys[1].get(); did != "Clock in" {
+				t.Errorf("pressed: %s", did)
 			}
 		})
-		h := d.hand()
-		h.tap(236)
-		h.until("closed", 5*time.Second, func() bool { _, _, did := toys[0].get(); return did == "Not Now" })
-		time.Sleep(time.Second)
-		h.tap(95)
-		h.until("clocked in", 15*time.Second, every(toys, onPage("clock")))
-		if _, _, did := toys[1].get(); did != "Clock in" {
-			t.Errorf("pressed: %s", did)
-		}
-	})
+	}
 }
 
 // A phone that was too busy for a tap gets it once more, but only when asked to.

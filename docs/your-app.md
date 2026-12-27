@@ -72,5 +72,14 @@ installed. Questions that iOS and Android ask on their own are answered in about
 languages: yes to what an app needs, no to offers. When a phone asks something else,
 answer it once by hand, and the other phones do the same.
 
+The ready-made checks find the sign-in behind an introduction, on two pages, or in a
+frame. Two kinds of apps need your help:
+
+- **An app that wants a code from a message or another app.** The check stops there
+  and says so. Sign in once by hand, or let your test backend accept a fixed code.
+- **An app that draws everything itself**, such as a game on a canvas. Phonecrew can't
+  read its buttons, and the check says that nothing readable came up. You can still
+  use such phones together by hand.
+
 The logins are stored in `fleet.yaml` on your Mac, readable only by you. Reports
 and pictures can contain what was typed, passwords included. Git ignores both.

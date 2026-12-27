@@ -33,6 +33,7 @@ type crew struct {
 	finger    *finger // on the leader's screen now
 	inputs    int     // done on the leader so far
 	now       *view   // its screen when it was last at rest
+	rests     []*view // the last few of those
 	lastTap   *step
 	lastDrag  time.Time // zero once the screen came to rest again
 	shift     bool
@@ -573,6 +574,9 @@ func (c *crew) watch() {
 		c.mu.Lock()
 		if v.after == c.inputs && c.finger == nil {
 			c.now, c.lastDrag, c.stir, c.glide = v, time.Time{}, false, nil
+			if c.rests = append(c.rests, v); len(c.rests) > 12 {
+				c.rests = slices.Delete(c.rests, 0, 1)
+			}
 			for _, f := range c.followers {
 				f.add(&step{number: c.inputs, what: "comparing", act: compare, seen: seen(v), spare: true})
 			}

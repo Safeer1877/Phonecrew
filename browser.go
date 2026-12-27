@@ -607,6 +607,15 @@ const webThings = `(() => {
 	const W = innerWidth, H = innerHeight, out = [], skip = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'HEAD', 'svg']);` + webWords + `
 	const add = (type, e, r, text, more) => out.push({ type, label: text, id: e.id || e.getAttribute('data-testid') || '', value: '', enabled: !e.disabled && e.getAttribute('aria-disabled') !== 'true',
 		frame: { x: r.left / W, y: r.top / H, w: r.width / W, h: r.height / H }, ...more });
+	// Something else may be in front of it, such as a notice or a menu.
+	const up = e => e.parentElement ?? e.getRootNode().host ?? null, holds = (a, b) => { for (; b; b = up(b)) if (a === b) return true; return false; };
+	const under = (x, y) => { let e = document.elementFromPoint(x, y); for (let d; e?.shadowRoot && (d = e.shadowRoot.elementFromPoint(x, y)) && d !== e;) e = d; return e; };
+	const behind = (e, r, s) => {
+		if (s.pointerEvents === 'none') return false;
+		const p = e.parentElement, near = p && p !== document.body && p.getBoundingClientRect().height < H * .3 ? p : e;
+		const left = Math.max(0, r.left), right = Math.min(W, r.right), top = Math.max(0, r.top), bottom = Math.min(H, r.bottom);
+		return ![[.5, .5], [.2, .5], [.8, .5], [.5, .2], [.5, .8]].some(([u, v]) => { const n = under(left + (right - left) * u, top + (bottom - top) * v); return !n || holds(near, n) || holds(n, e); });
+	};
 	const walk = root => {
 		for (const e of root.children) {
 			if (skip.has(e.tagName)) continue;
@@ -614,11 +623,14 @@ const webThings = `(() => {
 			if (s.display === 'none' || s.visibility === 'hidden' && !e.children.length) continue;
 			const r = e.getBoundingClientRect(), seen = r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < H && r.right > 0 && r.left < W && s.opacity !== '0' && s.visibility !== 'hidden';
 			const role = e.getAttribute('role') || '', tag = e.tagName;
+			if (seen && (role === 'progressbar' || tag === 'PROGRESS')) add('ProgressBar', e, r, '');
+			if (seen && tag === 'IFRAME') { if (!behind(e, r, s)) add('Frame', e, r, ''); continue; }
 			if (seen && (tag === 'INPUT' && !/^(submit|button|reset|checkbox|radio|hidden|image|file|range|color)$/.test(e.type) || tag === 'TEXTAREA' || e.isContentEditable && !e.parentElement?.isContentEditable)) {
-				add('TextField', e, r, label(e), { value: words(e.value ?? e.innerText), secure: e.type === 'password' });
+				if (!behind(e, r, s)) add('TextField', e, r, label(e), { value: words(e.value ?? e.innerText), secure: e.type === 'password' });
 				continue;
 			}
 			if (seen && (/^(BUTTON|SELECT|SUMMARY)$/.test(tag) || tag === 'A' && e.href || tag === 'INPUT' || /^(button|link|tab|menuitem|checkbox|radio|switch|option)$/.test(role))) {
+				if (behind(e, r, s)) continue;
 				const kind = tag === 'A' || role === 'link' ? 'Link' : e.type === 'checkbox' || e.type === 'radio' || /checkbox|radio|switch/.test(role) ? 'Switch' : 'Button';
 				add(kind, e, r, label(e), kind === 'Switch' ? { value: String(e.checked ?? e.getAttribute('aria-checked') === 'true') } : tag === 'SELECT' ? { value: words(e.selectedOptions[0]?.textContent) } : {});
 				continue;
@@ -630,6 +642,13 @@ const webThings = `(() => {
 			if (e.shadowRoot) walk(e.shadowRoot);
 		}
 	};
+	// Flutter draws its apps itself, and only names things once it is asked to, by a
+	// click on the middle of this.
+	const flutter = document.querySelector('flt-semantics-placeholder');
+	if (flutter) {
+		const r = flutter.getBoundingClientRect();
+		flutter.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 }));
+	}
 	const list = document.querySelector('phonecrew-list')?.shadowRoot; // it covers the rest
 	if (list ?? document.body) walk(list ?? document.body);
 	return out.slice(0, 600);
@@ -637,7 +656,63 @@ const webThings = `(() => {
 
 func (t *tab) things(ctx context.Context) ([]device.Element, error) {
 	var out []device.Element
-	return out, t.run(ctx, webThings, &out)
+	if err := t.run(ctx, webThings, &out); err != nil {
+		return nil, err
+	}
+	framed := false
+	out = slices.DeleteFunc(out, func(e device.Element) bool {
+		framed = framed || e.Type == "Frame"
+		return e.Type == "Frame"
+	})
+	if framed {
+		out = append(out, t.framed(ctx)...)
+	}
+	return out, nil
+}
+
+// framed lists what is in the pages inside the page, such as a sign-in form that
+// another website provides. What can't be read is left out.
+func (t *tab) framed(ctx context.Context) (out []device.Element) {
+	type frame struct {
+		Frame       struct{ ID string }
+		ChildFrames []frame
+	}
+	var tree struct{ FrameTree frame }
+	if t.page(ctx, "DOM.enable", nil, nil) != nil || t.page(ctx, "Page.getFrameTree", nil, &tree) != nil {
+		return nil
+	}
+	todo := tree.FrameTree.ChildFrames
+	for i := 0; i < len(todo) && i < 12; i++ {
+		todo = append(todo, todo[i].ChildFrames...)
+		var owner struct{ BackendNodeID int }
+		var box struct{ Model struct{ Content []float64 } }
+		var world struct{ ExecutionContextID int }
+		var things []device.Element
+		id := fields{"frameId": todo[i].Frame.ID}
+		if t.page(ctx, "DOM.getFrameOwner", id, &owner) != nil ||
+			t.page(ctx, "DOM.getBoxModel", fields{"backendNodeId": owner.BackendNodeID}, &box) != nil || len(box.Model.Content) != 8 {
+			continue // it isn't shown
+		}
+		id["worldName"] = "phonecrew-frames"
+		if t.page(ctx, "Page.createIsolatedWorld", id, &world) != nil {
+			continue
+		}
+		t.mu.Lock()
+		session := t.session
+		t.mu.Unlock()
+		if t.evaluate(ctx, session, fields{"expression": webThings, "returnByValue": true, "contextId": world.ExecutionContextID}, &things) != nil {
+			continue
+		}
+		at := box.Model.Content // its corners, clockwise from the top left
+		x, y, w, h := at[0]/webWidth, at[1]/webHeight, (at[2]-at[0])/webWidth, (at[5]-at[1])/webHeight
+		for _, e := range things {
+			if e.Type != "Frame" {
+				e.Frame = device.Rect{X: x + e.Frame.X*w, Y: y + e.Frame.Y*h, W: e.Frame.W * w, H: e.Frame.H * h}
+				out = append(out, e)
+			}
+		}
+	}
+	return out
 }
 
 /* The phone around it. */

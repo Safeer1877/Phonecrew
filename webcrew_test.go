@@ -267,6 +267,29 @@ func TestBrowserPhonesFollow(t *testing.T) {
 }
 
 // Phones that show their own data, load slower, or have something in the way.
+func TestBrowserPhonesCloseCookieNotices(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `<!doctype html><meta name=viewport content="width=device-width"><h1>Hello</h1><button style="height:44px" onclick="this.textContent='Saved'">Save</button><p>One<p>Two<p>Three`)
+		if strings.HasSuffix(r.Header.Get("X-Forwarded-For"), ".2") { // the others have seen it before
+			fmt.Fprint(w, `<div id=n style="position:fixed;inset:0;background:#fff">We use cookies<button onclick="done('all')">Accept all</button><button onclick="done('few')">Only necessary</button></div><script>const done = x => { document.title = x; n.remove(); }</script>`)
+		}
+	})
+	site := httptest.NewServer(mux)
+	t.Cleanup(site.Close)
+	m := newMouse(t, 3, site)
+	m.tap("button")
+	tab, err := m.fleetTab(m.on[1])
+	m.must(err)
+	var got string
+	if err := waitFor(m.ctx, "the button behind the notice", 5*time.Second, func() (bool, error) {
+		tab.run(m.ctx, "document.title + document.querySelector('button').textContent", &got)
+		return got == "fewSaved", nil
+	}); err != nil {
+		t.Errorf("%v: %s\n%s", err, got, strings.Join(m.s.log.list(0), "\n"))
+	}
+}
+
 func TestBrowserPhonesDiffer(t *testing.T) {
 	const style = `<!doctype html><meta name=viewport content="width=device-width"><style>body{font:16px sans-serif;margin:20px}a,button{display:block;height:44px}p{height:60px}</style>`
 	mux := http.NewServeMux()
@@ -367,4 +390,49 @@ func TestBrowserPhonesOfOtherRoles(t *testing.T) {
 	}))
 	m.tap("#home")
 	m.must(waitFor(m.ctx, "all level again", 5*time.Second, level))
+}
+
+// A browser that crashes is noticed at once, and takes part again after a start.
+func TestBrowserPhoneCrashes(t *testing.T) {
+	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, `<!doctype html><meta name=viewport content="width=device-width"><h1>Hello</h1><button style="height:44px" onclick="this.textContent = 'Saved'">Save</button>`)
+	}))
+	t.Cleanup(site.Close)
+	m := newMouse(t, 3, site)
+	crew := func() CrewState { return m.s.live.state()[0] }
+	level := func() (bool, error) { return len(crew().Behind)+len(crew().Coming) == 0, nil }
+	m.must(waitFor(m.ctx, "all level", 5*time.Second, level))
+
+	p := m.s.config().phone(m.on[1])
+	device := m.s.fleet.device(p).(*webDevice)
+	pid, ok := device.pid(m.c.deviceName(p))
+	if !ok {
+		t.Fatal("it does not run")
+	}
+	process, err := os.FindProcess(pid)
+	m.must(err)
+	m.must(process.Kill())
+	m.must(waitFor(m.ctx, "the phone counts as off", 5*time.Second, func() (bool, error) {
+		_, off := m.s.phonesIn(Off)
+		return len(off) == 1 && strings.HasPrefix(crew().Behind[m.on[1]], "It is off"), nil
+	}))
+	if log := strings.Join(m.s.log.list(0), "\n"); !strings.Contains(log, m.on[1]+" closed by itself") {
+		t.Error(log)
+	}
+	m.must(m.finish(request{Action: "start", Only: []string{m.on[1]}}))
+	m.must(waitFor(m.ctx, "all level again", 8*time.Second, level))
+	m.tap("button")
+	m.must(waitFor(m.ctx, "all saved", 5*time.Second, func() (bool, error) {
+		for _, phone := range m.on {
+			tab, err := m.fleetTab(phone)
+			if err != nil {
+				return false, err
+			}
+			var text string
+			if tab.run(m.ctx, "document.querySelector('button').textContent", &text); text != "Saved" {
+				return false, nil
+			}
+		}
+		return true, nil
+	}))
 }

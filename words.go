@@ -97,6 +97,36 @@ var (
 		"virhe", "helytelen", "hibás", "λάθος", "خطأ", "غير صحيح", "غلط", "نادرست", "गलत", "अमान्य", "ভুল", "错误", "錯誤", "不正确", "不正確", "無效", "正しくありません", "間違", "エラー", "잘못", "올바르지", "salah", "tidak valid",
 		"sai", "không đúng", "không hợp lệ", "ไม่ถูกต้อง", "שגוי", "שגיאה"}}
 
+	// What is on the way to a sign-in: notices about cookies, and introductions.
+	cookieWords = words{pattern(`\bcookies?\b|\bconsent\b|we value your privacy`), false, []string{"cookie", "çerez", "ciasteczk", "куки", "ملفات تعريف", "کوکیز", "कुकी", "クッキー", "쿠키", "privatsphäre"}}
+	noThanks    = words{pattern(`^(reject|decline|refuse|deny)( all)?( cookies)?$|^(use |accept |allow )?(only )?(strictly )?(necessary|essential|required)( cookies)?( only)?$|^continue without accepting$|^no,? thanks$`), true, []string{
+		"ablehnen", "alle ablehnen", "nur notwendige", "nur notwendige cookies", "nur erforderliche", "nur essenzielle", "tout refuser", "refuser", "refuser tout", "continuer sans accepter", "rechazar", "rechazar todo", "rechazar todas",
+		"solo necesarias", "rejeitar", "rejeitar tudo", "recusar", "recusar todos", "rifiuta", "rifiuta tutto", "rifiuta tutti", "solo necessari", "weigeren", "alles weigeren", "alleen noodzakelijke", "odrzuć", "odrzuć wszystkie",
+		"tylko niezbędne", "reddet", "tümünü reddet", "отклонить", "отклонить все", "только необходимые", "відхилити", "відхилити все", "respinge", "respinge tot", "odmítnout", "odmítnout vše", "avvisa", "avvisa alla", "afvis", "afvis alle",
+		"avvis", "avvis alle", "hylkää", "vain välttämättömät", "elutasítom", "απόρριψη", "απόρριψη όλων", "رفض", "رفض الكل", "مسترد کریں", "अस्वीकार करें", "拒绝", "全部拒绝", "拒絕", "拒否", "すべて拒否", "거부", "모두 거부", "tolak", "tolak semua", "từ chối", "ปฏิเสธ", "דחה הכל"}}
+	allRight = words{pattern(`^(i )?(accept|agree|allow|understand|consent)( (to )?all)?( cookies)?( and (continue|close|proceed))?$|^(got it|ok(ay)?|yes,? i agree|that'?s ok|close)[!.]?$`), true, []string{
+		"akzeptieren", "alle akzeptieren", "alles akzeptieren", "zustimmen", "alle zulassen", "einverstanden", "verstanden", "accepter", "tout accepter", "accepter tout", "j'accepte", "d'accord", "aceptar", "aceptar todo", "aceptar todas",
+		"acepto", "entendido", "aceitar", "aceitar tudo", "aceitar todos", "concordo", "accetta", "accetta tutto", "accetta tutti", "accetto", "ho capito", "accepteren", "alles accepteren", "akkoord", "akceptuj", "akceptuję", "zaakceptuj wszystkie",
+		"akceptuj wszystkie", "zgadzam się", "rozumiem", "kabul et", "tümünü kabul et", "anladım", "принять", "принять все", "согласен", "понятно", "прийняти", "прийняти все", "accept toate", "de acord", "přijmout", "přijmout vše", "souhlasím",
+		"prijať všetko", "godkänn", "godkänn alla", "acceptera alla", "accepter alle", "tillad alle", "godta", "godta alle", "hyväksy", "hyväksy kaikki", "elfogadom", "összes elfogadása", "αποδοχή", "αποδοχή όλων", "قبول", "قبول الكل", "موافق",
+		"قبول کریں", "منظور", "پذیرش", "स्वीकार करें", "स्वीकार", "接受", "全部接受", "同意", "接受全部", "同意する", "すべて同意", "すべて許可", "동의", "모두 동의", "모두 허용", "terima", "terima semua", "setuju", "đồng ý", "chấp nhận", "ยอมรับ", "ยอมรับทั้งหมด", "אישור", "אשר הכל"}}
+	skipWords = words{pattern(`^(skip( (intro|tour|tutorial|introduction|this|for now))?|get started|let'?s (go|start|begin)|start now|maybe later|not now)[!.]?$`), true, []string{
+		"überspringen", "los geht's", "loslegen", "jetzt starten", "passer", "ignorer", "commencer", "c'est parti", "omitir", "saltar", "empezar", "comenzar", "pular", "começar", "salta", "inizia", "overslaan", "aan de slag", "pomiń", "zaczynamy",
+		"rozpocznij", "atla", "geç", "başla", "пропустить", "начать", "пропустити", "почати", "omite", "începe", "přeskočit", "začít", "preskočiť", "hoppa över", "kom igång", "spring over", "kom i gang", "hopp over", "ohita", "aloita", "kihagyás",
+		"kezdés", "παράλειψη", "ξεκινήστε", "تخطي", "ابدأ", "ابدأ الآن", "چھوڑیں", "شروع کریں", "رد کردن", "شروع", "छोड़ें", "शुरू करें", "এড়িয়ে যান", "শুরু করুন", "跳过", "跳過", "开始", "开始使用", "開始使用", "スキップ", "始める", "はじめる", "건너뛰기", "시작하기",
+		"lewati", "mulai", "langkau", "bỏ qua", "bắt đầu", "ข้าม", "เริ่มต้น", "เริ่มต้นใช้งาน", "דלג", "התחל"}}
+	nextWords = words{pattern(`^(next|continue)$`), true, goOnWords}
+	// codeWords are on a screen that wants a code from a message or another app.
+	codeWords = words{pattern(`(verification|security|one[- ]time|confirmation|authentication|authenticator|sms|login|access|\d[- ]digit|enter( the| your)?) (pass)?code|\botp\b|two[- ](factor|step)|\b2fa\b|authenticator app|code (we )?(sent|from)`), false, []string{
+		"bestätigungscode", "sicherheitscode", "einmalcode", "stelligen code", "code de vérification", "code de sécurité", "código de verificación", "código de seguridad", "código de verificação", "código de segurança", "codice di verifica",
+		"codice di sicurezza", "verificatiecode", "beveiligingscode", "kod weryfikacyjny", "kod sms", "doğrulama kodu", "код подтверждения", "код из смс", "код підтвердження", "cod de verificare", "ověřovací kód", "overovací kód", "verifieringskod",
+		"bekræftelseskode", "bekreftelseskode", "vahvistuskoodi", "ellenőrző kód", "κωδικός επαλήθευσης", "رمز التحقق", "رمز التأكيد", "تصدیقی کوڈ", "کد تأیید", "सत्यापन कोड", "যাচাইকরণ কোড", "验证码", "驗證碼", "認証コード", "確認コード", "인증 코드", "인증번호",
+		"kode verifikasi", "kod pengesahan", "mã xác minh", "mã xác nhận", "mã otp", "รหัสยืนยัน", "קוד אימות"}}
+	loadingWords = words{pattern(`^(loading|please wait|just a (moment|second)|one moment|connecting|starting|initiali[sz]ing|checking|verifying)\b.{0,40}$`), false, []string{
+		"wird geladen", "lädt", "bitte warten", "chargement", "veuillez patienter", "cargando", "espere por favor", "carregando", "aguarde", "caricamento", "attendere", "bezig met laden", "ładowanie", "proszę czekać", "yükleniyor", "lütfen bekleyin",
+		"загрузка", "подождите", "завантаження", "зачекайте", "se încarcă", "načítání", "načítava", "laddar", "indlæser", "laster", "ladataan", "betöltés", "φόρτωση", "جاري التحميل", "جار التحميل", "لوڈ ہو رہا", "در حال بارگذاری", "लोड हो रहा", "লোড হচ্ছে",
+		"加载中", "正在加载", "載入中", "読み込み中", "로딩", "불러오는 중", "memuat", "đang tải", "กำลังโหลด", "טוען"}}
+
 	// carefulWords stand on buttons that a walk through an app stays away from:
 	// what they do can't be taken back, or reaches other people. Rather one too
 	// many here, since the walk only leaves that button out.

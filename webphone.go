@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -151,7 +152,7 @@ func (d *webDevice) Up(ctx context.Context, p *Phone) error {
 	}
 	os.Remove(filepath.Join(dir, "DevToolsActivePort"))
 	args := []string{"--headless=new", "--remote-debugging-port=0", "--user-data-dir=" + dir, "--no-first-run", "--no-default-browser-check",
-		"--disable-extensions", "--disable-sync", "--disable-background-networking", "--disable-component-update", "--disable-default-apps", "--disable-features=Translate,MediaRouter,OptimizationHints,OptimizationGuideModelDownloading,CertificateTransparencyComponentUpdater,InterestFeedContentSuggestions", "--disable-domain-reliability", "--disable-client-side-phishing-detection", "--metrics-recording-only", "--no-pings",
+		"--disable-extensions", "--disable-sync", "--disable-background-networking", "--disable-component-update", "--disable-default-apps", "--disable-site-isolation-trials", "--disable-features=IsolateOrigins,site-per-process,Translate,MediaRouter,OptimizationHints,OptimizationGuideModelDownloading,CertificateTransparencyComponentUpdater,InterestFeedContentSuggestions", "--disable-domain-reliability", "--disable-client-side-phishing-detection", "--metrics-recording-only", "--no-pings",
 		"--password-store=basic", "--use-mock-keychain", "--mute-audio", "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding", "--disable-background-timer-throttling", "--hide-scrollbars", "--hide-crash-restore-bubble", fmt.Sprintf("--window-size=%d,%d", webWidth, webHeight)}
 	// The browser's own sharpness has to be that of the phone. Otherwise a picture
 	// that is taken while a page loads can leave it with the wrong one, and from
@@ -323,6 +324,10 @@ func (d *webHand) Healthy(ctx context.Context, p *Phone) error {
 	}
 	var status int
 	if err := t.run(ctx, "performance.getEntriesByType('navigation')[0]?.responseStatus || 0", &status); err == nil && status >= 400 {
+		var text string
+		if status == http.StatusBadGateway && t.run(ctx, "document.body?.innerText.trim() ?? ''", &text) == nil && strings.HasPrefix(text, unreachable) {
+			return errors.New("the backend can't be reached. Is it running? " + strings.TrimPrefix(text, unreachable))
+		}
 		return fmt.Errorf("the website answered with error %d", status)
 	}
 	return nil

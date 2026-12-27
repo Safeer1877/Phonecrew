@@ -3,10 +3,12 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"image"
 	"image/color"
 	"image/draw"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -81,7 +83,7 @@ func TestChecksAndResults(t *testing.T) {
 	// The next day it is still signed in. A changed password shows, in the app's words.
 	d.must(d.finish(request{Action: "run", Script: "check:signed-in"}))
 	d.must(d.finish(request{Action: "run", Script: "check:sign-in", Only: []string{"guards-1"}}))
-	if got := d.latest().did(0); got != "Open the app passed, Is signed in passed" {
+	if got := d.latest().did(0); got != "Open the app passed, Was signed in already, or asks for no login passed" {
 		t.Errorf("signed in twice: %s", got)
 	}
 	file := filepath.Join(d.c.dir, "fleet.yaml")
@@ -377,5 +379,121 @@ func TestScreensToldApart(t *testing.T) {
 			like, _ := newLook(c.picture).same(r.screens[0])
 			t.Errorf("%s: the same is %v, %d%% alike", name, got == home, like)
 		}
+	}
+}
+
+// Not every app begins with a plain form.
+func TestSignInsOfManyKinds(t *testing.T) {
+	needBrowser(t)
+	const style, form = `<!doctype html><meta name=viewport content="width=device-width"><style>button{display:block;height:44px}</style>`,
+		`<label>Email<input id=u></label><label>Password<input id=p type=password></label><button onclick="enter(p.value === 'ok-' + u.value)">Sign in</button>`
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, style, form, `<script>const enter = ok => parent.postMessage(ok, '*')</script>`)
+	}))
+	t.Cleanup(other.Close)
+	const inside = `document.body.innerHTML = '<h1>My day</h1>'`
+	pages := []string{
+		// A notice about cookies, and the form comes from another website.
+		`<h1>Harbour</h1><iframe style="width:100%;height:300px" src="` + other.URL + `"></iframe><script>onmessage = e => { if (e.data === true) ` + inside + ` }</script>` +
+			`<div id=n style="position:fixed;inset:0;background:#0008"><p>We use cookies.</p><button onclick="n.remove()">Accept all</button></div>`,
+		// It loads for a while, and introduces itself.
+		`<h1>Loading…</h1><script>const enter = ok => { if (ok) ` + inside + ` }; setTimeout(() => document.body.innerHTML = '<div id=i><h1>Plan your week</h1><button>Next</button><button onclick="i.remove(); f.hidden = false">Skip</button></div><div id=f hidden>' + ` + "`" + form + "`" + ` + '</div>', 4500)</script>`,
+		form + `<script>const enter = () => { document.body.innerHTML = '<h1>Check your messages</h1><p>Enter the 6-digit code</p><input placeholder="Code">' }</script>`,
+		`<h1>News</h1><p>For everybody`,
+		// Flutter draws everything, and tells what it is once somebody clicks here.
+		`<canvas></canvas><flt-semantics-placeholder style="position:absolute;inset:0"></flt-semantics-placeholder><script>const enter = ok => { if (ok) ` + inside + ` };
+			const p1 = document.querySelector('flt-semantics-placeholder'); p1.onclick = e => { const r = p1.getBoundingClientRect(); if (Math.hypot(e.clientX - r.width / 2, e.clientY - r.height / 2) < 1) document.body.innerHTML = ` + "`" + form + "`" + ` }</script>`,
+	}
+	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		from := r.Header.Get("X-Forwarded-For")
+		fmt.Fprint(w, style, pages[from[len(from)-1]-'1'])
+	}))
+	t.Cleanup(site.Close)
+	accounts := []string{}
+	for i := range pages {
+		accounts = append(accounts, fmt.Sprintf("{username: u%d, password: ok-u%d}", i, i))
+	}
+	d := newDesk(t, fmt.Sprintf("groups: [{name: guards, platform: web, count: %d, accounts: [%s]}]", len(pages), strings.Join(accounts, ", ")))
+	file := filepath.Join(d.c.dir, "fleet.yaml")
+	text, err := os.ReadFile(file)
+	d.must(err)
+	d.must(os.WriteFile(file, []byte(strings.Replace(string(text), "backend: "+d.c.Backend, "backend: "+site.URL, 1)), 0o600))
+	d.s.reload()
+	t.Cleanup(func() { d.finish(request{Action: "erase"}) })
+	d.finish(request{Action: "run", Script: "check:sign-in", Start: true}) // one of them fails
+	run := d.latest()
+	for i, want := range []string{"Is signed in passed", "Is signed in passed", "Check the login failed", "Was signed in already, or asks for no login passed", "Is signed in passed"} {
+		if did := run.did(i); !strings.HasSuffix(did, want) {
+			t.Errorf("phone %d: %s (%s)", i+1, did, run.Phones[i].Why)
+		}
+	}
+	if why := run.Phones[2].Why; !strings.Contains(why, "wants a code") {
+		t.Error(why)
+	}
+	if did := run.did(1); !strings.Contains(did, "Tap “Skip”") {
+		t.Error(did)
+	}
+}
+
+func TestOnTheWayToASignIn(t *testing.T) {
+	screen := func(names ...string) (out []device.Element) {
+		for i, name := range names {
+			kind, name := "Button", name
+			if text, ok := strings.CutPrefix(name, "="); ok {
+				kind, name = "StaticText", text
+			}
+			out = append(out, device.Element{Type: kind, Label: name, Enabled: true, Frame: device.Rect{X: .1, Y: .1 + .06*float64(i), W: .5, H: .05}})
+		}
+		return out
+	}
+	name := func(e *device.Element) string {
+		if e == nil {
+			return ""
+		}
+		return e.Label
+	}
+	for _, c := range []struct {
+		screen         []device.Element
+		cookie, onward string
+	}{
+		{screen("=We use cookies", "Accept all", "Only necessary"), "Only necessary", ""},
+		{screen("=Diese Website verwendet Cookies", "Einstellungen", "Alle akzeptieren"), "Alle akzeptieren", ""},
+		{screen("=Accept this shift?", "Accept", "Decline"), "", ""},
+		{screen("=Plan your week", "Next", "Skip"), "", "Skip"},
+		{screen("=Bienvenue", "Suivant"), "", "Suivant"},
+		{screen("=Order 12", "Next", "Shifts", "Messages"), "", ""},
+	} {
+		if got := name(cookieButton(c.screen)); got != c.cookie {
+			t.Errorf("%s: closes cookies with %q", key(c.screen), got)
+		}
+		if got := name(onward(c.screen)); got != c.onward {
+			t.Errorf("%s: goes on with %q", key(c.screen), got)
+		}
+	}
+	for text, want := range map[string]bool{"Loading…": true, "Bitte warten": true, "Loading bay 3": true, "Shifts": false} {
+		if loading(screen("="+text)) != want {
+			t.Errorf("loading %q", text)
+		}
+	}
+	if loading(screen("=Loading bay 3", "Shifts", "Messages", "Me", "Today")) {
+		t.Error("a full screen is not loading")
+	}
+}
+
+// A walk goes back with the app's own buttons.
+func TestAtlas(t *testing.T) {
+	now := []device.Element{{Type: "Button", Label: "Back home", Enabled: true, Frame: device.Rect{X: .1, Y: .1, W: .5, H: .05}}}
+	a := atlas{leads: map[passage]string{{"roster", "back home"}: "home", {"home", "menu"}: "menu", {"home", "roster"}: "roster"}, used: map[passage]int{}, left: map[string]bool{"menu": true}}
+	for range 3 {
+		if b := a.toward("chat", now); b == nil || b.Label != "Back home" {
+			t.Fatalf("%v", b)
+		}
+	}
+	if b := a.toward("chat", now); b != nil {
+		t.Error("goes around in circles")
+	}
+	a.left["menu"], a.used = false, map[passage]int{}
+	if b := a.toward("chat", now); b != nil {
+		t.Error("goes on though nothing is new")
 	}
 }

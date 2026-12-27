@@ -912,6 +912,12 @@ func (s *Server) letSleep() error {
 	return err
 }
 
+func (s *Server) stateOf(phone string) State {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.states[phone]
+}
+
 // phonesIn returns the phones in one of these states, and their fleet.
 func (s *Server) phonesIn(states ...State) (*Fleet, []*Phone) {
 	s.mu.Lock()
@@ -945,6 +951,12 @@ func (s *Server) refresh() {
 		}
 	}
 	m, _ := readMemory(s.base)
+	if lost := s.closedAlone(f, states); len(lost) > 0 {
+		s.live.forget(lost) // before they count as off, since only then the library knows them
+		for _, p := range lost {
+			s.log.add(p.Name + " closed by itself. Press Start to have it back")
+		}
+	}
 	s.mu.Lock()
 	if s.fleet != f || s.base.Err() != nil {
 		s.mu.Unlock()
@@ -965,6 +977,25 @@ func (s *Server) refresh() {
 	if changed {
 		s.news.happened()
 	}
+}
+
+// closedAlone finds the phones that were on and are off now, though nobody is
+// switching them off. A phone whose computer is away may still be on.
+func (s *Server) closedAlone(f *Fleet, states map[string]State) (lost []*Phone) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if f == nil || s.fleet != f || s.base.Err() != nil {
+		return nil
+	}
+	for _, p := range f.c.phones {
+		now, known := states[p.Name]
+		was := s.states[p.Name]
+		if known && now == Off && (was == On || was == Asleep || was == Away) &&
+			!slices.ContainsFunc(s.jobs, func(j *job) bool { return slices.Contains(j.phones, p) }) {
+			lost = append(lost, p)
+		}
+	}
+	return lost
 }
 
 type scriptInput struct {

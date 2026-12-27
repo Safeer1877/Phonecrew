@@ -29,11 +29,12 @@ type Live struct {
 	page http.Handler
 
 	mu      sync.Mutex
-	crews   map[string]*crew     // by their leader
-	stories map[string][]*step   // what was done on a phone since the app or a link was opened, for phones that have to catch up
-	readAt  map[string]time.Time // when a phone's screen was last read
-	scripts map[string]bool      // phones that are playing a script
-	answers map[string]string    // to questions that phones asked, see dialogs.go
+	crews   map[string]*crew           // by their leader
+	stories map[string][]*step         // what was done on a phone since the app or a link was opened, for phones that have to catch up
+	readAt  map[string]time.Time       // when a phone's screen was last read
+	scripts map[string]bool            // phones that are playing a script
+	ways    map[string]<-chan struct{} // of the phones that are connected, see watchWay
+	answers map[string]string          // to questions that phones asked, see dialogs.go
 	looks   chan struct{}
 	work    sync.WaitGroup // what crews do in the background
 	capture func(ctx context.Context, phone string) (image.Image, error)
@@ -47,7 +48,7 @@ var libraries = func(run string) []device.Backend {
 }
 
 func newLive(s *Server) *Live {
-	l := &Live{s: s, crews: map[string]*crew{}, stories: map[string][]*step{}, looks: slots(quick), readAt: map[string]time.Time{}, answers: map[string]string{}, scripts: map[string]bool{}}
+	l := &Live{s: s, crews: map[string]*crew{}, stories: map[string][]*step{}, looks: slots(quick), readAt: map[string]time.Time{}, answers: map[string]string{}, scripts: map[string]bool{}, ways: map[string]<-chan struct{}{}}
 	l.capture = s.capture
 	run := filepath.Join(filepath.Dir(s.file), ".phonecrew", "run")
 	var backends []device.Backend
@@ -117,18 +118,10 @@ func (l *Live) drop(ctx context.Context, phone string) error {
 	return l.hub.Shutdown(ctx, phone) // see fleetBackend.Shutdown
 }
 
-// over tells whether the way to a phone broke, as when its computer went away or
-// its browser crashed.
+// over tells whether the connection to a phone is gone.
 func over(sess device.Session) bool {
-	var gone <-chan struct{}
-	switch s := original(sess).(type) {
-	case *webSession:
-		gone = s.ended
-	case *farSession:
-		gone = s.gone
-	}
 	select {
-	case <-gone:
+	case <-wayTo(sess):
 		return true
 	default:
 		return false
@@ -139,6 +132,12 @@ func (l *Live) running(ctx context.Context, phone string) (device.Session, func(
 	sess, release, err := l.hub.Running(ctx, phone)
 	if errors.Is(err, device.ErrNotFound) {
 		l.s.refresh() // it may have been started a moment ago
+		sess, release, err = l.hub.Running(ctx, phone)
+	}
+	for wait := 10 * time.Millisecond; errors.Is(err, device.ErrBusy) && wait < 2*time.Second; wait *= 2 {
+		if err := pause(ctx, wait); err != nil { // its last connection is being closed
+			return nil, nil, err
+		}
 		sess, release, err = l.hub.Running(ctx, phone)
 	}
 	if errors.Is(err, device.ErrNotFound) {
@@ -178,13 +177,32 @@ func (l *Live) typeLogin(ctx context.Context, phone, field string) error {
 	return enter(ctx, phone, original(sess))
 }
 
-// forget closes the connections to phones that are being switched off.
+// forget closes the connections to phones that are being switched off, or that
+// closed by themselves. Nobody copies them any more.
 func (l *Live) forget(phones []*Phone) {
 	for _, p := range phones {
 		l.follow(p.Name, nil)
 		l.used(p.Name)
-		l.hub.Shutdown(l.s.base, p.Name) // see fleetBackend.Shutdown
+		l.letGo(p)
 	}
+}
+
+// letGo closes the connection to a phone. If it copies another one, it goes on
+// once it is back.
+func (l *Live) letGo(p *Phone) {
+	l.mu.Lock()
+	crews := slices.Collect(maps.Values(l.crews))
+	l.mu.Unlock()
+	for _, c := range crews {
+		c.mu.Lock()
+		for _, f := range c.followers {
+			if f.name == p.Name {
+				f.reconnect()
+			}
+		}
+		c.mu.Unlock()
+	}
+	l.hub.Shutdown(l.s.base, p.Name) // see fleetBackend.Shutdown
 }
 
 // readerStays is how long the library's screen reader stays connected after a
@@ -305,6 +323,7 @@ func (b fleetBackend) Open(ctx context.Context, name string) (device.Session, er
 			if err != nil {
 				return nil, err
 			}
+			b.s.live.watchWay(p, sess, true)
 			return &phoneSession{sess, b.info(p), b.s.live, func() {}}, nil
 		}
 		if err := b.Backend.Available(ctx); err != nil {
@@ -325,9 +344,55 @@ func (b fleetBackend) Open(ctx context.Context, name string) (device.Session, er
 			return nil, err
 		}
 		b.s.lookSoon() // it may just have woken up
+		b.s.live.watchWay(p, sess, f.home(p) != here)
 		return &phoneSession{sess, b.info(p), b.s.live, done}, nil
 	}
 	return nil, device.ErrNotFound
+}
+
+// watchWay lets go of a phone as soon as its browser is gone, or the connection to
+// its computer, so that the next one is not taken for it.
+func (l *Live) watchWay(p *Phone, sess device.Session, far bool) {
+	broken := wayTo(sess)
+	if broken == nil {
+		return
+	}
+	l.mu.Lock()
+	l.ways[p.Name] = broken
+	l.mu.Unlock()
+	go func() {
+		select {
+		case <-l.s.base.Done():
+			return
+		case <-broken:
+		}
+		l.mu.Lock()
+		mine := l.ways[p.Name] == broken
+		if mine {
+			delete(l.ways, p.Name)
+		}
+		l.mu.Unlock()
+		switch {
+		case !mine:
+		case far: // it runs on, and those that copy it go on when it is found again
+			l.letGo(p)
+		default:
+			l.forget([]*Phone{p})
+			l.s.refresh()
+		}
+	}()
+}
+
+// wayTo gives what closes when the connection to a phone is gone. It is nil for
+// phones of this computer that are reached by their tools.
+func wayTo(sess device.Session) <-chan struct{} {
+	switch s := original(sess).(type) {
+	case *webSession:
+		return s.ended
+	case *farSession:
+		return s.gone
+	}
+	return nil
 }
 
 // Shutdown is how the library lets go of a phone. The phone itself is switched
