@@ -757,3 +757,24 @@ Call graph:
 		t.Errorf("says %q", got)
 	}
 }
+
+func TestWaitingEnds(t *testing.T) {
+	never := func() (bool, error) { return false, nil }
+	short, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	stopped, stop := context.WithCancel(context.Background())
+	stop()
+	for _, c := range []struct {
+		ctx   context.Context
+		limit time.Duration
+		want  string
+	}{
+		{context.Background(), 20 * time.Millisecond, "starting took longer than 20ms"},
+		{short, time.Hour, "starting took too long"}, // the hour was not over
+		{stopped, time.Hour, "context canceled"},
+	} {
+		if err := waitFor(c.ctx, "starting", c.limit, never); err == nil || err.Error() != c.want {
+			t.Errorf("it says %v, want %q", err, c.want)
+		}
+	}
+}

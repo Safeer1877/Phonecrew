@@ -201,7 +201,11 @@ func do(ctx context.Context, f *Fleet, phones []*Phone, words []string) error {
 			return errNoApp(p)
 		}
 		if action == "launch" {
-			return f.launch(ctx, p)
+			if err := f.launch(ctx, p); err != nil {
+				return err
+			}
+			f.say(p, "launch done")
+			return nil
 		}
 		if action == "install" && p.App.Path == "" {
 			return errors.New("no app file is chosen for this phone, so there is nothing to install")
@@ -299,6 +303,9 @@ func getInTerminal(ctx context.Context, kind string, yes bool) error {
 	case !offer.Lacks:
 		fmt.Println("Nothing is missing. This computer has:", offer.Has)
 		return nil
+	}
+	if offer.Size > 0 {
+		fmt.Printf("This fetches %d MB.\n\n", offer.Size/1_000_000)
 	}
 	var accepts []string
 	for _, t := range offer.Terms {

@@ -244,9 +244,24 @@ func phonesInTerminal(ctx context.Context, file string, port int, command, only 
 		}
 		phones = append(phones[:len(phones):len(phones)], extra...)
 	}
+	opened := false
+	if command == "up" || command == "do" { // an app may ask the backend, or be a page of it
+		relay, err := StartRelay(c, phones)
+		switch {
+		case err == nil:
+			defer relay.Close()
+			opened = len(relay.servers) > 0
+		case !errors.Is(err, errPortTaken): // or else "phonecrew relay" is running
+			return err
+		}
+	}
 	switch command {
 	case "up":
-		return f.Up(ctx, phones, false)
+		if err := f.Up(ctx, phones, false); err != nil || !opened {
+			return err
+		}
+		fmt.Fprintln(out, "While you use the phones by hand, keep their way to the backend open with: phonecrew relay")
+		return nil
 	case "do":
 		return do(ctx, f, phones, words)
 	case "status":

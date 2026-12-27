@@ -104,6 +104,7 @@ func run(ctx context.Context, name string, args ...string) error {
 
 // waitFor repeats check until it succeeds, reports a fatal error, or time runs out.
 func waitFor(ctx context.Context, what string, limit time.Duration, check func() (bool, error)) error {
+	all := ctx // of which this is a part
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	for {
@@ -113,8 +114,11 @@ func waitFor(ctx context.Context, what string, limit time.Duration, check func()
 		}
 		select {
 		case <-ctx.Done():
-			if ctx.Err() == context.DeadlineExceeded {
+			switch {
+			case all.Err() == nil:
 				return fmt.Errorf("%s took longer than %s", what, limit)
+			case all.Err() == context.DeadlineExceeded:
+				return fmt.Errorf("%s took too long", what)
 			}
 			return ctx.Err()
 		case <-time.After(pollEvery):

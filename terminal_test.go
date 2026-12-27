@@ -256,3 +256,34 @@ func TestLendInTerminal(t *testing.T) {
 	on("down")
 	main.must(stop())
 }
+
+// A phone can open a page of the backend while no page of Phonecrew passes it on.
+func TestTerminalWithoutPage(t *testing.T) {
+	r := newWebRig(t)
+	r.relay.Close()
+	free, err := net.Listen("tcp", "127.0.0.1:0")
+	r.must(err)
+	nobody := free.Addr().(*net.TCPAddr).Port
+	free.Close()
+	on := func(command string, words ...string) string {
+		t.Helper()
+		var out bytes.Buffer
+		if err := phonesInTerminal(context.Background(), filepath.Join(r.c.dir, "fleet.yaml"), nobody, command, "", words, false, &out); err != nil {
+			t.Errorf("%s %v: %v\n%s", command, words, err, &out)
+		}
+		return out.String()
+	}
+	if out := on("up"); !strings.Contains(out, "phonecrew relay") {
+		t.Errorf("up doesn't say how to keep the backend within reach:\n%s", out)
+	}
+	if out := on("do", "launch"); strings.Count(out, "launch done") != 2 {
+		t.Errorf("launch:\n%s", out)
+	}
+	open, err := StartRelay(r.c, r.c.phones) // as "phonecrew relay" does in another terminal
+	r.must(err)
+	if out := on("up"); strings.Contains(out, "phonecrew relay") {
+		t.Errorf("it doesn't see that the way is open:\n%s", out)
+	}
+	open.Close()
+	on("down")
+}

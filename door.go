@@ -711,8 +711,8 @@ type road struct {
 	addr netip.Addr
 }
 
-// roadsHere lists them, the most likely one first.
-func roadsHere() []road {
+// roadsHere lists them, the most likely one first. Tests change it.
+var roadsHere = func() []road {
 	var roads []road
 	cards, _ := net.Interfaces()
 	for _, c := range cards {

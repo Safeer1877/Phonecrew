@@ -203,16 +203,34 @@ func (f *Fleet) checkDisk() error {
 	return fmt.Errorf("not started, this computer's disk is almost full (%.1f GB free, phones need %d GB to be safe)", float64(free)/1024, minDiskMB>>10)
 }
 
-// bringLimit covers creating, starting and installing. Without it, one stuck
-// phone would hold up the whole fleet forever.
+// bringLimit covers creating and starting a phone, and then installing its app.
+// Without it, one stuck phone would hold up the whole fleet forever.
 const bringLimit = 15 * time.Minute
+
+// masterLimit comes on top for the first Android phones of a computer. One makes
+// the master, in up to six ways, and the others wait for it.
+const masterLimit = 45 * time.Minute
+
+// start switches a phone on.
+func (f *Fleet) start(ctx context.Context, p *Phone) error {
+	limit := bringLimit
+	if p.Engine == "emulator" {
+		limit += masterLimit
+	}
+	within, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	err := f.device(p).Up(within, p)
+	if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+		return fmt.Errorf("it didn't start within %s", limit)
+	}
+	return err
+}
 
 // bring starts one phone and installs its app.
 func (f *Fleet) bring(ctx context.Context, p *Phone) error {
-	ctx, cancel := context.WithTimeout(ctx, bringLimit)
-	defer cancel()
-	d := f.device(p)
-	state, err := d.State(ctx, p)
+	looking, looked := context.WithTimeout(ctx, bringLimit)
+	state, err := f.device(p).State(looking, p)
+	looked()
 	if err != nil {
 		return err
 	}
@@ -224,9 +242,11 @@ func (f *Fleet) bring(ctx context.Context, p *Phone) error {
 			}
 		}
 	}
-	if err := d.Up(ctx, p); err != nil {
+	if err := f.start(ctx, p); err != nil {
 		return err
 	}
+	ctx, cancel := context.WithTimeout(ctx, bringLimit)
+	defer cancel()
 	if at := loadPlace(f.c.dir, p.Name); at != nil && state == Off {
 		if err := f.with(ctx, p, func(d Device) error { return locate(ctx, d, p, *at) }); err != nil {
 			f.say(p, "could not be put back at %s: %v", *at, err)
