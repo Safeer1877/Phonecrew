@@ -49,10 +49,11 @@ func writeTools(t *testing.T, bundle, id string, files map[string]string) {
 }
 
 func TestUnpackTools(t *testing.T) {
+	notOnWindows(t, "this is about programs for a Mac")
 	home, bundle := t.TempDir(), t.TempDir()
 	t.Setenv("HOME", home)
 	writeTools(t, bundle, "one", map[string]string{"simslim": "v1"})
-	first, err := unpackTools(bundle)
+	first, err := toolsInApp(bundle)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,21 +61,21 @@ func TestUnpackTools(t *testing.T) {
 		t.Errorf("the tool can't be started: %v %v", info, err)
 	}
 	os.WriteFile(filepath.Join(bundle, "Resources", "tools.tar.gz"), nil, 0o644) // must not be needed again
-	if again, err := unpackTools(bundle); again != first || err != nil {
+	if again, err := toolsInApp(bundle); again != first || err != nil {
 		t.Errorf("second start: %s, %v", again, err)
 	}
 
 	// A damaged update leaves the working tools alone, a good one replaces them.
 	os.WriteFile(filepath.Join(bundle, "Resources", "tools.id"), []byte("two"), 0o644)
-	if _, err := unpackTools(bundle); err == nil {
+	if _, err := toolsInApp(bundle); err == nil {
 		t.Error("an empty archive was accepted")
 	}
 	writeTools(t, bundle, "bad", map[string]string{"../../escaped": "x"})
-	if _, err := unpackTools(bundle); err == nil {
+	if _, err := toolsInApp(bundle); err == nil {
 		t.Error("a file was written outside the tools folder")
 	}
 	writeTools(t, bundle, "two", map[string]string{"simslim": "v2"})
-	second, err := unpackTools(bundle)
+	second, err := toolsInApp(bundle)
 	if err != nil {
 		t.Fatal(err)
 	}

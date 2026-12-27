@@ -534,17 +534,37 @@ func (l *Live) fresh(phones []*Phone, what string, is Step, open func(ctx contex
 
 // watch looks at the leader when it comes to rest, and lets the others compare.
 func (c *crew) watch() {
-	if t := c.live.tabOf(c.ctx, c.name); t != nil {
+	var gone <-chan struct{} // when the leader's browser can't be reached any more
+	var retry <-chan time.Time
+	hear := func() {
+		t := c.live.tabOf(c.ctx, c.name)
 		c.mu.Lock()
 		c.tab = t
 		c.mu.Unlock()
-		t.hear(c.heard)
-		defer t.hear(nil)
+		gone, retry = nil, nil
+		if t != nil {
+			t.hear(c.heard)
+			gone = t.ended
+		} else if c.live.isWeb(c.name) {
+			retry = time.After(2 * time.Second)
+		}
 	}
+	hear()
+	defer func() {
+		if c.tab != nil {
+			c.tab.hear(nil)
+		}
+	}()
 	for {
 		select {
 		case <-c.ctx.Done():
 			return
+		case <-gone:
+			hear()
+			continue
+		case <-retry:
+			hear()
+			continue
 		case <-c.poke:
 		}
 		v := c.settle()

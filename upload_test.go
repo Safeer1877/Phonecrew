@@ -8,6 +8,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -83,7 +84,7 @@ func TestUnpackApp(t *testing.T) {
 		}
 		if strings.HasPrefix(name, "a zip") || strings.HasPrefix(name, "a tar") {
 			info, err := os.Stat(filepath.Join(to, "Crew.app", "Crew"))
-			if err != nil || info.Mode()&0o100 == 0 {
+			if err != nil || info.Mode()&0o100 == 0 && runtime.GOOS != "windows" {
 				t.Errorf("%s: the program can't run: %v %v", name, info, err)
 			}
 			if _, err := os.Stat(filepath.Join(to, "Crew.app", "notes.txt")); err == nil {

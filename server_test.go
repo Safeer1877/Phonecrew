@@ -198,8 +198,8 @@ func TestOnlyTheOwnerGetsIn(t *testing.T) {
 	if code, _ := d.call("GET", "/?key="+d.s.key, nil, noKey); code != 303 {
 		t.Errorf("the start link answered %d, want a redirect that drops the key", code)
 	}
-	if info, err := os.Stat(filepath.Join(d.c.dir, ".phonecrew", "key")); err != nil || info.Mode().Perm() != 0o600 {
-		t.Errorf("others can read the key: %v %v", info.Mode(), err)
+	if who := readers(t, filepath.Join(d.c.dir, ".phonecrew", "key")); who != "" {
+		t.Errorf("others can read the key: %s", who)
 	}
 	if _, out := d.call("GET", "/api/state", nil, nil); strings.Contains(out, "secret") {
 		t.Error("the page's state contains a password")
@@ -339,8 +339,8 @@ func TestSetupFromNothing(t *testing.T) {
 	in.Groups[0].Script = "clock-in.yaml"
 	in.Routines = []RoutineSetting{{"shift", []map[string]string{{"guards": "clock-in.yaml"}}}}
 	d.ask("/api/settings", in)
-	if info, _ := os.Stat(d.s.file); info.Mode().Perm() != 0o600 {
-		t.Error("others can read the logins")
+	if who := readers(t, d.s.file); who != "" {
+		t.Errorf("others can read the logins: %s", who)
 	}
 	got, err := d.s.settings()
 	d.must(err)
@@ -414,7 +414,7 @@ func TestRelayWaitsForAnOlderVersion(t *testing.T) {
 	older := d.s.relay
 	d.s.relay = nil // so it stays open, as if another program had it
 	d.s.reload()
-	if st := d.s.state(); !strings.Contains(st.Problem, "address already in use") {
+	if st := d.s.state(); !strings.Contains(st.Problem, "another program has it") {
 		t.Errorf("problem = %q", st.Problem)
 	}
 	older.Close()
@@ -727,6 +727,10 @@ func TestSeveralJobsAtOnce(t *testing.T) {
 
 func TestPageWaitsForNews(t *testing.T) {
 	d := newDesk(t, crewOfThree)
+	for d.s.state(); d.s.lent.gage.ready() == nil; { // what can run here is news too
+		time.Sleep(10 * time.Millisecond)
+	}
+	time.Sleep(50 * time.Millisecond)
 	version := d.s.state().Version
 	answer := make(chan stateReply)
 	go func() {

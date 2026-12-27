@@ -7,12 +7,13 @@ Windows and Linux.
 
 ## Not open source
 
-This part is in the Mac app only. maestro-runner, which plays the scripts, comes with helper apps by
+maestro-runner, which plays the scripts, comes with helper apps by
 [DeviceLab](https://devicelab.dev) that run on the phones. They are **free to use, also
 commercially, but not open source**:
 
 - `drivers/android/devicelab-android-driver.apk` and `devicelab-android-driver-test.apk`
-- `drivers/ios/devicelab-ios-agent/simulator` and `drivers/ios/devicelab-ios-agent/device`
+- `drivers/ios/devicelab-ios-agent/simulator` and `drivers/ios/devicelab-ios-agent/device`, in the
+  Mac app only
 
 If you share or sell Phonecrew, or your own version of it, with these files inside:
 
@@ -30,10 +31,10 @@ The programs for Windows and Linux contain only the projects that are marked wit
 
 | Project | Used for | License |
 | --- | --- | --- |
-| [maestro-runner](https://github.com/devicelab-dev/maestro-runner) | Playing scripts | Apache 2.0, except the helper apps above |
+| • [maestro-runner](https://github.com/devicelab-dev/maestro-runner) | Playing scripts | Apache 2.0, except the helper apps above |
 | [WebDriverAgent](https://github.com/appium/WebDriverAgent), in maestro-runner | Scripts on iPhones | BSD 3-Clause |
-| [agent-device](https://github.com/callstackincubator/agent-device), in maestro-runner | Scripts on iPhones | MIT |
-| [Appium's UiAutomator2 server](https://github.com/appium/appium-uiautomator2-server) and [settings app](https://github.com/appium/io.appium.settings), in maestro-runner | Scripts on Android | Apache 2.0 |
+| • [agent-device](https://github.com/callstackincubator/agent-device), in maestro-runner | Scripts on iPhones | MIT |
+| • [Appium's UiAutomator2 server](https://github.com/appium/appium-uiautomator2-server) and [settings app](https://github.com/appium/io.appium.settings), in maestro-runner | Scripts on Android | Apache 2.0 |
 | [idb](https://github.com/facebook/idb) by Meta | Live iPhone screens | MIT |
 | Swift packages by Apple, gRPC and the Swift Server group, in idb | Connections | Apache 2.0 |
 | [BoringSSL](https://github.com/google/boringssl), in idb | Encryption | Apache 2.0 |

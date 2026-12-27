@@ -39,7 +39,7 @@ func newRig(t *testing.T, rest string) *rig {
 	t.Helper()
 	r := &rig{t: t, state: t.TempDir(), out: &printed{}}
 	bin, _ := filepath.Abs("testdata/bin")
-	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("FAKE", r.state)
 	for _, d := range []string{"ios", "android"} {
 		os.Mkdir(filepath.Join(r.state, d), 0o755)
@@ -64,9 +64,11 @@ func newRig(t *testing.T, rest string) *rig {
 	r.show(1)
 
 	dir := t.TempDir()
-	for _, f := range []string{"Crew.app", "crew.apk", "clock-in.yaml", "approve.yaml", "fail.yaml", "idle.yaml", "hang.yaml"} {
+	for _, f := range []string{"crew.apk", "clock-in.yaml", "approve.yaml", "fail.yaml", "idle.yaml", "hang.yaml"} {
 		os.WriteFile(filepath.Join(dir, f), nil, 0o644)
 	}
+	os.Mkdir(filepath.Join(dir, "Crew.app"), 0o755)
+	os.WriteFile(filepath.Join(dir, "Crew.app", "Info.plist"), []byte("plist"), 0o644)
 	text := strings.Replace(base, "https://staging.example.com", backend.URL, 1)
 	text = strings.Replace(text, "android: {avd: lite}", "", 1) + fmt.Sprintf("relay: {first_port: %d}\n", freePort(t)) + rest
 	file := filepath.Join(dir, "fleet.yaml")
@@ -376,9 +378,9 @@ func TestContainers(t *testing.T) {
 
 func TestStuckScriptIsStopped(t *testing.T) {
 	r := newRig(t, "groups: [{name: a, platform: ios, count: 1, app: crew, flow: hang.yaml}]")
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	r.must(r.Up(t.Context(), r.c.phones, false))
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
-	r.must(r.Up(ctx, r.c.phones, false))
 	start := time.Now()
 	if err := r.Run(ctx, r.c.phones, "", ""); err == nil {
 		t.Error("a script that never ends passed")
@@ -523,9 +525,9 @@ func TestMasterFollowsTheSettings(t *testing.T) {
 }
 
 func TestSourcePhone(t *testing.T) {
-	home := t.TempDir()
+	home := bareComputer(t)
 	t.Setenv("ANDROID_AVD_HOME", home)
-	if _, err := sourceAVD(""); err == nil || !strings.Contains(err.Error(), "Device Manager") {
+	if _, err := sourceAVD(""); err == nil || !strings.Contains(err.Error(), "What phones need") {
 		t.Errorf("without any virtual device: %v", err)
 	}
 	for name, kind := range map[string]string{"Plain": "default", "Store": "google_apis_playstore", "Apis": "google_apis"} {
@@ -635,7 +637,7 @@ func TestStartingAgainIsCheap(t *testing.T) {
 		t.Errorf("did it all again:\n%s", r.calls())
 	}
 	// A new build reaches every phone, and so does an app that somebody removed.
-	r.must(os.WriteFile(filepath.Join(r.c.dir, "Crew.app"), []byte("new"), 0o644))
+	r.must(os.WriteFile(filepath.Join(r.c.dir, "Crew.app", "Info.plist"), []byte("new"), 0o644))
 	r.must(r.Up(ctx, r.c.phones, true))
 	if n := r.count("simctl install") - installs; n != 4 {
 		t.Errorf("%d phones got the new build, want 4", n)
@@ -695,6 +697,7 @@ func TestOlder(t *testing.T) {
 
 // An emulator that answered and then went silent is looked at while it hangs.
 func TestHangIsExplained(t *testing.T) {
+	notOnWindows(t, "this is about programs for a Mac")
 	const sample = `Analysis of sampling qemu-system-aarch64-headless (pid 1) every 1 millisecond
 Call graph:
     801 Thread_11   DispatchQueue_1: com.apple.main-thread  (serial)
@@ -713,7 +716,7 @@ Call graph:
 	if err := os.WriteFile(filepath.Join(bin, "sample"), []byte("#!/bin/sh\ncat > \"$5\" <<'END'\n"+sample+"END\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	every, patience := hangEvery, consolePatience
 	hangEvery, consolePatience = 20*time.Millisecond, 100*time.Millisecond
 	defer func() { hangEvery, consolePatience = every, patience }()
@@ -752,5 +755,26 @@ Call graph:
 	const want = "QEMU2 main loop: net::Wait::lock() (qemu-system-aarch64-headless) < main_loop_wait(int) (qemu-system-aarch64-headless) < thread_start (libsystem_pthread.dylib); com.apple.main-thread: pthread_join (libsystem_pthread.dylib) < main"
 	if !strings.HasPrefix(got, want) {
 		t.Errorf("says %q", got)
+	}
+}
+
+func TestWaitingEnds(t *testing.T) {
+	never := func() (bool, error) { return false, nil }
+	short, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	stopped, stop := context.WithCancel(context.Background())
+	stop()
+	for _, c := range []struct {
+		ctx   context.Context
+		limit time.Duration
+		want  string
+	}{
+		{context.Background(), 20 * time.Millisecond, "starting took longer than 20ms"},
+		{short, time.Hour, "starting took too long"}, // the hour was not over
+		{stopped, time.Hour, "context canceled"},
+	} {
+		if err := waitFor(c.ctx, "starting", c.limit, never); err == nil || err.Error() != c.want {
+			t.Errorf("it says %v, want %q", err, c.want)
+		}
 	}
 }

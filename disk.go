@@ -8,7 +8,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -93,23 +92,6 @@ func (d *emulatorDevice) newDisk(ctx context.Context, name string, way int) erro
 		return fmt.Errorf("making the phone's own disk: %w", err)
 	}
 	return nil
-}
-
-// copyFolder copies a folder without using space for it where the file system
-// can do that, as every Mac's can.
-func copyFolder(ctx context.Context, from, to string) error {
-	light := []string{"-R", "--reflink=auto", from, to}
-	if runtime.GOOS == "darwin" {
-		light = []string{"-c", "-R", from, to}
-	}
-	if _, err := output(ctx, nil, "cp", light...); err == nil || ctx.Err() != nil {
-		return ctx.Err()
-	}
-	if err := os.RemoveAll(to); err != nil {
-		return err
-	}
-	_, err := output(ctx, nil, "cp", "-R", from, to)
-	return err
 }
 
 // ready makes a disk fit the current setup and place before its phone starts.

@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 )
 
@@ -110,7 +109,7 @@ func (f *Fleet) Run(ctx context.Context, phones []*Phone, scenario, flow string)
 			done()
 		}
 	}()
-	err = f.each(ctx, active, slots(quick), func(p *Phone) error {
+	err = f.each(ctx, active, f.perComputer(quick), func(p *Phone) error {
 		cannot := func(err error) error {
 			mu.Lock()
 			unfit[p.Name] = err
@@ -158,11 +157,11 @@ func (f *Fleet) Run(ctx context.Context, phones []*Phone, scenario, flow string)
 			flows[j.phone.Name] = j.flow
 			who = append(who, j.phone)
 		}
-		together := f.c.Limits.RunTogether
-		if together == 0 {
-			together = len(who)
+		most := f.c.Limits.RunTogether
+		if most == 0 {
+			most = len(who)
 		}
-		err := f.each(ctx, who, slots(together), func(p *Phone) error {
+		err := f.each(ctx, who, together(most), func(p *Phone) error {
 			began := time.Now()
 			f.rec.begins(p.Name)
 			err := unfit[p.Name]
@@ -248,31 +247,72 @@ func (f *Fleet) play(ctx context.Context, p *Phone, flow, dir string) error {
 			return err
 		}
 	}
-	id, err := f.device(p).ID(ctx, p)
-	if err != nil {
-		return err
+	d := f.device(p)
+	far, isFar := d.(*farDevice)
+	id := ""
+	if !isFar {
+		var err error
+		if id, err = d.ID(ctx, p); err != nil {
+			return err
+		}
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	logFile := filepath.Join(dir, "log.txt")
-	logf, err := os.Create(logFile)
+	f.say(p, "playing %s", filepath.Base(flow))
+	start := time.Now()
+	var err error
+	if isFar {
+		err = far.h.playFar(ctx, f, p, flow, dir, limit)
+	} else {
+		err = runPlayer(ctx, p, id, flow, dir, flowEnv(p), f.rec != nil && f.rec.pictures)
+	}
+	f.rec.player(p, flow, dir)
+	if err != nil {
+		logFile := filepath.Join(dir, "log.txt")
+		if errors.Is(err, errLate) || ctx.Err() == context.DeadlineExceeded {
+			return fmt.Errorf("%w, see %s", late, logFile)
+		}
+		if ctx.Err() != nil {
+			return errStopped
+		}
+		if d, ok := d.(interface {
+			Healthy(context.Context, *Phone) error
+		}); ok && errors.Is(d.Healthy(ctx, p), errClosed) {
+			f.say(p, "%v", errClosed)
+		}
+		if _, played := os.Stat(logFile); played != nil {
+			return err // it never came to playing
+		}
+		return fmt.Errorf("%s: %w, see %s", filepath.Base(flow), err, logFile)
+	}
+	f.say(p, "passed %s in %s", filepath.Base(flow), time.Since(start).Round(time.Second))
+	return nil
+}
+
+var errLate = errors.New("the script took too long")
+
+// runPlayer plays a script on a phone of this computer. What came of it lands in
+// dir, with a log.
+func runPlayer(ctx context.Context, p *Phone, id, flow, dir string, env map[string]string, pictures bool) error {
+	if _, err := exec.LookPath("maestro-runner"); err != nil {
+		return errors.New("maestro-runner is not installed: see README.md")
+	}
+	logf, err := os.Create(filepath.Join(dir, "log.txt"))
 	if err != nil {
 		return err
 	}
 	defer logf.Close()
-
 	args := []string{"--platform", p.Platform, "--device", id, "--no-ansi", "test", "--output", dir, "--flatten"}
-	if f.rec != nil && f.rec.pictures {
+	if pictures {
 		args = append(args, "--artifacts", "always")
 	}
-	f.say(p, "playing %s", filepath.Base(flow))
 	cmd := exec.CommandContext(ctx, "maestro-runner")
 	// It would tell its maker how it is used. What people test here stays here.
 	cmd.Env = append(os.Environ(), "MAESTRO_RUNNER_NO_UPDATE_CHECK=1", "MAESTRO_RUNNER_NO_TELEMETRY=1", "DO_NOT_TRACK=1")
 	// Pass names on the command line and values through the environment, so
 	// passwords don't show up in the computer's process list.
-	for k, v := range flowEnv(p) {
+	for k, v := range env {
 		cmd.Env = append(cmd.Env, k+"="+v)
 		args = append(args, "-e", k)
 	}
@@ -281,31 +321,13 @@ func (f *Fleet) play(ctx context.Context, p *Phone, flow, dir string) error {
 	// In its own process group, so Ctrl-C reaches it once, through Cancel. Two
 	// interrupts would make it quit without cleaning up the phone.
 	cmd.SysProcAttr = ownGroup()
-	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGINT) }
+	cmd.Cancel = func() error { return interrupt(cmd.Process) }
 	cmd.WaitDelay = 15 * time.Second
-
-	start := time.Now()
 	err = cmd.Run()
-	f.rec.player(p, flow, dir)
-	if err != nil {
-		if ctx.Err() == context.DeadlineExceeded {
-			return fmt.Errorf("%w, see %s", late, logFile)
-		}
-		if ctx.Err() != nil {
-			return errStopped
-		}
-		if d, ok := f.device(p).(interface {
-			Healthy(context.Context, *Phone) error
-		}); ok && errors.Is(d.Healthy(ctx, p), errClosed) {
-			f.say(p, "%v", errClosed)
-		}
-		if errors.Is(err, exec.ErrNotFound) {
-			return errors.New("maestro-runner is not installed: see README.md")
-		}
-		return fmt.Errorf("%s: %w, see %s", filepath.Base(flow), err, logFile)
+	if ctx.Err() == context.DeadlineExceeded {
+		return errLate
 	}
-	f.say(p, "passed %s in %s", filepath.Base(flow), time.Since(start).Round(time.Second))
-	return nil
+	return err
 }
 
 // scriptTitle is what people call a script or a check.

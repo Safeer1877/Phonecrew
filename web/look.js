@@ -2,7 +2,7 @@
 // about their eyes and their screen, and not about the phones.
 
 const system = matchMedia('(prefers-color-scheme: dark)'), root = document.documentElement.dataset;
-const DEFAULTS = { theme: 'system', side: 'wide', size: 'fit', pictures: true, frames: true, name: true, login: true, ip: false, role: false, map: '1' };
+const DEFAULTS = { theme: 'system', side: 'wide', size: 'fit', pictures: true, frames: true, name: true, login: true, ip: false, role: false, computer: true, map: '1' };
 const listeners = [];
 
 export const onLook = fn => { listeners.push(fn); };

@@ -109,7 +109,7 @@ func (s *Server) mcpServer() *mcp.Server {
 	srv := mcp.NewServer(&mcp.Implementation{Name: "phonecrew", Version: version}, &mcp.ServerOptions{
 		Instructions: mcpGuide, Capabilities: &mcp.ServerCapabilities{}})
 
-	tool(srv, "list_phones", "List the phones with group, role, IP and whether they are on, off or asleep, and the scripts and routines. A phone that is asleep wakes by itself when you use it.", looks,
+	tool(srv, "list_phones", "List the phones with group, role, IP and whether they are on, off or asleep, the scripts and routines, and the computers that run the phones if there are several. A phone that is asleep wakes by itself when you use it. One that is away runs on a computer that can't be reached now.", looks,
 		func(context.Context, noInput) (string, error) { s.refresh(); return s.describe(), nil })
 	tool(srv, "start_phones", "Switch phones on and open the app.", changes,
 		func(ctx context.Context, in phonesIn) (string, error) {
@@ -231,6 +231,9 @@ func (s *Server) describe() string {
 	var b strings.Builder
 	for _, p := range st.Phones {
 		fmt.Fprintf(&b, "%s: %s, group %s, role %s, IP %s, %s", p.Name, cmp.Or(p.State, "state unknown"), p.Group, p.Role, p.IP, p.Platform)
+		if p.Computer != "" {
+			fmt.Fprintf(&b, ", on the computer %s", p.Computer)
+		}
 		if p.Network != netNormal {
 			fmt.Fprintf(&b, ", network %s", p.Network)
 		}
@@ -241,6 +244,11 @@ func (s *Server) describe() string {
 	}
 	for _, c := range st.Checks {
 		fmt.Fprintf(&b, "%s: %s\n", c.ID, c.About)
+	}
+	if len(st.Computers) > 1 {
+		for _, c := range st.Computers {
+			fmt.Fprintf(&b, "Computer %s: %s, %d of its %d phones on, processor %d%%, %d%% memory free. %s\n", c.Name, c.State, c.On, c.Phones, c.CPU, c.Free, strings.Join(c.Problems, " "))
+		}
 	}
 	fmt.Fprintf(&b, "Scripts: %s\nRoutines: %s\n", listOr(st.Scripts, "none"), listOr(st.Routines, "none"))
 	for _, j := range st.Jobs {

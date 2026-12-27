@@ -84,7 +84,7 @@ func (f *Fleet) Locate(ctx context.Context, phones []*Phone, at Place) error {
 	if err := at.check(); err != nil {
 		return err
 	}
-	return f.each(ctx, phones, slots(quick), func(p *Phone) error {
+	return f.each(ctx, phones, f.perComputer(quick), func(p *Phone) error {
 		if err := f.with(ctx, p, func(d Device) error { return locate(ctx, d, p, at) }); err != nil {
 			return err
 		}

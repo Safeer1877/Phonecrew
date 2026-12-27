@@ -46,6 +46,16 @@ func (a *activity) report(job int) Report {
 	}
 }
 
+// once says something only if it was not among the last things said.
+func (a *activity) once(text string) {
+	a.mu.Lock()
+	said := slices.ContainsFunc(a.lines[max(0, len(a.lines)-50):], func(l logLine) bool { return strings.HasSuffix(l.text, "  "+text) })
+	a.mu.Unlock()
+	if !said {
+		a.add(text)
+	}
+}
+
 func (a *activity) add(text string) { a.report(0)(nil, text) }
 
 // last returns the last news of every phone.

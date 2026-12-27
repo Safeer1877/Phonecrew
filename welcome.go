@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,7 +14,7 @@ import (
 	"time"
 )
 
-// Ready tells a first-time user whether this Mac can run one kind of phone, and
+// Ready tells a first-time user whether this computer can run one kind of phone, and
 // if not, the one thing to do about it.
 type Ready struct {
 	OK     bool     `json:"ok"`
@@ -21,6 +22,9 @@ type Ready struct {
 	Models []string `json:"models"` // the models they could be, for iPhones
 	Do     string   `json:"do"`     // what is missing, as an instruction
 	Link   string   `json:"link"`   // where to get it, if that is on the web
+	Get    string   `json:"get"`    // what Phonecrew can fetch about it by itself, see Offer
+	Fix    bool     `json:"fix"`    // Phonecrew can switch on what is missing, see switchOnVirtual
+	Studio bool     `json:"studio"` // the model is one from Android Studio
 }
 
 // Welcome is what the page needs for a first start.
@@ -33,14 +37,14 @@ type Welcome struct {
 func readiness(ctx context.Context) Welcome {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	return Welcome{IPhone: iPhoneReady(ctx), Android: androidReady(), Web: webReady()}
+	return Welcome{IPhone: iPhoneReady(ctx), Android: androidReady(ctx), Web: webReady()}
 }
 
 func iPhoneReady(ctx context.Context) Ready {
 	const store = "https://apps.apple.com/app/xcode/id497799835"
 	if _, err := exec.LookPath("xcrun"); err != nil {
 		if runtime.GOOS != "darwin" {
-			return Ready{Do: "They run on a Mac only. If you have one, control its phones from here."}
+			return Ready{Do: "They run on a Mac only. If you have one, join it under Computers."}
 		}
 		return Ready{Do: "Install Xcode from the App Store and open it once.", Link: store}
 	}
@@ -101,25 +105,34 @@ func bestIPhone(list string) (device string, models []string, do string) {
 
 func webReady() Ready {
 	program := findBrowser()
-	if program == "" {
-		return Ready{Do: "Install Google Chrome, Microsoft Edge or Brave. It doesn't have to be your own browser.", Link: "https://www.google.com/chrome/"}
+	if why, link := noBrowserHere(program); why != "" {
+		return Ready{Do: why, Link: link}
 	}
-	return Ready{OK: true, Device: filepath.Base(program)}
+	if program == "" {
+		return Ready{Do: "Browser phones need a browser. Phonecrew can get one for testing, apart from your own.", Get: "browser"}
+	}
+	names := map[string]string{"chrome": "Google Chrome", "google-chrome": "Google Chrome", "google-chrome-stable": "Google Chrome", "chromium": "Chromium", "chromium-browser": "Chromium",
+		"msedge": "Microsoft Edge", "microsoft-edge": "Microsoft Edge", "microsoft-edge-stable": "Microsoft Edge", "brave": "Brave", "brave-browser": "Brave"}
+	name := strings.TrimSuffix(filepath.Base(program), ".exe")
+	return Ready{OK: true, Device: cmp.Or(names[name], name)}
 }
 
-func androidReady() Ready {
-	const studio = "https://developer.android.com/studio"
-	if androidSDK() == "" {
-		return Ready{Do: "Install Android Studio and open it once.", Link: studio}
+func androidReady(ctx context.Context) Ready {
+	if why := noEmulator(); why != "" {
+		return Ready{Do: why}
 	}
-	for _, tool := range []string{"emulator", "adb"} {
-		if _, err := exec.LookPath(tool); err != nil {
-			return Ready{Do: "In Android Studio, open SDK Manager, SDK Tools, and install Android Emulator and Platform-Tools."}
+	if missing := lacking(); len(missing) > 0 {
+		if len(missing) == 1 && missing[0] == "emulator" && emulatorInstalled() != "" {
+			return Ready{Do: "The Android Emulator on this computer is version " + emulatorInstalled() + ", which can freeze while it starts. Phonecrew can get the newest one.", Get: "android"}
 		}
+		return Ready{Do: "Phonecrew can get what Android phones need from Google. You don't need Android Studio.", Get: "android"}
+	}
+	if why, fixable := cantSpeedUp(ctx); why != "" {
+		return Ready{Do: why, Fix: fixable}
 	}
 	source, err := sourceAVD("")
 	if err != nil {
-		return Ready{Do: "In Android Studio, open Device Manager and add any phone, with a \"Google APIs\" system image."}
+		return Ready{Do: err.Error()}
 	}
-	return Ready{OK: true, Device: strings.TrimSuffix(filepath.Base(source), ".avd")}
+	return Ready{OK: true, Device: strings.TrimSuffix(filepath.Base(source), ".avd"), Studio: source != ownPhone()}
 }

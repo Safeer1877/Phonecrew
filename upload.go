@@ -42,56 +42,65 @@ func (s *Server) serveSentApp(w http.ResponseWriter, r *http.Request) {
 
 // takeApp keeps an app file that somebody sent, and tells which app it is.
 func (s *Server) takeApp(ctx context.Context, platform, name string, body io.Reader) (*AppFile, error) {
-	name = safeName(name)
-	if err := sendable(platform, name); err != nil {
+	file, err := keepApp(s.sentApps(), platform, name, body, func(file string) error {
+		_, err := inspectApp(ctx, platform, file)
+		return err
+	})
+	if err != nil {
 		return nil, err
 	}
-	dir := s.sentApps()
+	s.tidyApps()
+	return inspectApp(ctx, platform, file)
+}
+
+// keepApp puts an app file into a folder for them, and returns where it is.
+func keepApp(dir, platform, name string, body io.Reader, check func(file string) error) (string, error) {
+	name = safeName(name)
+	if err := sendable(platform, name); err != nil {
+		return "", err
+	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return nil, err
+		return "", err
 	}
 	part, err := os.CreateTemp(dir, "sending-*.part")
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	defer os.Remove(part.Name())
 	defer part.Close()
 	hash := sha256.New()
 	if _, err := io.Copy(io.MultiWriter(part, hash), body); err != nil {
 		if tooBig := (*http.MaxBytesError)(nil); errors.As(err, &tooBig) {
-			return nil, fmt.Errorf("the file is larger than %d GB", tooBig.Limit>>30)
+			return "", fmt.Errorf("the file is larger than %d GB", tooBig.Limit>>30)
 		}
-		return nil, fmt.Errorf("the file did not arrive whole: %w", err)
+		return "", fmt.Errorf("the file did not arrive whole: %w", err)
 	}
 	folder := filepath.Join(dir, hex.EncodeToString(hash.Sum(nil)))
-	if kept, _ := filepath.Glob(filepath.Join(folder, "*")); len(kept) == 1 { // the same file came before
-		now := time.Now()
-		os.Chtimes(folder, now, now)
-		return inspectApp(ctx, platform, kept[0])
+	if kept, err := sentFile(folder); err == nil { // the same file came before
+		return kept, nil
 	}
 	// Under a name of its own until it is complete, so a crash leaves nothing that
 	// looks like an app.
 	fresh, err := os.MkdirTemp(dir, "unpacking-*.part")
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	defer os.RemoveAll(fresh)
 	if platform == "ios" {
 		if name, err = unpackApp(part, fresh); err != nil {
-			return nil, err
+			return "", err
 		}
 	} else if err := errors.Join(part.Close(), os.Rename(part.Name(), filepath.Join(fresh, name))); err != nil {
-		return nil, err
+		return "", err
 	}
-	if _, err := inspectApp(ctx, platform, filepath.Join(fresh, name)); err != nil {
-		return nil, err
+	if err := check(filepath.Join(fresh, name)); err != nil {
+		return "", err
 	}
 	os.RemoveAll(folder)
 	if err := os.Rename(fresh, folder); err != nil {
-		return nil, err
+		return "", err
 	}
-	s.tidyApps()
-	return inspectApp(ctx, platform, filepath.Join(folder, name))
+	return filepath.Join(folder, name), nil
 }
 
 func safeName(name string) string {
@@ -255,7 +264,7 @@ func eachIn(file *os.File, do func(name string, info fs.FileInfo, link string, o
 
 // tidyApps deletes sent files that no app uses, except the last few.
 func (s *Server) tidyApps() {
-	dir, used := s.sentApps(), map[string]bool{}
+	used := map[string]bool{}
 	if c := s.config(); c != nil {
 		for _, a := range c.Apps {
 			for _, b := range []*Build{a.IOS, a.Android} {
@@ -265,6 +274,10 @@ func (s *Server) tidyApps() {
 			}
 		}
 	}
+	tidySent(s.sentApps(), used)
+}
+
+func tidySent(dir string, used map[string]bool) {
 	type sent struct {
 		path string
 		at   time.Time

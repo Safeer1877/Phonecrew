@@ -14,13 +14,13 @@ import (
 	"maps"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 )
 
@@ -46,8 +46,14 @@ type Server struct {
 	runs    *runs
 	times   *schedules
 	network *network
-	door    *door   // lets other computers control these phones
-	remote  *remote // controls those of another computer
+	getter  *getter   // fetches tools that this computer lacks
+	door    *door     // lets other computers control these phones
+	remote  *remote   // controls those of another computer
+	bonds   *bonds    // the computers that this one calls to join them
+	others  *helpers  // the computers that run phones for this one
+	lent    *workshop // runs phones for another computer
+	homes   *homes    // which computer each phone lives on
+	joining sync.Mutex
 	news    *news
 	look    chan struct{} // asks watch for a fresh look at the phones
 
@@ -97,6 +103,7 @@ func NewServer(ctx context.Context, file string, port int) (*Server, error) {
 	}
 	s.times = newSchedules(filepath.Join(dir, ".phonecrew", "schedules.json"))
 	s.network = &network{state: map[string]string{}}
+	s.getter = &getter{base: base, changed: s.news.happened, done: func() { s.lent.gage.again() }}
 	me, err := loadIdentity(filepath.Join(dir, ".phonecrew", "computer.key"))
 	if err != nil {
 		return nil, err
@@ -107,7 +114,98 @@ func NewServer(ctx context.Context, file string, port int) (*Server, error) {
 	if s.remote, err = newRemote(s, me, filepath.Join(dir, ".phonecrew")); err != nil {
 		return nil, err
 	}
+	if s.bonds, err = newBonds(s, me, filepath.Join(dir, ".phonecrew")); err != nil {
+		return nil, err
+	}
+	if s.others, err = newHelpers(s, filepath.Join(dir, ".phonecrew")); err != nil {
+		return nil, err
+	}
+	if s.lent, err = newWorkshop(s, filepath.Join(dir, ".phonecrew")); err != nil {
+		return nil, err
+	}
+	s.homes = loadHomes(dir)
 	return s, nil
+}
+
+// helped does something with a computer that runs phones for this one.
+func (s *Server) helped(id string, do func(*helper) error) error {
+	h := s.others.of(id)
+	if h == nil {
+		return errors.New("that computer is no longer joined")
+	}
+	return do(h)
+}
+
+// joined takes in which computers belong together, after a start or a change.
+func (s *Server) joined() {
+	s.joining.Lock()
+	defer s.joining.Unlock()
+	var members []member
+	var ids []string
+	add := func(m member) {
+		if !slices.Contains(ids, m.id) {
+			ids, members = append(ids, m.id), append(members, m)
+		}
+	}
+	for _, b := range s.bonds.with(forUsing) {
+		add(member{b.ID, b.Name, func(ctx context.Context) (net.Conn, error) { return s.bonds.dial(ctx, b.ID) }})
+	}
+	for _, g := range s.door.guestsFor(forLending) {
+		add(member{g.ID, g.Name, nil})
+	}
+	s.others.are(members)
+	if err := s.homes.only(ids); err != nil {
+		s.log.add(err.Error())
+	}
+	host := member{}
+	for _, g := range s.door.guestsFor(forUsing) {
+		host = member{id: g.ID, name: g.Name}
+	}
+	for _, b := range s.bonds.with(forLending) {
+		host = member{id: b.ID, name: b.Name}
+	}
+	s.lent.serve(host.id, host.name)
+	s.lookSoon()
+	s.news.happened()
+}
+
+// soon does something that may need a lock which the caller holds.
+func (s *Server) soon(do func()) { go do() }
+
+// meet gets in touch with the other computers.
+func (s *Server) meet() {
+	s.joined()
+	s.bonds.begin()
+	go s.lent.watch(s.base)
+}
+
+// comesLimit is how long a command in the terminal waits for the other computers.
+var comesLimit = 12 * time.Second
+
+// reach does the same for a command in the terminal, and waits until the computers
+// that run phones for this one are there.
+func (s *Server) reach(ctx context.Context) {
+	if len(s.bonds.with(forUsing))+len(s.door.guestsFor(forLending)) == 0 {
+		return
+	}
+	s.door.begin()
+	s.joined()
+	s.bonds.begin()
+	var missing []string
+	for until := time.Now().Add(comesLimit); ; {
+		missing = nil
+		for _, h := range s.others.list() {
+			if !h.usable() {
+				missing = append(missing, h.label)
+			}
+		}
+		if len(missing) == 0 || time.Now().After(until) || pause(ctx, 100*time.Millisecond) != nil {
+			break
+		}
+	}
+	for _, name := range missing {
+		s.log.add(name + " can't be reached. Is it on and awake, with Phonecrew open?")
+	}
 }
 
 // loadKey reads the key that protects the page, or makes one the first time.
@@ -126,11 +224,13 @@ func loadKey(path string) (string, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return "", err
 	}
+	if err := onlyMine(filepath.Dir(path)); err != nil { // logins and what phones remember will be in it too
+		return "", err
+	}
 	key := hex.EncodeToString(raw)
 	return key, writeFile(path, []byte(key), 0o600)
 }
 
-// reload reads the fleet file again, for example after it was edited by hand.
 // repaired reads a setup again that could not be read, once somebody changed it.
 func (s *Server) repaired() {
 	info, err := os.Stat(s.file)
@@ -171,7 +271,7 @@ func (s *Server) use(c *Config, problem error) {
 			relay = nil
 		}
 		fleet = NewFleet(c, s.log.report(0))
-		fleet.relay = relay
+		fleet.relay, fleet.homes, fleet.others = relay, s.homes, s.others
 	}
 	s.mu.Lock()
 	s.c, s.fleet, s.relay, s.problem, s.trouble, s.changing = c, fleet, relay, "", "", false
@@ -179,12 +279,13 @@ func (s *Server) use(c *Config, problem error) {
 	if problem != nil {
 		s.problem = problem.Error()
 	}
-	if s.noRelay = errors.Is(problem, syscall.EADDRINUSE); s.noRelay {
+	if s.noRelay = errors.Is(problem, errPortTaken); s.noRelay {
 		time.AfterFunc(2*time.Second, s.retryRelay)
 	}
 	s.mu.Unlock()
 	s.news.happened()
 	s.lookSoon()
+	s.others.tellAll()
 }
 
 // retryRelay opens the relay once its ports are free. Without it, phones can't
@@ -221,6 +322,7 @@ func (s *Server) Serve(ln net.Listener) error {
 	srv := &http.Server{Handler: s.handler(), ReadHeaderTimeout: 10 * time.Second}
 	s.door.begin()
 	s.remote.begin()
+	s.meet()
 	go func() {
 		<-s.base.Done()
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -268,10 +370,18 @@ func (s *Server) handler() http.Handler {
 	post(mux, "/api/here/leave", func(ctx context.Context, _ struct{}) (any, error) { return nil, s.remote.leave(ctx) })
 	post(mux, "/api/here/take", func(ctx context.Context, _ struct{}) (any, error) { return nil, s.remote.take(ctx) })
 	post(mux, "/api/door", func(_ context.Context, in struct{ On bool }) (any, error) { return nil, s.door.set(in.On) })
-	post(mux, "/api/door/code", func(_ context.Context, in struct{ Stop bool }) (any, error) {
+	post(mux, "/api/door/code", func(_ context.Context, in struct {
+		Stop    bool
+		Address string // that others reach this computer by, if it doesn't know it itself
+	}) (any, error) {
 		if in.Stop {
 			s.door.dropCode()
 			return nil, nil
+		}
+		if in.Address != "" {
+			if err := s.door.alsoAt(in.Address); err != nil {
+				return nil, err
+			}
 		}
 		return nil, s.door.newCode()
 	})
@@ -282,12 +392,22 @@ func (s *Server) handler() http.Handler {
 		return nil, s.door.answer(in.ID, in.Yes)
 	})
 	post(mux, "/api/door/remove", func(_ context.Context, in struct{ ID string }) (any, error) { return nil, s.door.remove(in.ID) })
+	post(mux, "/api/computers/join", func(ctx context.Context, in struct{ Code, For string }) (any, error) {
+		return nil, s.bonds.join(ctx, in.Code, in.For)
+	})
+	post(mux, "/api/computers/remove", func(ctx context.Context, in struct{ ID string }) (any, error) {
+		return nil, errors.Join(s.bonds.leave(ctx, in.ID), s.door.remove(in.ID))
+	})
+	post(mux, "/api/lent/pause", func(_ context.Context, in struct{ On bool }) (any, error) { return nil, s.lent.pause(in.On) })
+	post(mux, "/api/lent/off", func(ctx context.Context, _ struct{}) (any, error) { return nil, s.lent.off(ctx, false) })
+	post(mux, "/api/lent/clear", func(ctx context.Context, _ struct{}) (any, error) { return nil, s.lent.clear(ctx) })
 	post(mux, "/api/choose", func(ctx context.Context, in struct{ Platform string }) (any, error) {
 		if s.remote.controls() {
 			return nil, errors.New("this window would show the files of this computer: type where the app is on the other one")
 		}
 		return chooseApp(ctx, in.Platform)
 	})
+	post(mux, "/api/here/virtual", func(context.Context, struct{}) (any, error) { return nil, switchOnVirtual() }) // Windows asks the person at this computer
 	post(mux, "/api/quit", func(context.Context, struct{}) (any, error) {
 		time.AfterFunc(300*time.Millisecond, s.quit) // after this answer is sent
 		return nil, nil
@@ -307,6 +427,7 @@ func (s *Server) phones(files fs.FS) http.Handler {
 		reply(w, v, err)
 	})
 	mux.HandleFunc("GET /api/screen/{phone}", s.screens.serve)
+	mux.HandleFunc("GET /api/shot/{phone}", s.shot)
 	mux.HandleFunc("GET /api/floor", s.live.floor)
 	mux.HandleFunc("GET /api/scripts/{name}", func(w http.ResponseWriter, r *http.Request) {
 		v, err := s.readScript(r.PathValue("name"))
@@ -317,6 +438,47 @@ func (s *Server) phones(files fs.FS) http.Handler {
 		reply(w, nil, s.deleteScript(r.PathValue("name")))
 	})
 	mux.HandleFunc("GET /api/welcome", func(w http.ResponseWriter, r *http.Request) { reply(w, readiness(r.Context()), nil) })
+	mux.HandleFunc("GET /api/get", func(w http.ResponseWriter, _ *http.Request) { reply(w, s.getter.state(), nil) })
+	mux.HandleFunc("GET /api/get/{kind}", func(w http.ResponseWriter, r *http.Request) {
+		v, err := s.getter.offer(r.Context(), r.PathValue("kind"))
+		reply(w, v, err)
+	})
+	post(mux, "/api/get", func(_ context.Context, in struct {
+		Kind   string
+		Accept []string
+	}) (any, error) {
+		return nil, s.getter.begin(in.Kind, in.Accept)
+	})
+	post(mux, "/api/get/stop", func(context.Context, struct{}) (any, error) { s.getter.cancel(); return nil, nil })
+	mux.HandleFunc("GET /api/computers/{id}/get/{kind}", func(w http.ResponseWriter, r *http.Request) {
+		var offer Offer
+		err := s.helped(r.PathValue("id"), func(h *helper) error {
+			return h.get(r.Context(), "/lend/get/"+url.PathEscape(r.PathValue("kind")), &offer)
+		})
+		reply(w, &offer, err)
+	})
+	post(mux, "/api/computers/get", func(ctx context.Context, in struct {
+		ID, Kind string
+		Accept   []string
+		Stop     bool
+	}) (any, error) {
+		return nil, s.helped(in.ID, func(h *helper) error {
+			defer h.pulse()
+			if in.Stop {
+				return h.post(ctx, "/lend/get/stop", struct{}{}, nil)
+			}
+			return h.post(ctx, "/lend/get", getAsk{in.Kind, in.Accept}, nil)
+		})
+	})
+	post(mux, "/api/computers/pause", func(ctx context.Context, in struct {
+		ID string
+		On bool
+	}) (any, error) {
+		return nil, s.helped(in.ID, func(h *helper) error {
+			defer h.pulse()
+			return h.post(ctx, "/lend/pause", map[string]bool{"on": in.On}, nil)
+		})
+	})
 	mux.HandleFunc("GET /api/log", func(w http.ResponseWriter, r *http.Request) {
 		job, _ := strconv.Atoi(r.URL.Query().Get("job")) // 0 for everything
 		reply(w, map[string]any{"lines": s.log.list(job)}, nil)
@@ -496,6 +658,7 @@ type phoneState struct {
 	Network  string `json:"network"` // normal, slow or offline: its way to the backend
 	Place    string `json:"place"`   // where it believes to be, empty when nobody said
 	Recorded bool   `json:"recorded"`
+	Computer string `json:"computer"` // the name of the one that it lives on, empty for this one or none yet
 }
 
 type jobState struct {
@@ -515,25 +678,29 @@ type pastJob struct {
 }
 
 type stateReply struct {
-	Version  int64        `json:"version"` // give it back to wait for the next change
-	Ready    bool         `json:"ready"`   // there is a setup
-	App      bool         `json:"app"`     // it has an app to test
-	Problem  string       `json:"problem"`
-	Phones   []phoneState `json:"phones"`
-	Scripts  []string     `json:"scripts"`
-	Routines []string     `json:"routines"`
-	Checks   []Check      `json:"checks"` // ready-made ones
-	Times    []Schedule   `json:"times"`
-	ByItself bool         `json:"by_itself"` // it opens when the person signs in to the computer
-	Latest   *RunLine     `json:"latest"`    // the newest result
-	Jobs     []jobState   `json:"jobs"`      // going on now
-	Past     []pastJob    `json:"past"`      // newest first
-	Crews    []CrewState  `json:"crews"`
-	Free     int          `json:"free"`
-	Removed  int          `json:"removed"` // phones that exist but are no longer in the setup
-	Speed    []SpeedRow   `json:"speed"`
-	Result   SpeedResult  `json:"speed_result"`
-	Door     *doorState   `json:"door,omitempty"` // only for the page on this computer
+	Version   int64           `json:"version"` // give it back to wait for the next change
+	Ready     bool            `json:"ready"`   // there is a setup
+	App       bool            `json:"app"`     // it has an app to test
+	Problem   string          `json:"problem"`
+	Phones    []phoneState    `json:"phones"`
+	Scripts   []string        `json:"scripts"`
+	Routines  []string        `json:"routines"`
+	Checks    []Check         `json:"checks"` // ready-made ones
+	Times     []Schedule      `json:"times"`
+	ByItself  bool            `json:"by_itself"` // it opens when the person signs in to the computer
+	Latest    *RunLine        `json:"latest"`    // the newest result
+	Jobs      []jobState      `json:"jobs"`      // going on now
+	Past      []pastJob       `json:"past"`      // newest first
+	Crews     []CrewState     `json:"crews"`
+	Free      int             `json:"free"`
+	Removed   int             `json:"removed"` // phones that exist but are no longer in the setup
+	Speed     []SpeedRow      `json:"speed"`
+	Result    SpeedResult     `json:"speed_result"`
+	Getting   getting         `json:"getting"`           // what is being fetched for this computer
+	Computers []computerState `json:"computers"`         // this one first
+	Door      *doorState      `json:"door,omitempty"`    // only for the page on this computer
+	Lent      *lentState      `json:"lent,omitempty"`    // what this computer does for another one, only for its own page
+	Joining   []bondState     `json:"joining,omitempty"` // computers that this one asked, only for its own page
 }
 
 // connectInfo is what the page shows for connecting AI apps.
@@ -568,7 +735,7 @@ func (s *Server) serveState(w http.ResponseWriter, r *http.Request) {
 	}
 	out := s.state()
 	if !fromAfar(r.Context()) {
-		out.Door = s.door.state()
+		out.Door, out.Lent, out.Joining = s.door.state(), s.lent.state(), s.bonds.state()
 	}
 	reply(w, out, nil)
 }
@@ -577,13 +744,13 @@ func (s *Server) state() stateReply {
 	version, _ := s.news.now() // before reading, so no change is missed
 	scripts, err := s.scripts.List()
 	notes, pictures, crews := s.log.last(), s.screens.counts(), s.live.state()
-	taped, places := s.live.tapes(), map[string]Place{}
+	taped, places, computers := s.live.tapes(), map[string]Place{}, s.computers()
 	if c := s.config(); c != nil {
 		places = loadLocations(c.dir)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	out := stateReply{Checks: checks, Times: s.times.all(), ByItself: autostart(), Latest: s.runs.newest(), Version: version, Ready: s.c != nil, Problem: cmp.Or(s.problem, s.trouble), Phones: []phoneState{}, Scripts: scripts,
+	out := stateReply{Computers: computers, Getting: s.getter.state(), Checks: checks, Times: s.times.all(), ByItself: autostart(), Latest: s.runs.newest(), Version: version, Ready: s.c != nil, Problem: cmp.Or(s.problem, s.trouble), Phones: []phoneState{}, Scripts: scripts,
 		Routines: []string{}, Jobs: []jobState{}, Past: append([]pastJob{}, s.past...), Crews: crews, Free: s.free, Removed: s.removed, Speed: slices.Clone(s.speed),
 		Result: SpeedResult{speedHeadline(s.speed), s.speedNote}}
 	if err != nil && out.Problem == "" {
@@ -602,12 +769,45 @@ func (s *Server) state() stateReply {
 		if at, ok := places[p.Name]; ok {
 			place = at.String()
 		}
-		out.Phones = append(out.Phones, phoneState{Name: p.Name, Group: p.Group, Role: p.Role, Platform: p.Platform,
+		home := ""
+		if at := s.fleet.home(p); at != here {
+			home = s.others.nameOf(at)
+		}
+		out.Phones = append(out.Phones, phoneState{Computer: home, Name: p.Name, Group: p.Group, Role: p.Role, Platform: p.Platform,
 			Google: p.Engine == "emulator", Login: p.Account.Username, IP: p.IP.String(), Address: p.BackendURL(),
 			State: s.states[p.Name], Note: notes[p.Name], Picture: pictures[p.Name],
 			Network: s.network.of(p.Name), Place: place, Recorded: taped[p.Name]})
 	}
 	return out
+}
+
+// shot answers with a picture of a phone in full size.
+func (s *Server) shot(w http.ResponseWriter, r *http.Request) {
+	picture, err := s.fullPicture(r.Context(), r.PathValue("phone"))
+	if err != nil {
+		reply(w, nil, err)
+		return
+	}
+	w.Header().Set("Content-Type", "image/png")
+	w.Write(picture)
+}
+
+func (s *Server) fullPicture(ctx context.Context, phone string) ([]byte, error) {
+	f, on := s.phonesIn(On, Asleep)
+	i := slices.IndexFunc(on, func(p *Phone) bool { return p.Name == phone })
+	if i < 0 {
+		return nil, errNotRunning
+	}
+	dir, err := os.MkdirTemp("", "phonecrew")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(dir)
+	file := filepath.Join(dir, "shot.png")
+	if err := f.with(ctx, on[i], func(d Device) error { return d.Screenshot(ctx, on[i], file) }); err != nil {
+		return nil, err
+	}
+	return os.ReadFile(file)
 }
 
 func (s *Server) settings() (Settings, error) {
@@ -779,6 +979,12 @@ func (s *Server) letSleep() error {
 	return err
 }
 
+func (s *Server) stateOf(phone string) State {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.states[phone]
+}
+
 // phonesIn returns the phones in one of these states, and their fleet.
 func (s *Server) phonesIn(states ...State) (*Fleet, []*Phone) {
 	s.mu.Lock()
@@ -841,7 +1047,7 @@ func (s *Server) refresh() {
 }
 
 // closedAlone finds the phones that were on and are off now, though nobody is
-// switching them off.
+// switching them off. A phone whose computer is away may still be on.
 func (s *Server) closedAlone(f *Fleet, states map[string]State) (lost []*Phone) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -851,7 +1057,7 @@ func (s *Server) closedAlone(f *Fleet, states map[string]State) (lost []*Phone) 
 	for _, p := range f.c.phones {
 		now, known := states[p.Name]
 		was := s.states[p.Name]
-		if known && now == Off && (was == On || was == Asleep) &&
+		if known && now == Off && (was == On || was == Asleep || was == Away) &&
 			!slices.ContainsFunc(s.jobs, func(j *job) bool { return slices.Contains(j.phones, p) }) {
 			lost = append(lost, p)
 		}

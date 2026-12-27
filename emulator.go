@@ -346,18 +346,18 @@ func (d *emulatorDevice) booted(ctx context.Context, name string, port int, exit
 	return waitFor(ctx, "starting Android", bootLimit, func() (bool, error) {
 		select {
 		case <-exited:
-			return false, &closedError{emulatorProblem(d.logFile(name)), d.logFile(name)}
+			return false, &closedError{"the emulator", emulatorProblem(d.logFile(name)), d.logFile(name)}
 		default:
 			return adbReady(ctx, emulatorSerial(port)), nil
 		}
 	})
 }
 
-// closedError tells that an emulator closed before Android had started.
-type closedError struct{ problem, log string }
+// closedError tells that an emulator or a browser closed while its phone started.
+type closedError struct{ who, problem, log string }
 
 func (e *closedError) Error() string {
-	return fmt.Sprintf("the emulator closed while starting: %s (more in %s)", e.problem, e.log)
+	return fmt.Sprintf("%s closed while starting: %s (more in %s)", e.who, e.problem, e.log)
 }
 
 // emulatorProblem finds the first complaint in an emulator's log, or its last line.
@@ -453,9 +453,21 @@ func (d *emulatorDevice) ways() []way {
 // lastPort is the last one where Android's own tools look for emulators.
 const lastPort = 5584
 
+// portsGiven are the ports of emulators that began a moment ago and don't listen
+// yet. A computer can run phones for two setups, its own and another one's.
+var portsGiven = struct {
+	sync.Mutex
+	to map[int]portGiven
+}{to: map[int]portGiven{}}
+
+type portGiven struct {
+	name string
+	at   time.Time
+}
+
 // freePort gives a phone the port of its place in the setup, or else any other.
 // A phone from an earlier setup, or one opened in Android Studio, may be there.
-func (d *emulatorDevice) freePort(slot int) (int, error) {
+func (d *emulatorDevice) freePort(name string, slot int) (int, error) {
 	taken := map[int]bool{}
 	names, err := d.Names(context.Background())
 	if err != nil {
@@ -464,6 +476,13 @@ func (d *emulatorDevice) freePort(slot int) (int, error) {
 	for _, name := range names {
 		n, _ := d.note(name)
 		taken[n.port] = true
+	}
+	portsGiven.Lock()
+	defer portsGiven.Unlock()
+	for port, to := range portsGiven.to {
+		if to.name != name && time.Since(to.at) < time.Minute {
+			taken[port] = true
+		}
 	}
 	first := d.c.Android.FirstPort
 	ports := []int{first + 2*slot}
@@ -476,6 +495,7 @@ func (d *emulatorDevice) freePort(slot int) (int, error) {
 		}
 		conn, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", p), time.Second)
 		if err != nil {
+			portsGiven.to[p] = portGiven{name, time.Now()}
 			return p, nil
 		}
 		conn.Close()
@@ -488,7 +508,7 @@ func (d *emulatorDevice) freePort(slot int) (int, error) {
 func (d *emulatorDevice) start(name, avd string, slot int, w way, more ...string) (n note, exited <-chan struct{}, err error) {
 	d.opening.Lock() // so two phones never pick the same port
 	defer d.opening.Unlock()
-	port, err := d.freePort(slot)
+	port, err := d.freePort(name, slot)
 	if err != nil {
 		return note{}, nil, err
 	}
@@ -526,6 +546,11 @@ func (d *emulatorDevice) start(name, avd string, slot int, w way, more ...string
 	gone := make(chan struct{})
 	go func() {
 		cmd.Wait()
+		portsGiven.Lock()
+		if portsGiven.to[port].name == name {
+			delete(portsGiven.to, port)
+		}
+		portsGiven.Unlock()
 		close(gone)
 	}()
 	n = note{cmd.Process.Pid, port, noteBusy}
@@ -573,7 +598,8 @@ func copiesMaster(n note) bool {
 }
 
 func (d *emulatorDevice) stop(ctx context.Context, name string) error {
-	if held, err := d.hold(ctx, name); err == nil {
+	held, err := d.hold(ctx, name)
+	if err == nil {
 		defer held.Close()
 	}
 	if n, ok := d.note(name); ok {
@@ -599,6 +625,7 @@ func (d *emulatorDevice) stop(ctx context.Context, name string) error {
 			}
 		}
 	}
+	held.Close() // Windows keeps a file for as long as it is open
 	if err := os.Remove(d.noteFile(name)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}

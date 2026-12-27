@@ -1,5 +1,8 @@
 #!/bin/sh
 # Stand-in for Google's emulator: stays alive until its marker file goes away.
+case "$*" in
+	-accel-check) [ -f "$FAKE/slow" ] || exit 0; printf 'accel:\n8\nno help from the processor\naccel\n'; exit 8 ;; # it can't speed phones up
+esac
 echo "emulator $*" >> "$FAKE/calls"
 case "$*" in *broken*) echo "INFO         | Android emulator version 37"; echo "ERROR        | Unknown AVD name [broken]"; echo "ERROR        | more"; exit 1 ;; esac
 # $FAKE/freezes names the arguments with which this emulator freezes and gives up.

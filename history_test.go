@@ -107,8 +107,8 @@ func TestEarlierSetupsComeBack(t *testing.T) {
 	if c, err := LoadConfig(file); err != nil || len(c.phones) != 3 {
 		t.Errorf("the file has %v, %v", c, err)
 	}
-	if info, _ := os.Stat(filepath.Join(historyDir(filepath.Dir(file)), list[0].ID)); info.Mode().Perm() != 0o600 {
-		t.Errorf("others can read the logins in the history: %v", info.Mode())
+	if who := readers(t, filepath.Join(historyDir(filepath.Dir(file)), list[0].ID)); who != "" {
+		t.Errorf("others can read the logins in the history: %s", who)
 	}
 
 	for i := range 40 {

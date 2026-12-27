@@ -77,6 +77,7 @@ func TestFirstStart(t *testing.T) {
 }
 
 func TestBuiltApps(t *testing.T) {
+	notOnWindows(t, "this is about programs for a Mac")
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	if got := builtApps(); got == nil || len(got) != 0 {

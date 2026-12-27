@@ -12,7 +12,7 @@ import (
 
 // request asks for work on some phones. Only is empty for all of them.
 type request struct {
-	Action  string   `json:"action"` // start, stop, erase, clear, run, steps, launch, install, open or speed
+	Action  string   `json:"action"` // start, stop, erase, clear, run, steps, launch, install, close, open or speed
 	Only    []string `json:"only"`
 	Routine string   `json:"routine"`
 	Script  string   `json:"script"`
@@ -225,8 +225,11 @@ func (s *Server) plan(in request, phones []*Phone) (*job, error) {
 	case "speed":
 		j.Name, j.alone = "Speed test", true
 		j.work = func(ctx context.Context, f *Fleet) error { return s.SpeedTest(ctx, f, phones) }
-	case "launch", "install", "open":
+	case "launch", "install", "open", "close":
 		words := []string{in.Action}
+		if in.Action == "close" { // the app, not the phone
+			words[0] = "stop"
+		}
 		if in.Action == "open" {
 			link, err := fullLink(in.Link) // so a mistake shows at once, and not under every phone
 			if err != nil {
@@ -234,10 +237,10 @@ func (s *Server) plan(in request, phones []*Phone) (*job, error) {
 			}
 			words = append(words, link)
 		}
-		j.Name = map[string]string{"launch": "Opening the app on ", "install": "Installing the app on ", "open": "Opening a link on "}[in.Action] + who
+		j.Name = map[string]string{"launch": "Opening the app on ", "install": "Installing the app on ", "open": "Opening a link on ", "close": "Closing the app on "}[in.Action] + who
 		j.work = func(ctx context.Context, f *Fleet) error {
 			err := do(ctx, f, phones, words)
-			if in.Action != "install" {
+			if in.Action == "launch" || in.Action == "open" {
 				is := Step{Do: "open"}
 				if in.Action == "open" {
 					is = Step{Do: "link", Text: words[1]}
