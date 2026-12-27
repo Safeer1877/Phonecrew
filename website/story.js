@@ -264,7 +264,7 @@ export async function begin() {
   const scene = new T.Scene(), camera = new T.PerspectiveCamera(28, 1, 3, 90);
   scene.fog = new T.Fog(0, 13, 23);
   // The room that the metal and the glass reflect: a dark studio with soft boxes.
-  {
+  const light = () => {
     const room = new T.Scene(), lamp = (w, h, x, y, z, power, tint = 0xffffff) => { const m = new T.Mesh(new T.PlaneGeometry(w, h), new T.MeshBasicMaterial({ color: new T.Color(tint).multiplyScalar(power), side: T.DoubleSide })); m.position.set(x, y, z); m.lookAt(0, 0, 0); room.add(m); };
     room.background = new T.Color(0x10161c);
     lamp(10, 3, 0, 9, 3, 12); lamp(3, 12, -9, 1, 3, 11, 0xdfeaff); lamp(3, 12, 9, 2, 1, 12); lamp(12, 1.5, 0, -7, 6, 3, 0xffe9a0); lamp(8, 4, 5, 4, 10, 2.2);
@@ -272,7 +272,8 @@ export async function begin() {
     scene.environment = maker.fromScene(room, .03).texture;
     shine.envMap = scene.environment; // of its own, because only then its strength counts
     maker.dispose();
-  }
+  };
+  light();
   const sun = new T.DirectionalLight(0xffffff, 2.4); sun.position.set(-3, 6, 8); scene.add(sun);
 
   const crew = CREW.map((c, i) => phone(c, i === 0));
@@ -299,6 +300,8 @@ export async function begin() {
   /* ---------- The names that float over the scene ---------- */
 
   // The words are all in one place, and change with the scene.
+  // For screen readers and a search in the page, a copy stays in its place.
+  words.forEach((w, i) => { if (!i) return; const copy = w.cloneNode(true); copy.className = 'unseen'; w.setAttribute('aria-hidden', 'true'); beats[i].append(copy); });
   canvas.after(...words);
   const parts = document.createElement('div'), bars = beats.map((beat, i) => {
     const button = document.createElement('button'), bar = document.createElement('i');
@@ -494,6 +497,9 @@ export async function begin() {
   addEventListener('jump', () => { progress(); along = rest(wanted); speed = 0; frame(performance.now(), crew.length); });
   addEventListener('look', dress);
   addEventListener('visibilitychange', wake);
+  // A browser may take the graphics card away for a while, for example on a phone after a long pause.
+  canvas.addEventListener('webglcontextlost', () => { canvas.style.visibility = 'hidden'; });
+  canvas.addEventListener('webglcontextrestored', () => { light(); canvas.style.visibility = ''; dress(); });
   addEventListener('pointermove', e => { if (e.pointerType === 'mouse') pointer = [e.clientX / innerWidth - .5, e.clientY / innerHeight - .5]; }, { passive: true });
   story.classList.add('live');
   await renderer.compileAsync(scene, camera);
