@@ -10,9 +10,9 @@
 
 <table align="center">
 <tr>
-<td align="center" width="33%"><a href="https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.5.0-windows.zip"><img src="docs/images/download-windows.png" width="250" alt="Download for Windows"></a></td>
-<td align="center" width="33%"><a href="https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.5.0.dmg"><img src="docs/images/download-mac.png" width="250" alt="Download for Mac"></a></td>
-<td align="center" width="33%"><a href="https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.5.0-linux.tar.gz"><img src="docs/images/download-linux.png" width="250" alt="Download for Linux"></a></td>
+<td align="center" width="33%"><a href="https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.5.2-windows.zip"><img src="docs/images/download-windows.png" width="250" alt="Download for Windows"></a></td>
+<td align="center" width="33%"><a href="https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.5.2.dmg"><img src="docs/images/download-mac.png" width="250" alt="Download for Mac"></a></td>
+<td align="center" width="33%"><a href="https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.5.2-linux.tar.gz"><img src="docs/images/download-linux.png" width="250" alt="Download for Linux"></a></td>
 </tr>
 <tr>
 <td valign="top">Runs Android phones and browser phones.</td>
@@ -22,12 +22,12 @@
 <tr>
 <td valign="top"><sub>Windows 10 or 11, Intel or AMD processor. 41 MB</sub></td>
 <td valign="top"><sub>Apple silicon (M1 or newer), macOS 15 or newer. 83 MB</sub></td>
-<td valign="top"><sub>Intel or AMD processor. 41 MB. For ARM, <a href="https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.5.0-linux-arm64.tar.gz">there is another file</a>, for browser phones only.</sub></td>
+<td valign="top"><sub>Intel or AMD processor. 41 MB. For ARM, <a href="https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.5.2-linux-arm64.tar.gz">there is another file</a>, for browser phones only.</sub></td>
 </tr>
 </table>
 
 <p align="center">
-  <sub>Version 1.5.0, free, under the <a href="#license">Apache License 2.0</a>. <a href="https://github.com/Safeer1877/Phonecrew/tree/downloads#check-the-files">Check a download</a><br>
+  <sub>Version 1.5.2, free, under the <a href="#license">Apache License 2.0</a>. <a href="https://github.com/Safeer1877/Phonecrew/tree/downloads#check-the-files">Check a download</a><br>
   <a href="https://phonecrew.vercel.app"><b>phonecrew.vercel.app</b></a></sub>
 </p>
 
@@ -47,8 +47,7 @@
   <a href="https://phonecrew.vercel.app/films/demo.mp4"><img src="docs/images/demo.webp" alt="Demo film: one swipe moves 12 phones, each with its own account of a made-up photo app. Five of them are chosen, and one post goes out on all five. Then there are 30 phones, which swipe together, and at the end 42"></a><br>
   <sub><b><a href="https://phonecrew.vercel.app/films/demo.mp4">Watch it in full quality</a></b> (45 seconds, with click sounds)<br>
   Phonecrew 1.5.0 with browser phones on one cloud computer. It was filmed in slow motion and waiting was cut,<br>
-  so it doesn't show the real speed. Phones glide to new places only in the film, and some small labels are hidden.<br>
-  The photo app and its accounts are made up.</sub>
+  so it doesn't show the real speed. Some small labels are hidden, and the photo app and its accounts are made up.</sub>
 </p>
 
 > [!NOTE]
@@ -102,11 +101,11 @@ Claude, ChatGPT and other AI apps can start, watch and use the phones.
 ## Get started
 
 1. **Install.**
-   - **Windows:** [download the zip file](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.5.0-windows.zip), and take **Phonecrew.exe** out of it.
-   - **Mac:** [download the app](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.5.0.dmg), open the file, and drag Phonecrew onto the
+   - **Windows:** [download the zip file](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.5.2-windows.zip), and take **Phonecrew.exe** out of it.
+   - **Mac:** [download the app](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.5.2.dmg), open the file, and drag Phonecrew onto the
      **Applications** folder.
-   - **Linux:** [download the archive](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.5.0-linux.tar.gz), unpack it, and run `./phonecrew`.
-     There is one for [ARM computers](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.5.0-linux-arm64.tar.gz) too.
+   - **Linux:** [download the archive](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.5.2-linux.tar.gz), unpack it, and run `./phonecrew`.
+     There is one for [ARM computers](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.5.2-linux-arm64.tar.gz) too.
 2. **Open.** Phonecrew appears in your browser.
 3. **Start.** Choose how many phones you want, and press **Start**. The first start takes a few
    minutes. Then the page leads you to the next step: your app, your logins, your first
@@ -212,7 +211,7 @@ one to the next. Look at everyone's way, or at that of one role or phone.
 Make a group for each role on the **Team** page, choose the kind of phone, and paste
 its logins from a list. iPhones run **light**, with only what one app needs, or
 **complete**, with all the services of Apple's simulator. The **+** and **−** next to a group on
-the Phones page add and remove phones.
+the Phones page add and remove phones, also while the others are in use.
 
 ### Make it yours
 
