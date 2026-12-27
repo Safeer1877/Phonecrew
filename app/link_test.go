@@ -4,7 +4,7 @@ import "testing"
 
 func TestFullLink(t *testing.T) {
 	for typed, want := range map[string]string{
-		"virtiozs.com":                  "https://virtiozs.com",
+		"example.com":                   "https://example.com",
 		" example.com/login?next=a:b ":  "https://example.com/login?next=a:b",
 		"staging.example.com:8443/x":    "https://staging.example.com:8443/x",
 		"localhost:3000":                "http://localhost:3000",

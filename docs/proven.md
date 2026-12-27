@@ -21,7 +21,7 @@ nothing about the others.
 | Android: start | **Fails** with emulator 37.1.11, newer ones not tried | | Works |
 | Android: everything else | Not tried | | Works |
 | Google sign-in and push messages | Not tried | | Not tried |
-| Browser phones: start and use | Works, 10 at once | Works, 30 at once | |
+| Browser phones: start and use | Works, 10 at once | Works, 30 at once. 42 were on for a film, their speed was not measured | |
 | Browser phones: following | Fell behind in 1.2.0, not tried since | Works, 12 at once | |
 | Browser phones: accounts stay | Not tried | Works, 30 at once | |
 | Ready-made checks, recording, scripts, routines | Not tried | Works | Works |

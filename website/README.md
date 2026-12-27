@@ -14,7 +14,7 @@ every other branch gets a preview address of its own.
 | `lib/three.min.js` | the parts of [three.js](https://threejs.org) 0.186.0 that `story.js` uses |
 | `vercel.json`, `.vercelignore` | what browsers may load on the page, how long they keep files, and what isn't put online |
 | `404.html`, `robots.txt`, `sitemap.xml` | for wrong addresses and for search engines |
-| `films`, `images`, `fonts` | films of the real Phonecrew, stills of the scene, [Mona Sans](https://github.com/github/mona-sans) |
+| `films`, `images`, `fonts` | films of the real Phonecrew (`demo.mp4` is for the main README, not on the page), stills of the scene, [Mona Sans](https://github.com/github/mona-sans) |
 
 To see it on your computer, run this in the folder and open http://localhost:8000:
 

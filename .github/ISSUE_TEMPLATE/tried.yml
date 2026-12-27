@@ -21,7 +21,7 @@ body:
     attributes:
       label: Version of Phonecrew
       description: It is at the end of Settings.
-      placeholder: 1.5.0
+      placeholder: 1.5.2
     validations:
       required: true
   - type: textarea

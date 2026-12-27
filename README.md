@@ -10,9 +10,9 @@
 
 <table align="center">
 <tr>
-<td align="center" width="33%"><a href="https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.5.0-windows.zip"><img src="docs/images/download-windows.png" width="250" alt="Download for Windows"></a></td>
-<td align="center" width="33%"><a href="https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.5.0.dmg"><img src="docs/images/download-mac.png" width="250" alt="Download for Mac"></a></td>
-<td align="center" width="33%"><a href="https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.5.0-linux.tar.gz"><img src="docs/images/download-linux.png" width="250" alt="Download for Linux"></a></td>
+<td align="center" width="33%"><a href="https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.5.2-windows.zip"><img src="docs/images/download-windows.png" width="250" alt="Download for Windows"></a></td>
+<td align="center" width="33%"><a href="https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.5.2.dmg"><img src="docs/images/download-mac.png" width="250" alt="Download for Mac"></a></td>
+<td align="center" width="33%"><a href="https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.5.2-linux.tar.gz"><img src="docs/images/download-linux.png" width="250" alt="Download for Linux"></a></td>
 </tr>
 <tr>
 <td valign="top">Runs Android phones and browser phones.</td>
@@ -22,12 +22,12 @@
 <tr>
 <td valign="top"><sub>Windows 10 or 11, Intel or AMD processor. 41 MB</sub></td>
 <td valign="top"><sub>Apple silicon (M1 or newer), macOS 15 or newer. 83 MB</sub></td>
-<td valign="top"><sub>Intel or AMD processor. 41 MB. For ARM, <a href="https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.5.0-linux-arm64.tar.gz">there is another file</a>, for browser phones only.</sub></td>
+<td valign="top"><sub>Intel or AMD processor. 41 MB. For ARM, <a href="https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.5.2-linux-arm64.tar.gz">there is another file</a>, for browser phones only.</sub></td>
 </tr>
 </table>
 
 <p align="center">
-  <sub>Version 1.5.0, free, under the <a href="#license">Apache License 2.0</a>. <a href="https://github.com/Safeer1877/Phonecrew/tree/downloads#check-the-files">Check a download</a><br>
+  <sub>Version 1.5.2, free, under the <a href="#license">Apache License 2.0</a>. <a href="https://github.com/Safeer1877/Phonecrew/tree/downloads#check-the-files">Check a download</a><br>
   <a href="https://phonecrew.vercel.app"><b>phonecrew.vercel.app</b></a></sub>
 </p>
 
@@ -43,10 +43,12 @@
 
 <br>
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/follow-dark.gif">
-  <img src="docs/images/follow-light.gif" alt="Demo: three guards are chosen, and one of them is used by hand. The other two sign in with their own logins, clock in and open the same shift">
-</picture>
+<p align="center">
+  <a href="https://phonecrew.vercel.app/films/demo.mp4"><img src="docs/images/demo.webp" alt="Demo film: one swipe moves 12 phones, each with its own account of a made-up photo app. Five of them are chosen, and one post goes out on all five. Then there are 30 phones, which swipe together, and at the end 42"></a><br>
+  <sub><b><a href="https://phonecrew.vercel.app/films/demo.mp4">Watch it in full quality</a></b> (45 seconds, with click sounds)<br>
+  Phonecrew 1.5.0 with browser phones on one cloud computer. It was filmed in slow motion and waiting was cut,<br>
+  so it doesn't show the real speed. Some small labels are hidden, and the photo app and its accounts are made up.</sub>
+</p>
 
 > [!NOTE]
 > **What was tried on real computers so far:** iPhones and browser phones on a Mac. Everything else
@@ -99,11 +101,11 @@ Claude, ChatGPT and other AI apps can start, watch and use the phones.
 ## Get started
 
 1. **Install.**
-   - **Windows:** [download the zip file](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.5.0-windows.zip), and take **Phonecrew.exe** out of it.
-   - **Mac:** [download the app](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.5.0.dmg), open the file, and drag Phonecrew onto the
+   - **Windows:** [download the zip file](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.5.2-windows.zip), and take **Phonecrew.exe** out of it.
+   - **Mac:** [download the app](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.5.2.dmg), open the file, and drag Phonecrew onto the
      **Applications** folder.
-   - **Linux:** [download the archive](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.5.0-linux.tar.gz), unpack it, and run `./phonecrew`.
-     There is one for [ARM computers](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.5.0-linux-arm64.tar.gz) too.
+   - **Linux:** [download the archive](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.5.2-linux.tar.gz), unpack it, and run `./phonecrew`.
+     There is one for [ARM computers](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.5.2-linux-arm64.tar.gz) too.
 2. **Open.** Phonecrew appears in your browser.
 3. **Start.** Choose how many phones you want, and press **Start**. The first start takes a few
    minutes. Then the page leads you to the next step: your app, your logins, your first
@@ -136,13 +138,18 @@ addresses. [Prepare your app](docs/your-app.md) explains both.
 
 ## See it work
 
-These films show the real Phonecrew page with a made-up staff app on 12 browser phones,
+The films below show the real Phonecrew page with a made-up staff app on 12 browser phones,
 on a cloud computer. Only the pointer and the line of text below were added, and waiting
 was cut. They don't show how fast iPhones or Android phones are.
 
 ### One phone moves them all
 
-That is the film at the top. Drag over the phones you want, then use one of them. The
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/follow-dark.gif">
+  <img src="docs/images/follow-light.gif" alt="Demo: three guards are chosen, and one of them is used by hand. The other two sign in with their own logins, clock in and open the same shift">
+</picture>
+
+Drag over the phones you want, then use one of them. The
 others look for the same button on their own screens, wait for it, and scroll to the
 same place. Browser phones ask the page itself, so they are at the same spot a moment
 later. A phone that can't keep up, for example because something popped up on it, turns red and says
@@ -204,7 +211,7 @@ one to the next. Look at everyone's way, or at that of one role or phone.
 Make a group for each role on the **Team** page, choose the kind of phone, and paste
 its logins from a list. iPhones run **light**, with only what one app needs, or
 **complete**, with all the services of Apple's simulator. The **+** and **−** next to a group on
-the Phones page add and remove phones.
+the Phones page add and remove phones, also while the others are in use.
 
 ### Make it yours
 
@@ -255,7 +262,7 @@ The AI never sees the passwords. It can switch phones off, but not delete them.
 | --- | --- | --- |
 | **Install on a Mac** | ✅&nbsp;Works | Installed and opened on a 2021 MacBook Pro. |
 | **iPhones** | ✅&nbsp;Works | Five run together on that Mac, each new one ready in 18 seconds. With all five in use at the same moment, the picture follows a finger in 79 ms, at 45 pictures a second. That took 64% of the processor, and 53% of the memory stayed free. Measured with version 1.0.2. |
-| **Browser phones** | ✅&nbsp;Works | 30 at the same time on a cloud computer with 4 cores and 16 GB of memory: started in 21 seconds, all signed in within 5 seconds after that. 10 ran together on the MacBook Pro, with 53% of its memory free. |
+| **Browser phones** | ✅&nbsp;Works | 30 at the same time on a cloud computer with 4 cores and 16 GB of memory: started in 21 seconds, all signed in within 5 seconds after that. For the film at the top, 42 were on at once on a computer of that size, which says nothing about their speed. 10 ran together on the MacBook Pro, with 53% of its memory free. |
 | **One phone moves them all** | 🟡&nbsp;Partly | Browser phones: 11 of five different roles followed a twelfth through a made-up staff app, and were with it a third of a second after most taps, on a cloud computer with 4 cores. Not confirmed on real iPhones since it was rebuilt in version 1.1.0. |
 | **Checks, recording, results, map** | 🟡&nbsp;Partly | Work on 12 browser phones with that app. Not tried on real iPhones or Android phones yet. |
 | **Staying signed in** | 🟡&nbsp;Partly | Browser phones: 30 were still signed in after being switched off and on. iPhones and Android phones keep their storage too, but this is not confirmed on a Mac yet. |

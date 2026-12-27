@@ -53,6 +53,12 @@ The programs for Windows and Linux contain only the projects that are marked wit
 None of these is under a license such as the GPL, which would ask you to publish your
 own changes.
 
+## In the demo film
+
+The short clips inside the made-up photo app in `docs/images/demo.webp` and
+`website/films/demo.mp4` are from [Coverr](https://coverr.co/license). The film may be shown and
+shared, but the clips may not be taken out of it and passed on by themselves.
+
 ## Not in the downloads
 
 These are installed by you or downloaded on your request, under their makers' terms:
