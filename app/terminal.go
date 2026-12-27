@@ -251,7 +251,7 @@ func phonesInTerminal(ctx context.Context, file string, port int, command, only 
 		switch {
 		case err == nil:
 			defer relay.Close()
-			opened = len(relay.servers) > 0
+			opened = len(relay.lanes) > 0
 		case !errors.Is(err, errPortTaken) || !relayRuns(phones):
 			return err
 		}

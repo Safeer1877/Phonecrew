@@ -84,14 +84,14 @@ function head(r) {
   const screens = new Set(r.phones.flatMap(p => [...p.steps.map(s => s.screen), p.screen])).size > 1;
   if (!screens && !running) view = 'steps';
   return [h('div', { className: 'top', style: 'margin-bottom:8px' }, h('h1', {}, r.name), h('span', { className: 'gap' }),
-    !running && [failed.length > 0 && failed.length < r.phones.length && button(`Run the ${failed.length} failed again`, again(failed), { className: 'main' }), button('Run again', again(), { className: failed.length === r.phones.length ? 'main' : '' }),
+    !running && h('div', { className: 'row' }, [failed.length > 0 && failed.length < r.phones.length && button(`Run the ${failed.length} failed again`, again(failed), { className: 'main' }), button('Run again', again(), { className: failed.length === r.phones.length ? 'main' : '' }),
       h('a', { className: 'button', href: `/api/runs/${r.id}/report`, download: '', title: 'One file with everything, to send to someone' }, icon('download'), 'Report'),
       h('button', { className: 'plain square', title: 'Delete this result', 'aria-label': 'Delete this result', onclick: act(async () => {
         if (!await ask({ title: 'Delete this result?', text: 'Its pictures are deleted too.', ok: 'Delete', risk: true })) return;
         await api('runs/' + r.id, {}, 'DELETE');
         open = null;
         await resultsPage();
-      }) }, icon('close'))],
+      }) }, icon('bin'))]),
     busy && button('Stop', async () => { const j = state.jobs.find(j => j.run === r.id); if (j) await api('cancel', { id: j.id }); })),
   h('div', { className: 'verdict' }, words.map(([k, text]) => h('b', { className: k }, `${count(k)} ${text}`)),
     h('span', { className: 'soft' }, [when(r.began), !running && took((new Date(r.ended) - new Date(r.began)) / 1000), BY[r.by]].filter(Boolean).join(', ')), h('span', { className: 'gap' }),

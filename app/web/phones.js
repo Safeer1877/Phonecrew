@@ -5,13 +5,13 @@
 // same. The desk below always says whom its buttons are about: the chosen
 // phones, or everyone.
 
-import { $, h, act, ask, button, counter, icon, many, menu, pick, pickone, toast } from './dom.js';
-import { state, api, work, isOn, phone, jobOf, playable, scriptLabel, left, to, several } from './store.js';
+import { $, h, act, ask, button, calm, counter, icon, many, menu, pick, pickone, place, refill, toast } from './dom.js';
+import { state, api, work, isOn, phone, jobOf, playable, refresh, onSettle, settle, left, to, several } from './store.js';
 import { look as style, setLook, kept, keep } from './look.js';
 import { opened, openPhone, together, copies, behind, coming, ownScreen } from './panel.js';
 
 export const chosen = new Set();
-const tiles = new Map();
+const tiles = new Map(), groups = new Map(); // what is drawn, by name
 let shape = '', anchor = null, resized = null;
 const SIZES = { small: 92, medium: 132, large: 210 };
 
@@ -100,8 +100,9 @@ export function phonesPage(go) {
       h('button', { 'aria-haspopup': 'dialog', onclick: e => menu(e.currentTarget, 'Choose phones', chooseMenu) }, icon('tick'), 'Choose'),
       h('button', { 'aria-haspopup': 'dialog', onclick: e => menu(e.currentTarget, 'What to show', viewMenu) }, icon('view'), 'View')),
     h('div', { className: 'notes' }), floor, h('div', { id: 'jobs' }), h('div', { id: 'desk', role: 'toolbar', 'aria-label': 'Control the phones' }));
+  windowSize = '';
   resized?.disconnect();
-  resized = new ResizeObserver(fit);
+  resized = new ResizeObserver(refit);
   resized.observe(floor);
   updatePhones(go);
   live();
@@ -133,8 +134,8 @@ function chooseMenu(draw, close) {
 const KINDS = { ios: 'iPhones', android: 'Android phones', web: 'Browser phones' };
 
 function viewMenu() {
-  const flip = (key, text) => h('label', {}, text, h('input', { type: 'checkbox', checked: style(key), onchange: e => { setLook(key, e.target.checked); if (key === 'pictures') live(); fit(); } }));
-  return [h('h3', {}, 'Size'), pickone(style('size'), [['fit', 'Fit all'], ['small', 'S'], ['medium', 'M'], ['large', 'L']], v => { setLook('size', v); fit(); }, 'Size of the phones'),
+  const flip = (key, text) => h('label', {}, text, h('input', { type: 'checkbox', checked: style(key), onchange: e => { setLook(key, e.target.checked); if (key === 'pictures') live(); glide(fit, true); } }));
+  return [h('h3', {}, 'Size'), pickone(style('size'), [['fit', 'Fit all'], ['small', 'S'], ['medium', 'M'], ['large', 'L']], v => { setLook('size', v); glide(fit, true); }, 'Size of the phones'),
     flip('pictures', 'Show the screens'), flip('frames', 'Show the phones around them'),
     h('h3', {}, 'Under each phone'), flip('name', 'Name'), flip('login', 'Login'), flip('role', 'Role'), flip('ip', 'IP address'), several() && flip('computer', 'Computer')];
 }
@@ -154,40 +155,137 @@ function fit() {
   set(small);
 }
 
+/* ---------- Moving to a new place ---------- */
+
+// Everything on the floor that has a place, by a name that stays the same.
+const movers = () => [...[...tiles].map(([n, t]) => ['phone ' + n, t.root]), ...[...groups].map(([n, g]) => ['group ' + n, g.head]), ['add', $('.newgroup')]].filter(([, el]) => el?.isConnected);
+let places = new Map(), glides = [], windowSize = '';
+
+// Where something belongs, and where it is seen while it is still on its way.
+const spot = el => ({ x: el.offsetLeft, y: el.offsetTop, w: el.offsetWidth, o: 1 });
+function seen(el) {
+  const f = $('#floor'), b = f.getBoundingClientRect(), r = el.getBoundingClientRect();
+  return { x: r.left - b.left + f.scrollLeft, y: r.top - b.top + f.scrollTop, w: r.width, o: glides.length ? +getComputedStyle(el).opacity : 1 };
+}
+
+// glide lets the phones move to their new places after change, and not jump. A
+// phone that is new grows where it belongs, once there is room. late says that the
+// floor changed already, so the places are those of last time.
+function glide(change, late) {
+  const floor = $('#floor');
+  if (!floor) return;
+  const before = new Map(movers().map(([k, el]) => {
+    const at = seen(el), was = late && places.get(k);
+    if (!was) return [k, at];
+    const now = spot(el);
+    return [k, { x: was.x + at.x - now.x, y: was.y + at.y - now.y, w: was.w * at.w / (now.w || 1), o: at.o }];
+  }));
+  for (const g of glides) g.cancel();
+  glides = [];
+  floor.classList.remove('gliding');
+  change();
+  const now = movers();
+  places = new Map(now.map(([k, el]) => [k, spot(el)]));
+  if (calm.matches || document.hidden || !before.size) return;
+  for (const [k, el] of now) {
+    const b = places.get(k), a = before.get(k) ?? { x: b.x + b.w * .1, y: b.y + b.w * .2, w: b.w * .8, o: 0 };
+    if (Math.abs(a.x - b.x) < 1 && Math.abs(a.y - b.y) < 1 && Math.abs(a.w - b.w) < 1 && a.o === 1) continue;
+    const zoom = k.startsWith('phone ') && b.w ? a.w / b.w : 1; // words keep their size
+    glides.push(el.animate({ transform: [`translate(${a.x - b.x}px, ${a.y - b.y}px) scale(${zoom})`, 'none'], transformOrigin: ['0 0', '0 0'], opacity: [a.o, 1] },
+      { duration: a.o ? 420 : 260, delay: a.o ? 0 : 240, fill: 'backwards', easing: 'cubic-bezier(.35, .1, .15, 1)' }));
+  }
+  if (!glides.length || floor.scrollHeight > floor.clientHeight) return;
+  floor.classList.add('gliding'); // no scroll bar for phones that are on their way
+  const mine = glides;
+  Promise.allSettled(mine.map(g => g.finished)).then(() => { if (glides === mine) { glides = []; floor.classList.remove('gliding'); } });
+}
+
+// refit is for when the floor got another size. While somebody pulls at the window,
+// the phones follow at once.
+function refit() {
+  const size = innerWidth + 'x' + innerHeight, pulled = size !== windowSize;
+  windowSize = size;
+  if (!pulled) return glide(fit, true);
+  for (const g of glides) g.cancel();
+  fit();
+  places = new Map(movers().map(([k, el]) => [k, spot(el)]));
+}
+
+/* ---------- Drawing it ---------- */
+
 function drawFloor(go) {
-  const busy = state.jobs.length > 0;
-  tiles.clear();
-  const groups = [...Map.groupBy(state.phones, p => p.group)].map(([name, phones]) => h('section', { className: 'group', 'aria-label': name },
-    h('header', {}, h('button', { className: 'plain', title: 'Choose everyone in ' + name, onclick: e => {
-      const all = phones.map(p => p.name), every = all.every(n => chosen.has(n));
-      if (every) { for (const n of all) chosen.delete(n); mark(); } else choose(all, e.shiftKey || e.metaKey || e.ctrlKey);
-    } }, name),
-    counter(phones.length, { what: 'phones in ' + name, small: true, disabled: busy, change: n => resize(name, phones.length, n) })),
-    h('div', { className: 'crew' }, phones.map(tile))));
-  $('#floor').replaceChildren(h('div', { className: 'groups' }, groups,
-    h('button', { className: 'newgroup', onclick: () => go('team', { add: true }) }, icon('plus'), 'Add a group')));
+  const busy = state.jobs.length > 0, floor = $('#floor'), team = Map.groupBy(state.phones, p => p.group);
+  for (const name of tiles.keys()) if (!phone(name)) tiles.delete(name);
+  for (const name of groups.keys()) if (!team.has(name)) groups.delete(name);
+  for (const [name, phones] of team) {
+    if (!groups.has(name)) groups.set(name, group(name));
+    const g = groups.get(name);
+    g.count.set(wanted.get(name) ?? phones.length, busy);
+    place(g.crew, phones.map(p => (tiles.get(p.name) ?? tile(p)).root));
+  }
+  if (!floor.firstChild) floor.append(h('div', { className: 'groups' }, h('button', { className: 'newgroup', onclick: () => go('team', { add: true }) }, icon('plus'), 'Add a group')));
+  place(floor.firstChild, [...[...team.keys()].map(name => groups.get(name).root), $('.newgroup')]);
+}
+
+const members = name => state.phones.filter(p => p.group === name).map(p => p.name);
+function group(name) {
+  const g = { crew: h('div', { className: 'crew' }), count: counter(0, { what: 'phones in ' + name, small: true, change: n => resize(name, n) }) };
+  g.head = h('header', {}, h('button', { className: 'plain', title: 'Choose everyone in ' + name, onclick: e => {
+    const all = members(name), every = all.every(n => chosen.has(n));
+    if (every) { for (const n of all) chosen.delete(n); mark(); } else choose(all, e.shiftKey || e.metaKey || e.ctrlKey);
+  } }, name), g.count);
+  g.root = h('section', { className: 'group', 'aria-label': name }, g.head, g.crew);
+  return g;
 }
 
 // resize waits for the last click before it saves, so five clicks are one change.
-let resizing;
-function resize(group, was, count) {
+// wanted has the new numbers that are not saved yet, of all groups.
+const wanted = new Map();
+let resizing, saving = null;
+function resize(name, count) {
   clearTimeout(resizing);
-  if (count === was) return;
-  resizing = setTimeout(async () => {
-    try {
-      await api('resize', { group, count });
-      if (count > was) toast(`${many(count - was, 'phone')} added to ${group}. Press Start when you want ${count - was === 1 ? 'it' : 'them'} on.`);
-    } catch (e) { toast(e.message); shape = ''; }
-  }, 700);
+  wanted.set(name, count);
+  resizing = setTimeout(() => act(settle)(), 700);
 }
+
+// saveCounts saves the new numbers now. The next thing may depend on them.
+async function saveCounts() {
+  clearTimeout(resizing);
+  await saving;
+  const grows = ([name, count]) => count - members(name).length, news = [...wanted].filter(grows).sort((a, b) => grows(b) - grows(a));
+  if (!news.length) return wanted.clear();
+  const save = async list => {
+    const more = list.filter(g => grows(g) > 0), all = more.reduce((n, g) => n + grows(g), 0);
+    await api('resize', { counts: Object.fromEntries(list) });
+    if (all) toast(`${many(all, 'phone')} added to ${more.map(([name]) => name).join(' and ')}. Press Start when you want ${all === 1 ? 'it' : 'them'} on.`);
+  };
+  saving = (async () => {
+    try {
+      await save(news).catch(async e => {
+        if (news.length === 1) throw e;
+        let first = null; // one of them can't be, so save the others
+        for (const g of news) await save([g]).catch(e => { first ??= e; });
+        if (first) throw first;
+      });
+    } finally {
+      for (const [name, count] of news) if (wanted.get(name) === count) wanted.delete(name);
+      shape = ''; // a number that could not be saved goes back
+      await refresh().catch(() => {});
+    }
+  })();
+  try { await saving; } finally { saving = null; }
+}
+onSettle(saveCounts);
+// Whoever leaves the page doesn't lose them either.
+addEventListener('pagehide', () => { if (wanted.size) fetch('/api/resize', { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ counts: Object.fromEntries(wanted) }) }).catch(() => {}); });
 
 function tile(p) {
   const t = { img: h('img', { alt: '', hidden: true, draggable: false }), face: h('span', { className: 'face' }), signs: h('span', { className: 'signs' }), name: h('b', {}, p.name), about: h('small', {}), where: h('small', {}), note: h('small', {}) };
   t.screen = h('button', { type: 'button', className: 'screen', onclick: e => press(e, p.name) }, h('span', { className: 'glass' }, t.img, t.face, t.signs));
   t.tick = h('button', { type: 'button', className: 'tick', role: 'checkbox', 'aria-label': 'Choose ' + p.name, title: 'Choose', onclick: () => toggle(p.name) }, icon('tick'));
-  t.root = h('div', { className: 'phone', 'data-name': p.name }, t.screen, t.tick, h('div', { className: 'cap', title: [p.name, p.login, p.ip, p.computer && 'on ' + p.computer].filter(Boolean).join('\n') }, t.name, t.about, t.where, t.note));
+  t.root = h('div', { className: 'phone', 'data-name': p.name }, t.screen, t.tick, t.cap = h('div', { className: 'cap' }, t.name, t.about, t.where, t.note));
   tiles.set(p.name, t);
-  return t.root;
+  return t;
 }
 
 function mark() {
@@ -218,13 +316,22 @@ function look(p) {
 export function updatePhones(go) {
   if (!$('#floor')) return;
   const next = JSON.stringify([state.jobs.length > 0, state.phones.map(p => [p.name, p.login, p.ip, p.computer])]);
-  if (next !== shape) {
+  if (next === shape) fill(); else {
     shape = next;
     for (const name of chosen) if (!phone(name)) chosen.delete(name);
-    drawFloor(go);
-    mark();
-    fit();
+    glide(() => { drawFloor(go); mark(); fill(); fit(); });
   }
+  $('.groups').classList.toggle('bare', !style('frames'));
+  movies();
+  const on = state.phones.filter(isOn).length, asleep = state.phones.filter(p => p.state === 'asleep').length;
+  $('#howmany').textContent = `${on} of ${state.phones.length} on` + (asleep ? `, ${asleep} asleep` : '');
+  drawNotes(go);
+  drawJobs();
+  drawDesk();
+}
+
+// fill shows on every phone what is known about it now.
+function fill() {
   for (const p of state.phones) {
     const t = tiles.get(p.name), on = isOn(p), [sign, word, why] = look(p), face = sign + word;
     t.root.className = ['phone', p.platform, on ? p.state : 'off', p.state === 'away' && 'away', why && (behind(p.name) ? 'behind' : 'failed'), copies(p.name) && 'copies', chosen.has(p.name) && 'chosen', opened === p.name && 'open'].filter(Boolean).join(' ');
@@ -233,6 +340,7 @@ export function updatePhones(go) {
     t.screen.title = p.state === 'away' ? `${p.computer} can\u2019t be reached. Its phones go on there, and come back here when it does.` : p.state === 'asleep' ? 'Asleep, so it does not keep the processor busy. It wakes when you use it.' : '';
     const signs = [p.recorded && ['rec', 'Recording'], p.network !== 'normal' && ['', p.network === 'slow' ? 'Slow network' : 'No network']].filter(Boolean);
     if (t.signed !== signs.join()) { t.signed = signs.join(); t.signs.replaceChildren(...signs.map(([c, text]) => h('span', { className: c }, text))); }
+    t.cap.title = [p.name, p.login, p.ip, p.computer && 'on ' + p.computer].filter(Boolean).join('\n');
     t.name.hidden = !style('name');
     t.about.textContent = [style('login') && p.login, style('role') && p.role, (style('ip') || style('login') && !p.login) && p.ip].filter(Boolean).join(', ');
     t.about.hidden = !t.about.textContent;
@@ -248,13 +356,6 @@ export function updatePhones(go) {
       img.src = `/api/screen/${p.name}?${p.picture}`;
     }
   }
-  $('.groups').classList.toggle('bare', !style('frames'));
-  movies();
-  const on = state.phones.filter(isOn).length, asleep = state.phones.filter(p => p.state === 'asleep').length;
-  $('#howmany').textContent = `${on} of ${state.phones.length} on` + (asleep ? `, ${asleep} asleep` : '');
-  drawNotes(go);
-  drawJobs();
-  drawDesk();
 }
 
 // movies shows the browser phones that do the same as they move, not a moment
@@ -345,11 +446,14 @@ function drawDesk() {
   if (!what.some(w => w[0] === play)) play = what[0][0];
   const run = pick(play, what, v => { play = v; setLook('play', v); }, { 'aria-label': 'What to run' });
   desk.classList.toggle('some', some.length > 0);
-  desk.replaceChildren(...[
+  refill(desk, ...[
     h('div', { className: 'whom', 'aria-live': 'polite' },
       h('div', {}, some.length ? many(some.length, 'phone') + ' chosen' : 'Everyone', h('small', {}, some.length ? some.join(', ') : 'Drag over phones to choose some')),
       some.length > 0 && h('button', { className: 'plain square small', title: 'Let go of all (Esc)', 'aria-label': 'Let go of all', onclick: () => choose([]) }, icon('close'))),
-    button(off && off < them.length ? 'Start ' + off : 'Start', () => work('start', list(them.filter(p => p.state === 'off'))), look('start', off > 0 && free)),
+    button(off && off < them.length ? 'Start ' + off : 'Start', async () => {
+      await settle(); // phones that were added a moment ago start too
+      await work('start', list((some.length ? some.map(phone) : state.phones).filter(p => p && !isOn(p) && p.state !== 'away')));
+    }, look('start', off > 0 && free)),
     button(held ? `Controlling ${on.length}` : on.length > 1 ? `Control ${on.length} together` : 'Control', async () => { const [first, ...rest] = on.map(p => p.name); openPhone(first, rest); }, { ...look('control', on.length > 0 && !held), title: 'Use one phone by hand, and the others do the same' }),
     state.app && h('span', { className: 'run' }, run, button('Run', () => work('run', list(on), { [play[0] === 'r' ? 'routine' : 'script']: play.slice(2) }), { ...look('run', on.length > 0 && free), title: 'The phones do it by themselves. What came of it is under Results.' })),
     state.app && button('Open app', () => work('launch', list(on)), { disabled: !on.length || !free }),

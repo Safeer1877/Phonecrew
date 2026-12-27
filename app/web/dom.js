@@ -14,7 +14,17 @@ export function h(tag, props, ...children) {
   return el;
 }
 
+// refill draws what is in a box again. Whoever goes through the page with the
+// keyboard stays on the button that takes the place of the one before.
+export function refill(box, ...children) {
+  const all = () => [...box.querySelectorAll('button, a, input, select, textarea')], name = el => el.tagName + (el.ariaLabel ?? el.textContent).replace(/\d+/g, '').trim();
+  const at = box.contains(document.activeElement) && document.activeElement, like = at ? all().filter(el => name(el) === name(at)).indexOf(at) : 0;
+  box.replaceChildren(...children);
+  if (at) all().filter(el => name(el) === name(at))[like]?.focus({ preventScroll: true });
+}
+
 const SHAPES = {
+  bin: 'M3.5 5.5h13M8 5.5v-2h4v2M5 5.5l.8 11h8.4l.8-11M8.3 8.8v4.6M11.7 8.8v4.6',
   results: 'M3 3.5h14v13H3zM6.5 10l2.5 2.5 4.5-5', settings: 'M3 6h8M15 6h2M3 14h2M9 14h8M13 6a2 2 0 1 0 0-.01M7 14a2 2 0 1 0 0-.01', fold: 'M3 4h14v12H3zM8 4v12', view: 'M3 5h14M3 10h14M3 15h14M7 3.5v3M13 8.5v3M9 13.5v3',
   more: 'M4.5 10h.01M10 10h.01M15.5 10h.01', clock: 'M10 17.5a7.5 7.5 0 1 0 0-15 7.5 7.5 0 0 0 0 15zM10 5.8V10l3 2', record: 'M10 17a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM10 12.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5', download: 'M10 3v9M6 8.5l4 4 4-4M4 16.5h12',
   phones: 'M3 5.5h4v9H3zM13 5.5h4v9h-4zM7.5 2.5h5v15h-5z', scripts: 'M4 5h.01M4 10h.01M4 15h.01M8 5h9M8 10h9M8 15h6',
@@ -68,7 +78,8 @@ export function pickone(value, options, onchange, label) {
   return box;
 }
 
-// counter is a number with - and +. change gets the new number.
+// counter is a number with - and +. change gets the new number. set shows another
+// one, without a change.
 export function counter(value, { min = 1, max = 50, what, disabled, small, change }) {
   const n = h('output', {}, String(value));
   const by = (d, name, text) => h('button', { type: 'button', className: 'square' + (small ? ' small' : ''), 'aria-label': text + what, title: text + what, onclick: () => {
@@ -79,7 +90,15 @@ export function counter(value, { min = 1, max = 50, what, disabled, small, chang
   const less = by(-1, 'minus', 'Fewer '), more = by(1, 'plus', 'More ');
   const draw = () => { n.textContent = value; less.disabled = disabled || value <= min; more.disabled = disabled || value >= max; };
   draw();
-  return h('span', { className: 'count' }, less, n, more);
+  return Object.assign(h('span', { className: 'count' }, less, n, more), { set(now, off) { [value, disabled] = [now, off]; draw(); } });
+}
+
+// place puts elements into a box in this order. Those that are there already stay
+// where they are, so pictures don't blink and the keyboard keeps its button.
+export function place(box, list) {
+  const wanted = new Set(list);
+  for (const el of [...box.children]) if (!wanted.has(el)) el.remove();
+  list.forEach((el, i) => { if (box.children[i] !== el) box.insertBefore(el, box.children[i] ?? null); });
 }
 
 // menu opens a list beside the button that was pressed. fill gives what is in it,

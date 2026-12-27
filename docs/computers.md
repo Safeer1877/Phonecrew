@@ -14,10 +14,10 @@ iPhones, comes from the App Store.
 
 | Computer | Get Phonecrew | What it can run |
 | --- | --- | --- |
-| Windows 10 or 11, Intel or AMD | [Phonecrew-1.5.0-windows.zip](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.5.0-windows.zip). Take **Phonecrew.exe** out of the zip file and open it. The first time, Windows says that it protected your PC, because Phonecrew is not signed with a paid certificate: press **More info**, then **Run anyway**. | Android phones, browser phones |
-| Mac with Apple silicon, macOS 15 or newer | [Phonecrew-1.5.0.dmg](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.5.0.dmg). If macOS asks whether it may find devices on your network, allow it. | iPhones, Android phones, browser phones |
-| Linux, Intel or AMD | [Phonecrew-1.5.0-linux.tar.gz](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.5.0-linux.tar.gz). Unpack it, and run `./phonecrew`. | Android phones, browser phones |
-| Linux, ARM | [Phonecrew-1.5.0-linux-arm64.tar.gz](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.5.0-linux-arm64.tar.gz) | Browser phones. Google makes no Android emulator for it. |
+| Windows 10 or 11, Intel or AMD | [Phonecrew-1.5.1-windows.zip](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.5.1-windows.zip). Take **Phonecrew.exe** out of the zip file and open it. The first time, Windows says that it protected your PC, because Phonecrew is not signed with a paid certificate: press **More info**, then **Run anyway**. | Android phones, browser phones |
+| Mac with Apple silicon, macOS 15 or newer | [Phonecrew-1.5.1.dmg](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.5.1.dmg). If macOS asks whether it may find devices on your network, allow it. | iPhones, Android phones, browser phones |
+| Linux, Intel or AMD | [Phonecrew-1.5.1-linux.tar.gz](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.5.1-linux.tar.gz). Unpack it, and run `./phonecrew`. | Android phones, browser phones |
+| Linux, ARM | [Phonecrew-1.5.1-linux-arm64.tar.gz](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.5.1-linux-arm64.tar.gz) | Browser phones. Google makes no Android emulator for it. |
 
 Android phones need a processor that can run virtual machines, and that switched on. Most
 computers can. Many cloud servers can't: look for one with *nested virtualization* or

@@ -639,17 +639,61 @@ func TestSpeedTestWithoutAndroid(t *testing.T) {
 
 func TestResize(t *testing.T) {
 	d := newDesk(t, "groups: [{name: guards, platform: ios, count: 1, app: crew}]")
-	d.ask("/api/resize", map[string]any{"group": "guards", "count": 3})
+	d.ask("/api/resize", map[string]any{"counts": map[string]int{"guards": 3}})
 	if n := len(d.s.state().Phones); n != 3 {
 		t.Errorf("%d phones after adding two", n)
 	}
 	d.must(d.finish(request{Action: "start"}))
-	d.ask("/api/resize", map[string]any{"group": "guards", "count": 1})
+	d.ask("/api/resize", map[string]any{"counts": map[string]int{"guards": 1}})
 	if n := len(d.s.state().Phones); n != 1 {
 		t.Errorf("%d phones after removing two", n)
 	}
-	if code, out := d.call("POST", "/api/resize", map[string]any{"group": "nobody", "count": 1}, nil); code == http.StatusOK {
+	if code, out := d.call("POST", "/api/resize", map[string]any{"counts": map[string]int{"nobody": 1}}, nil); code == http.StatusOK {
 		t.Errorf("changed a group that isn't there: %s", out)
+	}
+}
+
+const smallTeam = "groups: [{name: guards, platform: ios, count: 2, app: crew}, {name: bosses, platform: android, count: 1, app: crew}]"
+
+// Two pages, or two groups on one page, may change something at the same moment.
+func TestGroupsGrowAtOnce(t *testing.T) {
+	d := newDesk(t, smallTeam)
+	var both sync.WaitGroup
+	for range 4 {
+		for _, group := range []string{"guards", "bosses"} {
+			both.Go(func() { d.ask("/api/resize", map[string]any{"counts": map[string]int{group: 5}}) })
+		}
+		both.Wait()
+		if n := len(d.s.state().Phones); n != 10 {
+			t.Fatalf("%d phones after both groups grew to 5", n)
+		}
+		d.ask("/api/resize", map[string]any{"counts": map[string]int{"guards": 2, "bosses": 1}})
+		if n := len(d.s.state().Phones); n != 3 {
+			t.Fatalf("%d phones after both groups shrank in one go", n)
+		}
+	}
+}
+
+// Phones that are on stay on for the page while the team changes. Otherwise their
+// pictures go black, and those that copy another phone stop.
+func TestPhonesStayOnWhileTheTeamChanges(t *testing.T) {
+	d := newDesk(t, smallTeam)
+	d.must(d.finish(request{Action: "start"}))
+	d.s.refresh()
+	d.s.refreshing.Lock() // nobody looks again meanwhile
+	defer d.s.refreshing.Unlock()
+	d.must(d.s.resize(map[string]int{"guards": 3}))
+	for _, p := range d.s.state().Phones {
+		if want := map[bool]State{true: "", false: On}[p.Name == "guards-3"]; p.State != want {
+			t.Errorf("%s is %q right after the change, not %q", p.Name, p.State, want)
+		}
+	}
+	in, err := d.s.settings()
+	d.must(err)
+	in.Groups[0].Platform = "web" // the same names, but other phones
+	d.must(d.s.save(in))
+	if p := d.s.state().Phones[0]; p.State != "" {
+		t.Errorf("%s became a browser phone, and is %q", p.Name, p.State)
 	}
 }
 

@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 )
 
 // freePort finds ten free ports in a row and returns the first. They lie below
@@ -125,6 +126,75 @@ func TestLiveConnection(t *testing.T) {
 	fmt.Fprintln(conn, "hello")
 	if got, _ := br.ReadString('\n'); got != "echo hello from 10.77.1.1\n" {
 		t.Errorf("got %q", got)
+	}
+}
+
+// When the team changes, only the phones that changed get a new relay. The others
+// don't lose a connection, and nobody waits for one that a browser never used.
+func TestTheOthersStayConnected(t *testing.T) {
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.URL.Path != "/live" {
+			fmt.Fprint(w, req.Header.Get("X-Phone-IP"))
+			return
+		}
+		conn, rw, _ := w.(http.Hijacker).Hijack()
+		defer conn.Close()
+		fmt.Fprintf(rw, "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n")
+		rw.Flush()
+		io.Copy(conn, rw)
+	}))
+	defer backend.Close()
+	u, _ := url.Parse(backend.URL)
+	first := freePort(t)
+	c := &Config{dir: t.TempDir(), backend: u}
+	phone := func(i int, ip string) *Phone {
+		return &Phone{Name: phoneName("guards", i), IP: netip.MustParseAddr(ip), Port: first + i}
+	}
+	n := &network{state: map[string]string{}}
+	old, err := openRelay(c, []*Phone{phone(1, "10.77.1.1"), phone(2, "10.77.1.2"), phone(3, "10.77.1.3")}, n, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dial := func(i int) net.Conn {
+		conn, err := net.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", first+i))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { conn.Close() })
+		return conn
+	}
+	live := dial(1)
+	fmt.Fprintf(live, "GET /live HTTP/1.1\r\nHost: localhost\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n")
+	answers := bufio.NewReader(live)
+	if res, err := http.ReadResponse(answers, nil); err != nil || res.StatusCode != 101 {
+		t.Fatalf("got %v, %v", res, err)
+	}
+	dial(1) // never used
+	dial(3)
+
+	began := time.Now()
+	now, err := openRelay(c, []*Phone{phone(1, "10.77.1.1"), phone(2, "10.77.9.9"), phone(4, "10.77.1.4")}, n, old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer now.Close()
+	if took := time.Since(began); took > time.Second {
+		t.Errorf("the change took %v", took)
+	}
+	fmt.Fprintln(live, "hello")
+	if got, _ := answers.ReadString('\n'); got != "hello\n" {
+		t.Errorf("the first phone lost its connection, got %q", got)
+	}
+	for i, want := range map[int]string{1: "10.77.1.1", 2: "10.77.9.9", 3: "", 4: "10.77.1.4"} {
+		got := ""
+		if res, err := http.Get(fmt.Sprintf("http://localhost:%d/", first+i)); err == nil {
+			text, _ := io.ReadAll(res.Body)
+			res.Body.Close()
+			got = string(text)
+		}
+		if got != want {
+			t.Errorf("phone %d reaches the backend as %q, not %q", i, got, want)
+		}
 	}
 }
 

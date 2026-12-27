@@ -1,7 +1,7 @@
 // The frame around the pages: where to go, what is going on, and the keyboard.
 
-import { $, h, act, ask, button, icon, keys, many, toast } from './dom.js';
-import { state, api, here, lookHere, isOn, onNews, refresh, follow, leave } from './store.js';
+import { $, h, act, ask, button, icon, keys, many, refill, toast } from './dom.js';
+import { state, api, here, lookHere, isOn, onNews, refresh, settle, follow, leave } from './store.js';
 import { closePhone, checkPanel, onPanel, opened } from './panel.js';
 import { phonesPage, updatePhones, choose, chosen } from './phones.js';
 import { load, teamPage, appPage } from './setup.js';
@@ -49,7 +49,7 @@ function drawSide() {
   const next = JSON.stringify([tab, marks, state.ready]);
   if (next === sideShape) return;
   sideShape = next;
-  $('nav').replaceChildren(...Object.entries(TABS).flatMap(([k, [text, sign]]) => [
+  refill($('nav'), ...Object.entries(TABS).flatMap(([k, [text, sign]]) => [
     FIRST_OF_PART.includes(k) && h('hr'),
     h('button', { type: 'button', title: text, 'aria-label': [text, marks[k]].filter(Boolean).join(' '), 'aria-current': k === tab ? 'page' : 'false', disabled: !state.ready && !['phones', 'app', 'computers', 'settings'].includes(k), onclick: () => go(k) }, icon(sign), h('span', {}, text),
       marks[k] && h('small', { className: k === 'phones' ? '' : 'bad', title: { phones: many(on, 'phone') + ' on', results: many(failed, 'phone') + ' failed', activity: many(bad, 'new problem'), computers: many(sick, 'computer has', 'computers have') + ' a problem' }[k] }, marks[k])),
@@ -114,6 +114,7 @@ $('#quit').append(icon('quit'), h('span', {}, 'Quit'));
 $('#quit').addEventListener('click', act(async () => {
   const on = here.far ? 0 : state.phones.filter(isOn).length;
   if (on && !await ask({ title: 'Quit Phonecrew?', text: `${many(on, 'phone')} ${on === 1 ? 'is' : 'are'} still on, and will stay on and use memory. To save it, cancel and switch them off first.`, ok: 'Quit anyway' })) return;
+  await settle().catch(() => {}); // it can't be saved, and they want to go
   await api('quit', {});
   leave();
   closePhone();
