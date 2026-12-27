@@ -2,28 +2,45 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Phonecrew: test every role of your app at the same time</title>
-<meta name="description" content="Phonecrew runs a crew of iPhones, Android phones and browser phones on your own Windows, Mac and Linux computers. Each phone has its own role and login, and one page controls them all.">
-<meta name="viewport" content="width=device-width">
-<meta name="theme-color" content="#ffffff">
+<title>Phonecrew: test every role of your app at once</title>
+<meta name="description" content="Run a crew of iPhones, Android phones and browser phones on your own Windows, Mac and Linux computers. Each one signs in as a different person, and you control them all from one page.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#e4eaee">
+<!-- The address of the website is here, in robots.txt and in sitemap.xml. -->
+<link rel="canonical" href="https://phonecrew.vercel.app/">
 <meta property="og:type" content="website">
-<meta property="og:title" content="Test every role of your app at the same time">
+<meta property="og:site_name" content="Phonecrew">
+<meta property="og:url" content="https://phonecrew.vercel.app/">
+<meta property="og:title" content="Test every role of your app at once">
 <meta property="og:description" content="A crew of iPhones, Android phones and browser phones on your own computers, each with its own login, controlled from one page.">
+<meta property="og:image" content="https://phonecrew.vercel.app/images/share.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="A wall of phones, each signed in as a different person, next to the words: Test every role of your app at once.">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="favicon.ico" sizes="32x32">
 <link rel="icon" href="images/logo.svg" type="image/svg+xml">
-<link rel="preload" href="fonts/archivo.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="apple-touch-icon" href="images/icon-180.png">
+<link rel="preload" href="fonts/mona-sans.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="style.css">
-<script>
-  // Before the first picture, so that nothing flashes: the look, and whether the scene can move.
-  {
-    let look;
-    try { look = localStorage.look; } catch {}
-    const root = document.documentElement.classList;
-    root.add('js');
-    root.toggle('dark', (look || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')) === 'dark');
-    root.toggle('scene', !matchMedia('(prefers-reduced-motion: reduce)').matches && !!window.WebGL2RenderingContext);
-  }
-</script>
+<script src="look.js"></script>
 <script src="site.js" defer></script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "Phonecrew",
+  "url": "https://phonecrew.vercel.app/",
+  "image": "https://phonecrew.vercel.app/images/share.jpg",
+  "description": "Runs a crew of iPhones, Android phones and browser phones on your own computers, each signed in as a different person and controlled from one page.",
+  "applicationCategory": "DeveloperApplication",
+  "operatingSystem": "Windows 10, Windows 11, macOS 15, Linux",
+  "softwareVersion": "1.5.0",
+  "license": "https://www.apache.org/licenses/LICENSE-2.0",
+  "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+  "publisher": { "@type": "Organization", "name": "Virtioz", "url": "https://virtioz.com" }
+}
+</script>
 </head>
 <body>
 <a class="skip" href="#platform">Skip to the content</a>
@@ -53,95 +70,95 @@
   <div class="track"><div class="stage" id="stage"><canvas aria-hidden="true"></canvas></div></div>
   <article>
     <div class="words">
-      <h1>Test every role of your app at the same time</h1>
-      <p class="lead">Phonecrew runs a crew of iPhones, Android phones and browser phones on your own computers. Each phone signs in as somebody else, and one page controls them all.</p>
-      <p class="actions"><a class="button accent" id="get" href="#download">Download Phonecrew</a><a class="button ghost" href="#platform">See the platform</a></p>
-      <p class="small">For Windows, Mac and Linux. Free and open source, with no account to create.</p>
+      <h1>Test every role of your app at once</h1>
+      <p class="lead">Phonecrew runs a crew of iPhones, Android phones and browser phones on your own computers. Each one signs in as a different person, and you control them all from one page.</p>
+      <p class="actions"><a class="button accent" id="get" href="#download">Download Phonecrew</a><a class="button ghost" href="#platform">See it work</a></p>
+      <p class="small">For Windows, Mac and Linux. Free, open source, no account needed.</p>
     </div>
     <img class="still" src="images/story-1.webp" width="1200" height="1000" loading="lazy" alt="">
   </article>
   <article>
     <div class="words">
-      <h2>Use one phone. The whole crew follows.</h2>
-      <p class="lead">Sign in, tap and scroll on the phone in your hand. The others find the same button on their own screens and press it, each with its own username and password.</p>
-      <p>When a phone can’t keep up, it turns red, says why, and offers to catch up.</p>
+      <h2>Use one phone and the whole crew follows</h2>
+      <p class="lead">Tap, type and scroll on the phone in front of you. Every other phone finds the same button on its own screen and presses it, signed in as somebody else.</p>
+      <p class="more">A phone that falls behind turns red, tells you why and offers to catch up.</p>
     </div>
-    <img class="still" src="images/story-2.webp" width="1200" height="1000" loading="lazy" alt="One phone is used by hand, and thirteen others around it show the same step with their own logins.">
+    <img class="still" src="images/story-2.webp" width="1200" height="1000" loading="lazy" alt="One phone is used by hand, and eleven others around it show the same step with their own logins.">
   </article>
   <article>
     <div class="words">
-      <h2>Every phone is somebody else</h2>
-      <p class="lead">Guards, cleaners, supervisors, managers. Give each role its own group and its own accounts, and see what the supervisor sees in the moment a guard clocks in.</p>
-      <p>Phones keep their app, their account and their data when you switch them off.</p>
+      <h2>Every phone is a different person</h2>
+      <p class="lead">Give guards, cleaners, supervisors and managers their own groups and accounts. When a guard clocks in, watch it arrive on the supervisor’s phone.</p>
+      <p class="more">Each phone keeps its app, account and data when you switch it off.</p>
     </div>
-    <img class="still" src="images/story-3.webp" width="1200" height="1000" loading="lazy" alt="Fourteen phones in six groups: guards, cleaners, supervisors, managers, a camera room and the night shift. Each role sees another page of the app.">
+    <img class="still" src="images/story-3.webp" width="1200" height="1000" loading="lazy" alt="Twelve phones in five groups: guards, cleaners, supervisors, managers and a camera room. Each role sees a different page of the app.">
   </article>
   <article>
     <div class="words">
-      <h2>Runs on the computers you have</h2>
-      <p class="lead">Join Windows PCs, Macs and Linux servers with a code. New phones start where there is room.</p>
-      <p>iPhones need a Mac. Join one, and its iPhones are part of the crew that you control from Windows.</p>
+      <h2>Runs on the computers you already have</h2>
+      <p class="lead">Connect Windows PCs, Macs and Linux servers with a code. New phones start wherever there is room.</p>
+      <p class="more">iPhones need a Mac. Connect one, and you can use its iPhones from Windows or Linux.</p>
     </div>
     <img class="still" src="images/story-4.webp" width="1200" height="1000" loading="lazy" alt="The phones hang over a Windows PC, a Mac and a Linux server, which are all connected to one laptop.">
   </article>
   <article>
     <div class="words">
-      <h2>One page for all of it</h2>
-      <p class="lead">Start phones, run checks, read results and watch your computers, in a browser tab on your own computer.</p>
-      <p class="small">The page on this laptop is a picture of Phonecrew with a made-up staff app. The phones and computers in this scene are drawn.</p>
+      <h2>All of it on one page</h2>
+      <p class="lead">Start phones, run checks, read results and keep an eye on your computers, from a tab in your browser.</p>
+      <p class="small">The laptop shows the real Phonecrew page with a sample staff app. The phones and computers in this scene are illustrations.</p>
     </div>
-    <img class="still" src="images/story-5.webp" width="1200" height="1000" loading="lazy" alt="The Phones page of Phonecrew on a laptop: twelve phones in five groups, three of them chosen, and one open for use.">
+    <img class="still" src="images/story-5.webp" width="1200" height="1000" loading="lazy" alt="The Phones page of Phonecrew on a laptop: twelve phones in five groups, three of them selected, and one open for use.">
   </article>
 </section>
 
 <section class="wrap" id="platform">
   <div class="head">
-    <h2>From the first login to the last report</h2>
-    <p class="lead">These films show the real Phonecrew 1.5 with twelve browser phones and a made-up staff app.</p>
+    <h2>From first login to final report</h2>
+    <p class="lead">Recorded in Phonecrew 1.5 with twelve browser phones and a sample staff app.</p>
   </div>
   <div class="tour" id="tour">
     <article>
       <div>
-        <h3><button type="button">Work on many phones as one</button></h3>
-        <div class="fold"><p>Choose some phones and use one of them. The others wait for the same button, scroll to the same place and type their own login. Roles that see other pages can stay on their own screen.</p></div>
+        <h3><button type="button">Control many phones as one</button></h3>
+        <div class="fold"><p>Select a few phones and use one of them. The others wait for the same button, scroll to the same place and enter their own logins. Roles that see different pages can stay on their own screens.</p></div>
       </div>
-      <figure><video src="films/follow.mp4" data-poster="films/follow.jpg" width="1600" height="1062" controls muted loop playsinline preload="none" aria-label="Three guards’ phones are chosen by dragging over them. One is used by hand to sign in, clock in and open a shift, and the other two do the same, each with its own login."></video></figure>
+      <figure><video style="--from: 1" src="films/follow.mp4" data-poster="films/follow.jpg" width="1600" height="1062" controls muted loop playsinline preload="none" aria-label="Three guards’ phones are selected by dragging over them. One is used by hand to sign in, clock in and open a shift, and the other two do the same, each with its own login."></video></figure>
     </article>
     <article>
       <div>
         <h3><button type="button">Test without writing code</button></h3>
-        <div class="fold"><p>Four checks are ready to run: the app opens, everyone can sign in, everyone is still signed in, and a walk through the whole app. For a test of your own, record what you do on one phone or put steps in order.</p></div>
+        <div class="fold"><p>Four checks are ready to run: the app opens, everyone can sign in, everyone is still signed in, and a walk through the whole app. To build your own, record yourself on one phone or arrange the steps in a list.</p></div>
       </div>
-      <figure><video src="films/record.mp4" data-poster="films/record.jpg" width="1600" height="1062" controls muted loop playsinline preload="none" aria-label="A guard’s phone is recorded while somebody opens a shift on it. The recording becomes a script, which then runs on all twelve phones."></video></figure>
+      <figure><video style="--from: 1" src="films/record.mp4" data-poster="films/record.jpg" width="1600" height="1062" controls muted loop playsinline preload="none" aria-label="A guard’s phone is recorded while somebody opens a shift on it. The recording becomes a script, which then runs on all twelve phones."></video></figure>
     </article>
     <article>
       <div>
-        <h3><button type="button">Know which phone failed, and why</button></h3>
-        <div class="fold"><p>Every run names the phones that passed and the ones that failed, with the reason and a picture of each step. Run only the failed ones again, or save the run as one file for your team.</p></div>
+        <h3><button type="button">See which phone failed, and why</button></h3>
+        <div class="fold"><p>Each run lists the phones that passed and the phones that failed, with the reason and a screenshot of every step. Rerun only the failures, or save the run as a single file for your team.</p></div>
       </div>
-      <figure><video src="films/results.mp4" data-poster="films/results.jpg" width="1600" height="1062" controls muted loop playsinline preload="none" aria-label="The check Explore the app runs on all twelve phones. Eleven pass, and one fails because its password is wrong. Every step has a picture."></video></figure>
+      <figure><video style="--from: 1" src="films/results.mp4" data-poster="films/results.jpg" width="1600" height="1062" controls muted loop playsinline preload="none" aria-label="The check Explore the app runs on all twelve phones. Eleven pass, and one fails because its password is wrong. Every step has a screenshot."></video></figure>
     </article>
     <article>
       <div>
-        <h3><button type="button">See your app as a map</button></h3>
-        <div class="fold"><p>The walk through the app becomes a map of every screen it found, and of what was pressed to get there. Look at the way of everyone, of one role or of one phone.</p></div>
+        <h3><button type="button">Explore your app as a map</button></h3>
+        <div class="fold"><p>The walk through the app becomes a map of every screen it found and the buttons that lead there. View it for everyone, for one role or for one phone.</p></div>
       </div>
-      <figure><video src="films/map.mp4" data-poster="films/map.jpg" width="1600" height="1062" controls muted loop playsinline preload="none" aria-label="The same run as a map of screens with arrows between them, first for everyone and then for the managers only."></video></figure>
+      <figure><video style="--from: .62" src="films/map.mp4" data-poster="films/map.jpg" width="1600" height="1062" controls muted loop playsinline preload="none" aria-label="The same run as a map of screens with arrows between them, first for everyone and then for the managers only."></video></figure>
     </article>
     <article>
       <div>
         <h3><button type="button">Set up a team from a spreadsheet</button></h3>
-        <div class="fold"><p>Make a group for each role, choose the kind of phone, and paste the logins from a list. Plus and minus add and remove phones.</p></div>
+        <div class="fold"><p>Create a group for each role, choose its type of phone and paste the logins from your spreadsheet. The plus and minus buttons add and remove phones.</p></div>
       </div>
-      <figure><video src="films/team.mp4" data-poster="films/team.jpg" width="1600" height="1062" controls muted loop playsinline preload="none" aria-label="A new group is made on the Team page, gets a kind of phone and a name, and its logins are pasted from a list."></video></figure>
+      <figure><video style="--from: .42" src="films/team.mp4" data-poster="films/team.jpg" width="1600" height="1062" controls muted loop playsinline preload="none" aria-label="A new group is created on the Team page, gets a type of phone and a name, and its logins are pasted from a list."></video></figure>
     </article>
   </div>
 </section>
 
 <section class="wrap same" id="capabilities">
   <div class="head">
-    <h2>Built for workflows that cross roles</h2>
-    <p class="lead">A shift, an order or an approval passes through many hands. Phonecrew plays all of them.</p>
+    <h2>Built for work that passes from person to person</h2>
+    <p class="lead">A shift, an order or an approval goes through many hands. Phonecrew plays every one of them, in the right order.</p>
   </div>
   <figure class="routine" id="routine">
     <ol>
@@ -153,70 +170,53 @@
       <div class="role" style="--row: 3; --color: #0f766e"><span class="phones" aria-hidden="true"><i></i><i></i><i></i></span><span><b>Cleaners</b> clock in</span></div>
       <div class="role" style="--row: 4; --color: #475569"><span class="phones" aria-hidden="true"><i></i></span><span><b>Camera room</b> opens the cameras</span></div>
     </li>
-    <li><h3>At the end</h3>
+    <li><h3>Finally</h3>
       <div class="role" style="--row: 5; --color: #6d28d9"><span class="phones" aria-hidden="true"><i></i><i></i></span><span><b>Managers</b> approve the hours</span></div>
     </li>
     </ol>
-    <figcaption class="small">A routine: the steps run one after another, and everyone inside a step works at the same time.</figcaption>
+    <figcaption class="small">A routine in Phonecrew. The steps run in order, and everyone within a step works at the same time.</figcaption>
   </figure>
-  <div class="columns">
-    <div>
-      <h3>People</h3>
-      <dl>
-        <dt>Own screens</dt><dd>The same button may lead a supervisor to another page than a guard. Phonecrew marks that phone, and it goes on with you.</dd>
-        <dt>Own logins</dt><dd>Each phone types its own username and password.</dd>
-        <dt>Many languages</dt><dd>The ready-made checks understand apps in about 35 languages.</dd>
-      </dl>
-    </div>
-    <div>
-      <h3>Conditions</h3>
-      <dl>
-        <dt>Addresses</dt><dd>Your test backend can see another IP address for every phone. The test build of your app needs a <a href="https://github.com/Safeer1877/Phonecrew/blob/main/docs/your-app.md#separate-ips">small change</a> for it.</dd>
-        <dt>Networks</dt><dd>Slow down or cut the way to your backend, or give a phone its own proxy.</dd>
-        <dt>Places</dt><dd>Tell each phone where it is on the map.</dd>
-      </dl>
-    </div>
-    <div>
-      <h3>Every day</h3>
-      <dl>
-        <dt>Set times</dt><dd>Run a check, script or routine by itself on the days you choose, while Phonecrew is open.</dd>
-        <dt>History</dt><dd>The last 100 runs stay, with their pictures.</dd>
-        <dt>Care</dt><dd>The checks never send, pay, delete or sign out. No phone starts when less than 20% of the memory is free.</dd>
-      </dl>
-    </div>
-  </div>
+  <dl class="facts">
+    <div><dt>A different screen for each role</dt><dd>The same button can take a supervisor somewhere a guard never goes. Phonecrew marks that phone, and it carries on with you from its own screen.</dd></div>
+    <div><dt>A login and an address for each phone</dt><dd>Every phone enters its own username and password. With a <a href="https://github.com/Safeer1877/Phonecrew/blob/main/docs/your-app.md#separate-ips">small change</a> to your test build, your backend also sees a different IP address for each one.</dd></div>
+    <div><dt>Real-world conditions</dt><dd>Slow down or cut the connection to your backend, send a phone through its own proxy, or set its location on the map.</dd></div>
+    <div><dt>Apps in many languages</dt><dd>The built-in checks understand apps in about 35 languages.</dd></div>
+    <div><dt>Runs on a schedule</dt><dd>Run a check, script or routine on the days you choose, while Phonecrew is open. The last 100 runs stay, with their screenshots.</dd></div>
+    <div><dt>Careful by default</dt><dd>The checks never send, pay, delete or sign out. No phone starts when less than 20% of the memory is free.</dd></div>
+  </dl>
 </section>
 
 <section class="band" id="computers">
   <div class="wrap">
     <div class="head">
-      <h2>One crew over all your computers</h2>
-      <p class="lead">A strong desktop at the office, a laptop, a server without a screen. Each one runs the phones it can, and one of them is where you work.</p>
+      <h2>One crew across all your computers</h2>
+      <p class="lead">A powerful desktop, a laptop, a server without a screen: each runs the phones it can, and you work from one of them.</p>
     </div>
-    <figure class="film"><video id="wide-film" src="films/computers.mp4" data-poster="films/computers.jpg" width="1600" height="1062" controls muted loop playsinline preload="none" aria-label="A second computer joins with a code. New phones spread over both computers, and the Computers page shows the load of each."></video>
-      <figcaption class="small">A second computer joins, and new phones spread over both. For this film, both were Phonecrews on one cloud computer.</figcaption></figure>
+    <figure class="film"><div class="crop"><video id="wide-film" style="--from: .44" src="films/computers.mp4" data-poster="films/computers.jpg" width="1600" height="1062" controls muted loop playsinline preload="none" aria-label="A second computer joins with a code. New phones spread across both computers, and the Computers page shows the load of each."></video></div>
+      <figcaption class="small">A second computer joins, and new phones spread across both. For this recording, both were Phonecrews on one cloud computer.</figcaption></figure>
     <div class="table">
       <table>
         <caption>Which phones run where</caption>
         <thead><tr><td></td><th scope="col">Windows</th><th scope="col">Mac</th><th scope="col">Linux</th></tr></thead>
         <tbody>
           <tr><th scope="row">Android phones <small>Google’s emulator, with Google services</small></th><td>Yes</td><td>Yes</td><td>Yes, on Intel or AMD</td></tr>
-          <tr><th scope="row">Browser phones <small>A real browser in the size of a phone, for web apps</small></th><td>Yes</td><td>Yes</td><td>Yes</td></tr>
-          <tr><th scope="row">iPhones <small>Apple’s simulator</small></th><td>On a joined Mac</td><td>Yes, with Xcode</td><td>On a joined Mac</td></tr>
+          <tr><th scope="row">Browser phones <small>A real browser at phone size, for web apps</small></th><td>Yes</td><td>Yes</td><td>Yes</td></tr>
+          <tr><th scope="row">iPhones <small>Apple’s simulator</small></th><td>On a connected Mac</td><td>Yes, with Xcode</td><td>On a connected Mac</td></tr>
         </tbody>
       </table>
     </div>
-    <div class="columns plain">
-      <div><h3>Nothing to prepare by hand</h3><p>Phonecrew fetches Google’s Android tools after you accept Google’s terms, and a browser if the computer has none. Android phones need a processor that can run virtual machines.</p></div>
-      <div><h3>A control room</h3><p>See for each computer which phones are on, how busy the processor, memory and disk are, how far away it is, and what is wrong.</p></div>
-      <div><h3>Computers come and go</h3><p>Give one a break or remove it at any time. When a computer drops out, its phones wait, and go on when it is back.</p></div>
-    </div>
+    <dl class="facts">
+      <div><dt>Setup takes care of itself</dt><dd>Phonecrew downloads Google’s Android tools once you accept Google’s terms, and a browser if the computer has none. Android phones need a processor that can run virtual machines.</dd></div>
+      <div><dt>Every computer at a glance</dt><dd>See which phones are on, how busy the processor, memory and disk are, how fast the connection responds, and what needs your attention.</dd></div>
+      <div><dt>Computers can come and go</dt><dd>Give a computer a break from new phones, or remove it, at any time. If one drops out, its phones wait and carry on when it returns.</dd></div>
+    </dl>
   </div>
 </section>
 
 <section class="wrap" id="automation">
   <div class="head">
-    <h2>Part of your build, and of your AI tools</h2>
+    <h2>Works with your build server and your AI tools</h2>
+    <p class="lead">Run the crew from a terminal, as a step in your build, or by asking an AI app.</p>
   </div>
   <div class="pair">
     <div>
@@ -233,7 +233,7 @@
 <b>$ echo $?</b>
 1</pre></figure>
       <h3>From a terminal or a build server</h3>
-      <p>Everything on the page also works as a command. A run ends with one line for each phone, and with an error when one failed, so your build can stop there. The setup is one file, and the scripts are <a href="https://docs.maestro.dev">Maestro</a> files.</p>
+      <p>Everything on the page also works as a command. A run prints one line for each phone and ends with an error if any of them failed, so your build can stop there. The setup is one file, and scripts use the <a href="https://docs.maestro.dev">Maestro</a> format.</p>
       <p><a href="https://github.com/Safeer1877/Phonecrew/blob/main/docs/terminal.md">Commands and examples</a></p>
     </div>
     <div>
@@ -248,77 +248,77 @@
         </ol>
       </figure>
       <h3>From Claude, Codex and other AI apps</h3>
-      <p>Phonecrew speaks MCP. An AI can use the phones, write scripts and explain a failure. It never gets the passwords, and it can’t delete phones or change the setup.</p>
-      <p><a href="https://github.com/Safeer1877/Phonecrew/blob/main/docs/ai.md">Connect an AI</a></p>
+      <p>Phonecrew speaks MCP, the common way for AI apps to use tools. An AI can operate the phones, write scripts and explain a failure. It never gets the passwords, and it can’t delete phones or change the setup.</p>
+      <p><a href="https://github.com/Safeer1877/Phonecrew/blob/main/docs/ai.md">Connect an AI app</a></p>
     </div>
   </div>
 </section>
 
-<section class="band" id="security">
+<section class="deep" id="security">
   <div class="wrap">
     <div class="head">
       <h2>Your app and your logins stay on your computers</h2>
-      <p class="lead">Phonecrew has no server of its own and no accounts. There is nothing to upload your app to.</p>
+      <p class="lead">Phonecrew has no cloud service and no user accounts. There is nowhere to upload your app to.</p>
     </div>
     <dl class="facts">
-      <div><dt>Encrypted between computers</dt><dd>Every connection uses TLS 1.3. Each computer has its own key and remembers the keys of the others. There is no server in the middle.</dd></div>
-      <div><dt>Nobody gets in by accident</dt><dd>Joining needs a code and a person who presses Allow. A code works once, for ten minutes, and is void after five wrong tries.</dd></div>
-      <div><dt>Out at once</dt><dd>Remove cuts a computer off immediately, even in the middle of a run.</dd></div>
-      <div><dt>Kept in your folder</dt><dd>Setup, scripts and results are in the Phonecrew folder in your home folder. Only your user can read the logins.</dd></div>
-      <div><dt>A page only for you</dt><dd>It opens on your own computer, with a secret key in its address.</dd></div>
-      <div><dt>Code you can read</dt><dd>Phonecrew is open source under Apache 2.0. DeviceLab’s helper apps inside it are free, but not open source.</dd></div>
+      <div><dt>Encrypted between computers</dt><dd>Every connection uses TLS 1.3. Each computer has its own key and remembers the keys of the others, with no server in between.</dd></div>
+      <div><dt>Nobody joins by accident</dt><dd>A new computer needs a code and a person who presses Allow. A code works once, lasts ten minutes and is void after five wrong attempts.</dd></div>
+      <div><dt>Removed means removed</dt><dd>Removing a computer cuts it off immediately, even in the middle of a run.</dd></div>
+      <div><dt>Kept in your own folder</dt><dd>Setup, scripts and results are in the Phonecrew folder in your home folder. Only your user account can read the logins.</dd></div>
+      <div><dt>A page only for you</dt><dd>The control page opens on your own computer, with a secret key in its address.</dd></div>
+      <div><dt>Open for inspection</dt><dd>Phonecrew is open source under Apache 2.0. The helper apps from DeviceLab inside it are free, but not open source.</dd></div>
     </dl>
-    <p class="note">Join only computers that you trust, and use test accounts: a computer that runs phones gets the app and the logins typed on them, and pictures of results can show what was typed. With an AI connected, what it reads on a screen goes to the company that runs it. <a href="https://github.com/Safeer1877/Phonecrew/blob/main/docs/computers.md#is-it-safe">How the connection works</a></p>
+    <p class="note">Connect only computers that you trust, and use test accounts. A computer that runs phones gets the app and the logins typed on them, and screenshots in the results can show what was typed. If you connect an AI app, what it reads on a screen goes to the company behind it. <a href="https://github.com/Safeer1877/Phonecrew/blob/main/docs/computers.md#is-it-safe">How the connection works</a></p>
   </div>
 </section>
 
 <section class="wrap" id="measured">
   <div class="head">
-    <h2>Measured, with the conditions</h2>
-    <p class="lead">How many phones stay smooth depends on your computer and your app. The built-in speed test tells you your own number.</p>
+    <h2>What we measured, and where</h2>
+    <p class="lead">How many phones run smoothly depends on your computer and your app. The built-in speed test gives you your own number.</p>
   </div>
   <div class="table">
     <table class="numbers">
       <thead><tr><th scope="col">Result</th><th scope="col">What was measured</th><th scope="col">On</th></tr></thead>
       <tbody>
-        <tr><td>21 seconds</td><td>to start 30 browser phones. 5 seconds later, all were signed in.</td><td>Cloud computer, Linux, 4 cores, 16 GB</td></tr>
-        <tr><td>A third of a second</td><td>until 12 browser phones in five roles show the same step after most taps.</td><td>Cloud computer, Linux, 4 cores, 16 GB</td></tr>
-        <tr><td>79 milliseconds</td><td>from a touch to the picture with five iPhones in use at once, at 45 pictures a second. 53% of the memory stayed free.</td><td>MacBook Pro 2021, 32 GB, Phonecrew 1.0</td></tr>
-        <tr><td>12 seconds</td><td>to start a light copy of an iPhone. A new one took 27.</td><td>GitHub’s Mac test computer</td></tr>
-        <tr><td>4 to 9 seconds</td><td>to start a light copy of an Android phone. A new one took 58.</td><td>GitHub’s test computer, Android 14</td></tr>
+        <tr><td>21 seconds</td><td>to start 30 browser phones. Five seconds later, all were signed in.</td><td>Cloud computer, Linux, 4 cores, 16 GB</td></tr>
+        <tr><td>A third of a second</td><td>until twelve browser phones in five roles show the same step, after most taps.</td><td>Cloud computer, Linux, 4 cores, 16 GB</td></tr>
+        <tr><td>79 milliseconds</td><td>from touch to picture with five iPhones in use at once, at 45 pictures a second. 53% of the memory stayed free.</td><td>MacBook Pro 2021, 32 GB, Phonecrew 1.0</td></tr>
+        <tr><td>12 seconds</td><td>to start a light copy of an iPhone. A new one took 27 seconds.</td><td>GitHub’s Mac test computer</td></tr>
+        <tr><td>4 to 9 seconds</td><td>to start a light copy of an Android phone. A new one took 58 seconds.</td><td>GitHub’s test computer, Android 14</td></tr>
       </tbody>
     </table>
   </div>
 </section>
 
 <section class="wrap same" id="faq">
-  <h2>Questions</h2>
+  <h2>Questions and answers</h2>
   <div class="questions">
-    <details><summary>Are these real phones?</summary><p>No. iPhones run in Apple’s simulator, Android phones in Google’s emulator, and browser phones are real browsers in the size of a phone. They show how your app behaves for many people at once. For the camera, Bluetooth, or the feel of one certain model, test on a physical phone too.</p></details>
-    <details><summary>Which apps can I test?</summary><p>On Android phones, any APK that supports ARM phones. On iPhones, a simulator build of your app: downloads from the App Store and .ipa files can’t run in a simulator. Websites and web apps open on all three kinds. <a href="https://github.com/Safeer1877/Phonecrew/blob/main/docs/your-app.md">Prepare your app</a></p></details>
-    <details><summary>Do I need a Mac?</summary><p>Only for iPhones, because Apple’s simulator runs on nothing else. Android phones and browser phones run on Windows and Linux too. When one Mac joins, you can use its iPhones from a Windows or Linux computer.</p></details>
-    <details><summary>How many phones can I run?</summary><p>That depends on the memory, the processor and your app. Browser phones are the lightest: 30 ran on a computer with 4 cores and 16 GB. Phonecrew checks the memory before it starts each phone, and the speed test adds phones one by one until they are no longer smooth. For more, join another computer.</p></details>
+    <details><summary>Are these real phones?</summary><p>No. iPhones run in Apple’s simulator, Android phones in Google’s emulator, and browser phones are real browsers at phone size. They show how your app behaves for many people at once. For the camera, Bluetooth or the feel of a specific model, test on a physical phone too.</p></details>
+    <details><summary>Which apps can I test?</summary><p>On Android phones, any APK that supports ARM phones. On iPhones, a simulator build of your app: App Store downloads and .ipa files can’t run in a simulator. Websites and web apps open on all three types of phone. <a href="https://github.com/Safeer1877/Phonecrew/blob/main/docs/your-app.md">Prepare your app</a></p></details>
+    <details><summary>Do I need a Mac?</summary><p>Only for iPhones, because Apple’s simulator runs on nothing else. Android phones and browser phones run on Windows and Linux too. Once a Mac is connected, you can use its iPhones from a Windows or Linux computer.</p></details>
+    <details><summary>How many phones can I run?</summary><p>That depends on your memory, processor and app. Browser phones are the lightest: 30 of them ran on a computer with 4 cores and 16 GB. Phonecrew checks the memory before it starts each phone, and the speed test adds phones one by one until they stop being smooth. If you need more, connect another computer.</p></details>
     <!-- After a test on a real Windows computer, or of 1.5 on a Mac, change this answer and the line over the downloads. The full list is docs/proven.md. -->
-    <details id="tested"><summary>What has version 1.5 been tested on?</summary><p>On Linux in the cloud: up to 30 browser phones, checks, recording, results, and several joined Phonecrews on one computer, plus one Android 14 phone. On a MacBook Pro, earlier versions ran five iPhones and ten browser phones. The Windows program has been started and joined to others in Wine, a stand-in for Windows, but its phones have not yet run on a real Windows PC, and two separate computers have not yet been joined over a real network. <a href="https://github.com/Safeer1877/Phonecrew/blob/main/docs/proven.md">The full list, feature by feature</a></p></details>
-    <details><summary>Do the computers have to be in the same place?</summary><p>No. They have to reach each other: in the same network, over a VPN, or because one of them has an address on the internet. One computer controls the crew at a time.</p></details>
-    <details><summary>Why does my computer warn me when I open it?</summary><p>Phonecrew isn’t signed with a paid Apple or Microsoft certificate, so both ask once whether you want to open it. The steps are next to each download, and you can compare every file with its <a href="https://github.com/Safeer1877/Phonecrew/tree/downloads#check-the-files">checksum</a>.</p></details>
-    <details><summary>What does it cost?</summary><p>Nothing. You may use it at work, change it, build on it and sell what you build, under the Apache 2.0 license. Apple’s Xcode and Google’s Android tools are free as well, each with its own terms.</p></details>
-    <details><summary>Does anything keep running when I quit?</summary><p>No. Quit switches off the phones and everything that Phonecrew started.</p></details>
-    <details><summary>Where do I get help?</summary><p>The <a href="https://github.com/Safeer1877/Phonecrew#readme">documentation</a> has guides for your app, computers, terminal and AI. Report a problem on <a href="https://github.com/Safeer1877/Phonecrew/issues">GitHub</a>, with the log from the Activity page.</p></details>
+    <details id="tested"><summary>What has version 1.5 been tested on?</summary><p>On Linux in the cloud: up to 30 browser phones, checks, recording, results, several connected Phonecrews on one computer, and one Android 14 phone. On a MacBook Pro, earlier versions ran five iPhones and ten browser phones. The Windows program has started and connected to others in Wine, a stand-in for Windows, but its phones have not yet run on a real Windows PC. Two separate computers have not yet been connected over a real network. <a href="https://github.com/Safeer1877/Phonecrew/blob/main/docs/proven.md">See the full list, feature by feature</a></p></details>
+    <details><summary>Do the computers have to be in the same place?</summary><p>No, but they have to reach each other: on the same network, over a VPN, or because one of them has an address on the internet. One computer controls the crew at a time.</p></details>
+    <details><summary>Why does my computer warn me when I open it?</summary><p>Phonecrew isn’t signed with a paid Apple or Microsoft certificate, so both systems ask once whether you want to open it. The steps are below each download, and you can compare every file with its <a href="https://github.com/Safeer1877/Phonecrew/tree/downloads#check-the-files">checksum</a>.</p></details>
+    <details><summary>What does it cost?</summary><p>Nothing. Under the Apache 2.0 license you may use it at work, change it, build on it and sell what you build. Apple’s Xcode and Google’s Android tools are free as well, each under its own terms.</p></details>
+    <details><summary>Does anything keep running after I quit?</summary><p>No. Quit switches off the phones and everything else that Phonecrew started.</p></details>
+    <details><summary>Where do I get help?</summary><p>The <a href="https://github.com/Safeer1877/Phonecrew#readme">documentation</a> has guides for your app, several computers, the terminal and AI. To report a problem, open an issue on <a href="https://github.com/Safeer1877/Phonecrew/issues">GitHub</a> and attach the log from the Activity page.</p></details>
   </div>
 </section>
 
-<section class="band" id="download">
+<section class="sun" id="download">
   <div class="wrap">
     <div class="head">
       <h2>Download Phonecrew <span class="version">1.5.0</span></h2>
       <!-- Change this line together with the answer "What has version 1.5 been tested on?". -->
-      <p class="lead">The same program for every system. Version 1.5 has been tested on Linux. Tests on Windows PCs and Macs are next. <a href="#tested">See what was tested</a></p>
+      <p class="lead">One program for every system. Version 1.5 has been tested on Linux, and tests on Windows PCs and Macs come next. <a href="#tested">See what was tested</a></p>
     </div>
     <div class="downloads" id="downloads">
       <article data-os="windows">
         <h3><svg aria-hidden="true"><use href="#i-windows"/></svg>Windows</h3>
-        <p>Android and browser phones, and the iPhones of a joined Mac.</p>
+        <p>Android and browser phones, plus the iPhones of a connected Mac.</p>
         <a class="button" href="https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.5.0-windows.zip">Download for Windows</a>
         <p class="small">ZIP, 41 MB. Windows 10 or 11, Intel or AMD.</p>
         <ol>
@@ -346,7 +346,7 @@
         <ol>
           <li>Unpack the file.</li>
           <li>Run <code>./phonecrew</code>. The page opens in your browser.</li>
-          <li>On a server, run <code>./phonecrew lend</code> to join it to another computer.</li>
+          <li>On a server, run <code>./phonecrew lend</code> to connect it to another computer.</li>
         </ol>
       </article>
     </div>
@@ -358,17 +358,29 @@
 <footer>
   <div class="wrap">
     <div class="foot">
-      <a class="brand" href="#top"><img src="images/logo.svg" width="32" height="32" alt="">Phonecrew</a>
+      <div>
+        <a class="brand" href="#top"><img src="images/logo.svg" width="32" height="32" alt="">Phonecrew</a>
+        <p>Test every role of your app at once, on your own computers.</p>
+      </div>
       <nav aria-label="Guides">
+        <h2>Guides</h2>
         <a href="https://github.com/Safeer1877/Phonecrew/blob/main/docs/your-app.md">Prepare your app</a>
         <a href="https://github.com/Safeer1877/Phonecrew/blob/main/docs/computers.md">Several computers</a>
         <a href="https://github.com/Safeer1877/Phonecrew/blob/main/docs/terminal.md">Terminal</a>
         <a href="https://github.com/Safeer1877/Phonecrew/blob/main/docs/ai.md">AI apps</a>
+      </nav>
+      <nav aria-label="Project">
+        <h2>Project</h2>
         <a href="https://github.com/Safeer1877/Phonecrew">Source code</a>
         <a href="https://github.com/Safeer1877/Phonecrew/issues">Report a problem</a>
+        <a href="https://github.com/Safeer1877/Phonecrew/blob/main/LICENSE">License</a>
       </nav>
+      <div class="maker">
+        <h2>A product of</h2>
+        <a href="https://virtioz.com" aria-label="Virtioz, virtioz.com"><svg aria-hidden="true"><use href="#virtioz"/></svg><span>virtioz.com</span></a>
+      </div>
     </div>
-    <p class="small">Built with Apple’s simulator and <a href="https://github.com/MobAI-App/simslim">SimSlim</a>, Google’s emulator, <a href="https://github.com/remote-android/redroid-doc">redroid</a>, <a href="https://github.com/usezoes/zoes-device">zoes-device</a>, <a href="https://github.com/facebook/idb">idb</a> and <a href="https://github.com/devicelab-dev/maestro-runner">maestro-runner</a>. Phonecrew is not connected with Apple, Google or Microsoft. Mac, iPhone and Xcode are trademarks of Apple, Android and Chrome of Google, and Windows of Microsoft.</p>
+    <p class="small">Built with Apple’s simulator and <a href="https://github.com/MobAI-App/simslim">SimSlim</a>, Google’s emulator, <a href="https://github.com/remote-android/redroid-doc">redroid</a>, <a href="https://github.com/usezoes/zoes-device">zoes-device</a>, <a href="https://github.com/facebook/idb">idb</a> and <a href="https://github.com/devicelab-dev/maestro-runner">maestro-runner</a>. Phonecrew is not affiliated with Apple, Google or Microsoft. Mac, iPhone and Xcode are trademarks of Apple, Android and Chrome of Google, and Windows of Microsoft.</p>
   </div>
 </footer>
 
@@ -377,6 +389,8 @@
   <symbol id="i-mac" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="11" rx="1.5"/><path d="M2 19h20"/></symbol>
   <symbol id="i-windows" viewBox="0 0 24 24"><rect x="3.5" y="4" width="17" height="16" rx="1.5"/><path d="M12 4v16M3.5 12h17"/></symbol>
   <symbol id="i-linux" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="1.5"/><path d="m7 9 3 3-3 3M12.5 15H17"/></symbol>
+  <!-- The logo of Virtioz, with its name as outlines. -->
+  <symbol id="virtioz" viewBox="0 0 91.8 28"><path d="M2 16l5-5 4 4 6-8 5 5" fill="none" stroke="#ff4b1f" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M40.41 23.8Q40.3 23.8 40.16 23.72Q40.02 23.63 39.96 23.35L35.54 5.6Q35.34 4.82 35.11 4.51Q34.87 4.2 34.31 4.09L33.89 4Q33.5 3.92 33.5 3.64Q33.5 3.36 33.92 3.36H38.7Q39.1 3.36 39.1 3.67Q39.1 3.98 38.62 4L38.09 4.06Q37.61 4.09 37.49 4.35Q37.36 4.62 37.5 5.24L40.75 18.7Q40.8 18.87 40.93 18.87Q41.06 18.87 41.08 18.7L44.3 5.82Q44.7 4.23 43.46 4.06L43.04 4Q42.57 3.92 42.57 3.67Q42.57 3.36 42.96 3.36H46.88Q47.3 3.36 47.3 3.64Q47.3 3.92 46.91 4L46.49 4.09Q45.96 4.2 45.66 4.63Q45.37 5.07 45.17 5.85L40.83 23.35Q40.78 23.63 40.65 23.72Q40.52 23.8 40.41 23.8ZM49.29 6.58Q48.7 6.58 48.29 6.16Q47.89 5.74 47.89 5.1Q47.89 4.45 48.29 4.05Q48.7 3.64 49.29 3.64Q49.88 3.64 50.27 4.05Q50.66 4.45 50.66 5.1Q50.66 5.74 50.27 6.16Q49.88 6.58 49.29 6.58ZM46.94 23.52Q46.52 23.52 46.52 23.21Q46.52 22.96 46.88 22.88L47.22 22.82Q47.92 22.71 48.11 22.47Q48.31 22.23 48.31 21.64V12.24Q48.31 11.73 48.15 11.55Q48 11.37 47.61 11.31L47.02 11.23Q46.66 11.2 46.66 10.92Q46.66 10.7 47.1 10.61Q47.97 10.47 48.5 10.16Q49.04 9.86 49.54 9.41Q49.79 9.16 49.96 9.16Q50.21 9.16 50.21 9.49V21.64Q50.21 22.23 50.38 22.48Q50.55 22.74 51.02 22.79L51.72 22.88Q52.03 22.93 52.03 23.18Q52.03 23.52 51.61 23.52ZM55.95 11.03Q57.1 9.07 58.72 9.07Q59.65 9.07 60.1 9.62Q60.54 10.16 60.54 10.84Q60.54 11.37 60.28 11.7Q60.01 12.04 59.45 12.04Q59 12.04 58.79 11.83Q58.58 11.62 58.46 11.34Q58.33 11.06 58.16 10.85Q58 10.64 57.6 10.64Q57.1 10.64 56.65 11.24Q56.2 11.84 55.91 12.85Q55.62 13.86 55.62 15.15V21.64Q55.62 22.23 55.8 22.48Q55.98 22.74 56.57 22.79L57.32 22.88Q57.63 22.93 57.63 23.18Q57.63 23.52 57.21 23.52H52.48Q52.06 23.52 52.06 23.21Q52.06 22.96 52.42 22.88L52.76 22.82Q53.35 22.71 53.53 22.47Q53.71 22.23 53.71 21.64V12.24Q53.71 11.73 53.56 11.55Q53.4 11.37 53.01 11.31L52.42 11.23Q52.06 11.2 52.06 10.92Q52.06 10.7 52.51 10.61Q53.38 10.47 53.84 10.16Q54.3 9.86 54.8 9.41Q55.06 9.16 55.22 9.16Q55.48 9.16 55.48 9.49V11Q55.48 11.2 55.64 11.24Q55.81 11.28 55.95 11.03ZM63.96 23.77Q62.98 23.77 62.35 23.09Q61.72 22.4 61.72 20.83V10.36Q61.72 10.02 61.38 10.02H60.57Q60.12 10.02 60.12 9.69Q60.12 9.46 60.38 9.3Q61.3 8.65 61.86 7.91Q62.42 7.17 62.84 5.88Q63.04 5.29 63.32 5.29Q63.62 5.29 63.62 5.74V8.85Q63.62 9.24 64.02 9.24H65.84Q66.28 9.24 66.28 9.63Q66.28 10.02 65.84 10.02H64.02Q63.62 10.02 63.62 10.42V20.86Q63.62 21.48 63.82 21.83Q64.02 22.18 64.55 22.18Q65.14 22.18 65.51 21.59Q65.89 21 66 19.68Q66.06 19.29 66.37 19.29Q66.7 19.29 66.7 19.71Q66.62 21.87 65.82 22.82Q65.02 23.77 63.96 23.77ZM69.59 6.58Q69 6.58 68.59 6.16Q68.19 5.74 68.19 5.1Q68.19 4.45 68.59 4.05Q69 3.64 69.59 3.64Q70.18 3.64 70.57 4.05Q70.96 4.45 70.96 5.1Q70.96 5.74 70.57 6.16Q70.18 6.58 69.59 6.58ZM67.24 23.52Q66.82 23.52 66.82 23.21Q66.82 22.96 67.18 22.88L67.52 22.82Q68.22 22.71 68.41 22.47Q68.61 22.23 68.61 21.64V12.24Q68.61 11.73 68.45 11.55Q68.3 11.37 67.91 11.31L67.32 11.23Q66.96 11.2 66.96 10.92Q66.96 10.7 67.4 10.61Q68.27 10.47 68.8 10.16Q69.34 9.86 69.84 9.41Q70.09 9.16 70.26 9.16Q70.51 9.16 70.51 9.49V21.64Q70.51 22.23 70.68 22.48Q70.85 22.74 71.32 22.79L72.02 22.88Q72.33 22.93 72.33 23.18Q72.33 23.52 71.91 23.52ZM77.62 23.77Q76.2 23.77 75.06 22.81Q73.93 21.84 73.26 20.16Q72.58 18.48 72.58 16.41Q72.58 14.34 73.26 12.68Q73.93 11.03 75.08 10.05Q76.22 9.07 77.62 9.07Q79.05 9.07 80.19 10.05Q81.32 11.03 81.99 12.68Q82.66 14.34 82.66 16.41Q82.66 18.48 82.01 20.16Q81.35 21.84 80.2 22.81Q79.05 23.77 77.62 23.77ZM77.62 23.07Q80.54 23.07 80.54 16.41Q80.54 9.77 77.62 9.77Q74.71 9.77 74.71 16.41Q74.71 23.07 77.62 23.07ZM83.5 23.52Q83.08 23.52 83.08 23.16Q83.08 23.04 83.17 22.88Q83.25 22.71 83.36 22.46L89.64 10.53Q89.78 10.3 89.68 10.14Q89.58 9.97 89.3 9.97H88.12Q86.75 9.97 86.09 10.44Q85.44 10.92 85.02 11.82L84.4 13.1Q84.23 13.47 83.98 13.47Q83.62 13.47 83.7 13.05L84.37 9.24Q84.48 8.57 84.88 8.57Q85.13 8.57 85.18 8.74Q85.24 8.9 85.39 9.07Q85.55 9.24 86.08 9.24H91.68Q92.1 9.24 92.1 9.6Q92.1 9.72 92.03 9.88Q91.96 10.05 91.82 10.3L85.58 22.23Q85.46 22.46 85.53 22.62Q85.6 22.79 85.91 22.79H87.17Q88.82 22.79 89.5 22.33Q90.17 21.87 90.59 20.83L91.43 18.79Q91.6 18.42 91.85 18.42Q92.21 18.42 92.13 18.9L91.4 23.02Q91.32 23.52 90.81 23.52Z" fill="currentColor" stroke="none"/></symbol>
 </svg>
 </body>
 </html>
