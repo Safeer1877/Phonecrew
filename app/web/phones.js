@@ -436,7 +436,7 @@ function drawDesk() {
   if (!desk) return;
   const some = whom(), them = some.length ? some.map(phone) : state.phones;
   const on = them.filter(isOn), off = them.filter(p => p.state === 'off').length, free = !them.some(p => jobOf(p.name));
-  const next = JSON.stringify([some, on.map(p => p.name), them.length, free, state.app, state.scripts, state.routines, play, them.map(p => p.network), opened && on.every(p => p.name === opened || copies(p.name))]);
+  const next = JSON.stringify([some, them.map(p => [p.name, p.state, p.platform, p.network, p.place]), state.phones.length, free, state.app, state.scripts, state.routines, play, opened && on.every(p => p.name === opened || copies(p.name))]);
   if (next === deskShape && desk.children.length) return;
   deskShape = next;
   const list = phones => phones.length === state.phones.length ? [] : phones.map(p => p.name); // none means all of them
