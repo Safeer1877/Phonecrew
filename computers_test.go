@@ -404,3 +404,22 @@ func TestSearch(t *testing.T) {
 		}
 	}
 }
+
+func TestSpeedOverComputers(t *testing.T) {
+	main, helper := newDesk(t, crewOfThree), newHelper(t, "ios", "android")
+	c := main.lends(helper, false)
+	main.setup(strings.ReplaceAll(farCrew, "%s", c.Name))
+	main.must(main.finish(request{Action: "speed"}))
+	st := main.look()
+	if len(st.Speed) != 4 || st.Speed[2].Phones != 3 || !strings.Contains(st.Result.Note, "those of the busiest one") {
+		t.Errorf("measured %v, %+v", st.Speed, st.Result)
+	}
+	for _, p := range st.Phones {
+		if p.Computer != c.Name || p.State != On {
+			t.Errorf("%s is %s on %q", p.Name, p.State, p.Computer)
+		}
+	}
+	if says := main.s.describe(); !strings.Contains(says, "on the computer "+c.Name) || !strings.Contains(says, "Computer "+c.Name+": on, 3 of its 3 phones on") {
+		t.Errorf("an AI is told:\n%s", says)
+	}
+}

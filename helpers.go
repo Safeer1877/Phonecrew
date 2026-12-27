@@ -428,6 +428,13 @@ func (h *helper) pulse() {
 	}
 }
 
+// gauge is the latest measurement of the computer.
+func (h *helper) gauge() gauge {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return *gaugeOf(h.last)
+}
+
 func gaugeOf(p *pulse) *gauge {
 	if p == nil {
 		return &gauge{}

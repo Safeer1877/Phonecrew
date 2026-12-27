@@ -428,5 +428,6 @@ func speedOnly(ctx context.Context, file, only string) error {
 		return err
 	}
 	s.log.echo = os.Stdout
+	s.reach(ctx)
 	return s.SpeedTest(ctx, s.fleet, phones)
 }
