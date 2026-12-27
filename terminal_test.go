@@ -287,3 +287,14 @@ func TestTerminalWithoutPage(t *testing.T) {
 	open.Close()
 	on("down")
 }
+
+func TestWhatThisComputerCanRun(t *testing.T) {
+	newRig(t, webGroups) // with stand-ins for all tools
+	var out bytes.Buffer
+	if err := checkComputer(context.Background(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "ok       iPhones\n") || strings.Count(out.String(), "\n") < 3 {
+		t.Errorf("it says:\n%s", &out)
+	}
+}

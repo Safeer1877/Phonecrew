@@ -8,6 +8,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -26,7 +27,7 @@ const usage = `phonecrew runs many light test phones at once.
 
   phonecrew                       open the page in your browser and do everything there
 
-  phonecrew check                 is everything installed?
+  phonecrew check                 is everything here that the phones need?
   phonecrew plan                  list the phones, without starting any
   phonecrew speed                 add phones one by one and measure how smooth it stays
   phonecrew up                    start the phones and install the app
@@ -127,6 +128,9 @@ func cli(ctx context.Context, args []string) error {
 			return errors.New("get what: android or browser?")
 		}
 		return getInTerminal(ctx, words[0], *yes)
+	}
+	if _, err := os.Stat(*file); command == "check" && os.IsNotExist(err) && *file == defaultFleetFile() {
+		return checkComputer(ctx, os.Stdout) // a server that is to run phones for others has no setup
 	}
 	c, err := LoadConfig(*file)
 	if err != nil {
@@ -232,6 +236,25 @@ func do(ctx context.Context, f *Fleet, phones []*Phone, words []string) error {
 		}
 		return err
 	})
+}
+
+// checkComputer tells which phones this computer can run.
+func checkComputer(ctx context.Context, out io.Writer) error {
+	can := readiness(ctx)
+	for _, kind := range []struct {
+		name string
+		Ready
+	}{{"browser phones", can.Web}, {"Android phones", can.Android}, {"iPhones", can.IPhone}} {
+		if kind.OK {
+			fmt.Fprintf(out, "ok       %s\n", kind.name)
+			continue
+		}
+		fmt.Fprintf(out, "no       %s: %s\n", kind.name, kind.Do)
+		if kind.Get != "" {
+			fmt.Fprintf(out, "         run: phonecrew get %s\n", kind.Get)
+		}
+	}
+	return nil
 }
 
 // check looks for every tool and file the chosen phones need.
