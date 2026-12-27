@@ -6,7 +6,7 @@ serve this folder as it is.
 | | |
 | --- | --- |
 | `index.html`, `style.css` | the words and the look |
-| `site.js` | the download for the visitor's system first, the films, the top bar |
+| `site.js` | the light and the dark look, the download for the visitor's system first, the top bar, the films |
 | `story.js` | the 3D scene that moves while the visitor scrolls |
 | `lib/three.min.js` | the parts of [three.js](https://threejs.org) 0.186.0 that `story.js` uses |
 | `films`, `images`, `fonts` | films of the real Phonecrew, stills of the scene, [Archivo](https://github.com/Omnibus-Type/Archivo) |
@@ -16,6 +16,12 @@ To see it on your computer, run this in the folder and open http://localhost:800
 ```sh
 python3 -m http.server
 ```
+
+## The light and the dark look
+
+The page has the look that the visitor's computer has, until they choose the other one with the button in
+the top bar. All colors are in two lists at the start of `style.css`, with the same names. Every film and
+still picture is there twice, the dark one with `-dark` in its name, and `site.js` picks the right one.
 
 ## With a new version of Phonecrew
 
@@ -38,11 +44,12 @@ the lines before the summary left out.
 ## The scene
 
 The phones and computers are drawn in `story.js`, with the made-up app of the films on them. The
-laptop shows `images/page.webp`, a picture of the real page. The scene is a function of how far the
+laptop shows `images/page.webp` or `images/page-dark.webp`, pictures of the real page. The scene is a function of how far the
 page is scrolled: 0 to 1 is the first part, 1 to 2 the second, and so on. `scene.still(2.5)` in the
 browser's console shows the middle of the third.
 
-Visitors without WebGL or scripts, or who asked for less motion, see still pictures.
+On a computer that can't keep up, the scene gets a little less sharp by itself, so that it stays
+fluid. Visitors without WebGL or scripts, or who asked for less motion, see still pictures.
 After a change of `story.js`, make them again with `node stills.js http://localhost:8000`.
 
 `lib/three.min.js` was made with [esbuild](https://esbuild.github.io) from the `three` package. If

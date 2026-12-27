@@ -10,9 +10,9 @@
 import * as T from './lib/three.min.js';
 
 const story = document.getElementById('story'), stage = document.getElementById('stage'), canvas = stage.querySelector('canvas');
-const beats = [...story.querySelectorAll('article')], words = beats.map(b => b.querySelector('.words'));
+const beats = [...story.querySelectorAll('article')], words = beats.map(b => b.querySelector('.words')), dark = () => document.documentElement.classList.contains('dark');
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
-const DEEP = 0x0b1218, YELLOW = 0xffcf00;
+const YELLOW = 0xffcf00;
 
 /* ---------- Small helpers ---------- */
 
@@ -58,6 +58,9 @@ const CREW = [
 /* ---------- What is on a phone's screen ---------- */
 
 const W = 390, H = 844;
+const mailOf = who => who.name.toLowerCase() + '@example.com';
+// How many letters of the login are there already.
+const typed = (who, s) => [Math.round(span(s.typed, 0, .6) * mailOf(who).length), Math.round(span(s.typed, .66, 1) * 9)];
 function paint(g, who, s) {
   const [title, colour] = ROLES[who.group], font = (size, weight) => { g.font = `${weight} ${size}px Archivo, sans-serif`; };
   const box = (x, y, w, h, r, fill, line) => { g.beginPath(); g.roundRect(x, y, w, h, r); g.fillStyle = fill; g.fill(); if (line) { g.strokeStyle = line; g.lineWidth = 1.5; g.stroke(); } };
@@ -69,7 +72,7 @@ function paint(g, who, s) {
     box(26, 116, 60, 60, 17, '#1d4ed8');
     g.strokeStyle = '#fff'; g.lineWidth = 3.4; g.lineCap = 'round'; g.beginPath(); g.arc(56, 134, 4, 0, 7); g.moveTo(56, 139); g.lineTo(56, 160); g.moveTo(44, 149); g.quadraticCurveTo(46, 160, 56, 160); g.quadraticCurveTo(66, 160, 68, 149); g.stroke();
     text('Harbour Staff', 26, 222, 33, 680, '#0f172a'); text('Sign in to see your day', 26, 250, 17, 420, '#64748b');
-    const mail = who.name.toLowerCase() + '@example.com', n = Math.round(span(s.typed, 0, .6) * mail.length), dots = Math.round(span(s.typed, .66, 1) * 9);
+    const mail = mailOf(who), [n, dots] = typed(who, s);
     text('E-mail', 26, 296, 16, 620, '#0f172a'); box(26, 308, 338, 54, 13, '#fff', s.typed > 0 && s.typed < .63 ? '#0f172a' : '#cbd5e1'); text(mail.slice(0, n), 42, 341, 17, 450, '#0f172a');
     text('Password', 26, 396, 16, 620, '#0f172a'); box(26, 408, 338, 54, 13, '#fff', s.typed >= .63 && s.typed < 1 ? '#0f172a' : '#cbd5e1');
     g.fillStyle = '#0f172a'; for (let i = 0; i < dots; i++) { g.beginPath(); g.arc(48 + i * 14, 435, 4.5, 0, 7); g.fill(); }
@@ -114,10 +117,19 @@ const shine = new T.MeshStandardMaterial({ color: 0x000000, metalness: 0, roughn
 const PW = .74, PH = 1.54, PD = .078;
 const shapes = {};
 for (const [kind, r] of [['iphone', .125], ['android', .075], ['browser', .1]]) shapes[kind] = { body: slab(PW, PH, PD, r), glass: sheet(PW - .026, PH - .026, r - .012), screen: sheet(PW - .052, PH - .052, r - .022), ring: sheet(PW + .055, PH + .055, r + .028) };
+// The soft shadow behind a phone, which lifts it off a light ground.
+const shade = (() => {
+  const board = document.createElement('canvas'), pen = board.getContext('2d');
+  board.width = 160; board.height = 260;
+  // Only the blurred shadow lands on the board, because Safari has no blur of its own here.
+  pen.shadowColor = '#000'; pen.shadowBlur = 32; pen.shadowOffsetX = 400; pen.beginPath(); pen.roundRect(38 - 400, 40, 84, 180, 16); pen.fill();
+  return new T.MeshBasicMaterial({ map: new T.CanvasTexture(board), transparent: true, depthWrite: false, opacity: .5 });
+})();
+const shadow = new T.PlaneGeometry(PW * 1.9, PH * 1.445);
 const key = new T.BoxGeometry(.014, .13, .03), island = sheet(.17, .046, .023), hole = sheet(.042, .042, .021);
 
 function phone([name, group, kind], sharp) {
-  const who = { name, group, kind }, all = new T.Group(), s = shapes[kind], size = sharp ? 2.4 : 1.25;
+  const who = { name, group, kind }, all = new T.Group(), s = shapes[kind], size = sharp ? 2 : 1.15;
   const board = document.createElement('canvas');
   board.width = Math.round(W * size); board.height = Math.round(H * size);
   const pen = board.getContext('2d');
@@ -133,14 +145,15 @@ function phone([name, group, kind], sharp) {
   add(s.glass, shine, 0, 0, f + .006);
   add(key, FRAMES[kind], PW / 2 + .004, .24, 0); add(key, FRAMES[kind], -PW / 2 - .004, .3, 0); add(key, FRAMES[kind], -PW / 2 - .004, .13, 0);
   const ring = add(s.ring, new T.MeshBasicMaterial({ color: YELLOW, transparent: true, toneMapped: false }), 0, 0, -f - .004);
+  const under = add(shadow, shade, .03, -.09, -f - .03);
   let shown = '';
   const show = state => {
-    const now = [state.page, Math.round(state.typed * 60), Math.round(state.press * 12)].join();
+    const now = [state.page, typed(who, state), Math.round(state.press * 8)].join();
     if (now === shown) return false;
     shown = now; paint(pen, who, state); picture.needsUpdate = true;
     return true;
   };
-  return { who, all, ring, lit, show };
+  return { who, all, ring, under, show };
 }
 
 function tower() {
@@ -183,6 +196,7 @@ const LW = 3.2, LH = 2;
 function laptop(picture) {
   const all = new T.Group(), lid = new T.Group(), silver = new T.MeshStandardMaterial({ color: 0xaab2ba, metalness: .55, roughness: .42 });
   const back = new T.Mesh(slab(LW + .14, LH + .16, .05, .08), silver), glass = new T.Mesh(sheet(LW + .11, LH + .13, .07), black), page = new T.Mesh(sheet(LW, LH, .025), new T.MeshBasicMaterial({ map: picture, toneMapped: false }));
+  all.page = page.material;
   glass.position.z = .027; page.position.z = .03; lid.add(back, glass, page); lid.position.y = LH / 2 + .1;
   const base = new T.Mesh(slab(LW + .14, 2.05, .075, .08), silver); base.rotation.x = -Math.PI / 2; base.position.set(0, -.03, 1.05);
   const keys = new T.Mesh(sheet(LW - .3, .95, .03), new T.MeshBasicMaterial({ map: keyboard() })); keys.rotation.x = -Math.PI / 2; keys.position.set(0, .012, .72);
@@ -227,7 +241,7 @@ export async function begin() {
   await Promise.all([600, 420].map(w => document.fonts.load(w + ' 20px Archivo')));
 
   const scene = new T.Scene(), camera = new T.PerspectiveCamera(28, 1, 3, 70);
-  scene.fog = new T.Fog(DEEP, 13, 23);
+  scene.fog = new T.Fog(0, 13, 23);
   // The room that the metal and the glass reflect: a dark studio with soft boxes.
   {
     const room = new T.Scene(), lamp = (w, h, x, y, z, power, tint = 0xffffff) => { const m = new T.Mesh(new T.PlaneGeometry(w, h), new T.MeshBasicMaterial({ color: new T.Color(tint).multiplyScalar(power), side: T.DoubleSide })); m.position.set(x, y, z); m.lookAt(0, 0, 0); room.add(m); };
@@ -242,8 +256,12 @@ export async function begin() {
 
   const crew = CREW.map((c, i) => phone(c, i === 0));
   for (const p of crew) scene.add(p.all);
-  const picture = await new T.TextureLoader().loadAsync('images/page.webp');
-  picture.colorSpace = T.SRGBColorSpace; picture.anisotropy = 16;
+  const pages = {};
+  const pageFor = async look => {
+    if (!pages[look]) { pages[look] = await new T.TextureLoader().loadAsync(`images/page${look}.webp`); pages[look].colorSpace = T.SRGBColorSpace; pages[look].anisotropy = 16; }
+    return pages[look];
+  };
+  const picture = await pageFor(dark() ? '-dark' : '');
   const hosts = { android: tower(), iphone: desktop(), browser: server() }, desk = laptop(picture);
   for (const [kind, h] of Object.entries(hosts)) { h.position.x = HOSTS[kind]; scene.add(h); }
   scene.add(desk);
@@ -259,9 +277,20 @@ export async function begin() {
 
   /* ---------- The names that float over the scene ---------- */
 
+  // The words are all in one place, and change with the scene.
+  canvas.after(...words);
+  const parts = document.createElement('div'), bars = beats.map((beat, i) => {
+    const button = document.createElement('button'), bar = document.createElement('i');
+    button.type = 'button'; button.setAttribute('aria-label', `Part ${i + 1}: ${words[i].querySelector('h1, h2').textContent}`); button.append(bar);
+    button.addEventListener('click', () => { const box = beat.getBoundingClientRect(); scrollTo({ top: i ? scrollY + box.top + box.height * .4 - innerHeight / 2 : 0, behavior: 'smooth' }); });
+    parts.append(button);
+    return { button, bar };
+  });
+  parts.className = 'parts';
+
   const labels = document.createElement('div');
   labels.className = 'labels'; labels.setAttribute('aria-hidden', 'true');
-  stage.append(labels);
+  stage.append(labels, parts);
   const label = (title, note, beat, at) => { const el = document.createElement('div'), b = document.createElement('b'); b.textContent = title; el.append(b, note); labels.append(el); return { el, beat, at }; };
   const middle = group => { const at = CREW.flatMap((c, i) => c[1] === group ? [LAYOUT[2](i)] : []); return new T.Vector3(at.reduce((sum, p) => sum + p.x, 0) / at.length, at[0].y + .93, 0); };
   const names = [
@@ -271,7 +300,7 @@ export async function begin() {
 
   /* ---------- One picture of the film ---------- */
 
-  let width = 0, height = 0, narrow = false, far = 1, along = 0, wanted = 0, seen = true, pointer = [0, 0], lean = [0, 0];
+  let width = 0, height = 0, narrow = false, sharpness = 1, far = 1, along = 0, wanted = 0, seen = true, pointer = [0, 0], lean = [0, 0];
   const VIEW = [ // where the camera is, and what it looks at
     [[0, .1, 13.5], [0, 0, 0]], [[0, .15, 14.6], [0, 0, 0]], [[-1.4, .5, 13.6], [0, -.12, 0]], [[0, 1.5, 17.6], [0, .28, 0]], [[-.5, 2.3, 11.6], [0, -.12, .4]],
   ];
@@ -279,10 +308,10 @@ export async function begin() {
 
   function measure() {
     width = stage.clientWidth; height = stage.clientHeight; narrow = width / height < 1;
-    renderer.setPixelRatio(Math.min(devicePixelRatio, narrow ? 1.75 : 2)); renderer.setSize(width, height, false);
+    renderer.setPixelRatio(Math.min(devicePixelRatio, narrow ? 1.75 : 2) * sharpness); renderer.setSize(width, height, false);
     camera.aspect = width / height;
     // The words are on the left, or above on a phone, and the scene has the rest.
-    if (narrow) camera.setViewOffset(width, height, 0, -height * .2, width, height); else camera.setViewOffset(width, height, -width * .185, 0, width, height);
+    if (narrow) camera.setViewOffset(width, height, 0, -height * .2, width, height); else camera.setViewOffset(width, height, -width * .185, -Math.min(22, height * .03), width, height);
     const [w, h] = narrow ? [.97, .6] : [.6, .92];
     far = Math.max(1, 7 / (w * camera.aspect * 7), .92 / h);
     camera.updateProjectionMatrix();
@@ -304,9 +333,10 @@ export async function begin() {
     // A part has its words for the middle of its height, and changes around its borders.
     const v = along, k = Math.min(Math.floor(v + .16), beats.length - 1), into = k === 0 ? 0 : clamp((v - (k - .16)) / .44), from = Math.max(0, k - 1);
     const hand = span(v, 1.24, 1.92), near = (beat, soft = .25) => beat === k ? ease((into - .55) / .45) * (1 - ease((v - beat - .72) / soft)) : 0;
+    const turn = from === 0 ? ease(span(v, .4, 1)) * .22 : 0; // the first picture answers to the first turn of the wheel
     crew.forEach((p, i) => {
       const a = LAYOUT[from](i), b = LAYOUT[k](i), t = ease(into * 1.45 - (i / crew.length) * .45), arc = Math.sin(t * Math.PI) * .5, drift = calm.matches ? 0 : Math.sin(time / 1700 + i * 1.7) * .022;
-      p.all.position.set(mix(a.x, b.x, t), mix(a.y, b.y, t) + drift, mix(a.z, b.z, t) + (from === k ? 0 : arc)); p.all.rotation.set(mix(a.rx, b.rx, t), mix(a.ry, b.ry, t), mix(a.rz, b.rz, t)); p.all.scale.setScalar(mix(a.scale, b.scale, t));
+      p.all.position.set(mix(a.x, b.x, t), mix(a.y, b.y, t) + drift, mix(a.z, b.z, t) + (from === k ? 0 : arc * (.4 + (i % 4) * .7))); p.all.rotation.set(mix(a.rx, b.rx, t), mix(a.ry + turn, b.ry, t), mix(a.rz, b.rz, t)); p.all.scale.setScalar(mix(a.scale, b.scale, t));
       p.all.visible = !(k === 4 && t > .97);
       // The first phone is used by hand. The others do the same a moment later.
       const own = hand - (i ? .012 + (i % 5) * .006 : 0), works = ['guards', 'cleaners', 'night'].includes(p.who.group);
@@ -340,12 +370,16 @@ export async function begin() {
     const [e0, l0] = VIEW[from], [e1, l1] = VIEW[k], t = ease(into);
     eye.set(...e0).lerp(at.set(...e1), t).multiplyScalar(far); look.set(...l0).lerp(at.set(...l1), t);
     lean[0] = mix(lean[0], pointer[0], .06); lean[1] = mix(lean[1], pointer[1], .06);
-    camera.position.set(eye.x + lean[0] * .5, eye.y - lean[1] * .3, eye.z); camera.lookAt(look);
+    camera.position.set(eye.x + lean[0] * .5 - Math.sin(v * Math.PI * 2) * .45, eye.y - lean[1] * .3, eye.z); camera.lookAt(look);
     scene.fog.near = eye.z + 1; scene.fog.far = eye.z + 9 * far;
     renderer.render(scene, camera);
     words.forEach((el, i) => {
-      const come = narrow ? [.1, .26] : [.02, .2], go = narrow ? [.8, .92] : [.84, .97];
-      el.style.opacity = (i ? ease(span(v, i + come[0], i + come[1])) : 1) * (i < words.length - 1 ? 1 - ease(span(v, i + go[0], i + go[1])) : 1);
+      const come = i ? ease(span(v, i - .05, i + .12)) : 1, go = i < words.length - 1 ? ease(span(v, i + .8, i + .93)) : 0, there = come * (1 - go);
+      el.style.opacity = there; el.style.visibility = there > .02 ? '' : 'hidden';
+      el.style.transform = `translateY(${((1 - come) * 26 - go * 26).toFixed(1)}px)`;
+      const begin = i ? i - .06 : .45;
+      bars[i].bar.style.setProperty('--done', span(v, begin, i < words.length - 1 ? i + .94 : i + .66).toFixed(3));
+      if (v >= begin && (i === words.length - 1 || v < i + .94)) bars[i].button.setAttribute('aria-current', 'step'); else bars[i].button.removeAttribute('aria-current');
     });
     for (const n of names) {
       const there = near(n.beat);
@@ -356,23 +390,56 @@ export async function begin() {
     }
   }
 
+  // The colors of the look that the page has now.
+  async function dress() {
+    const night = dark(), next = await pageFor(night ? '-dark' : '');
+    if (night !== dark()) return;
+    desk.page.map = next;
+    scene.fog.color.set(getComputedStyle(stage).getPropertyValue('--stage').trim());
+    for (const p of crew) p.under.visible = !night;
+    for (const { line } of wires) line.material.color.set(night ? 0x8fa3b5 : 0x5d7081);
+    frame(performance.now(), crew.length);
+  }
+
+  // On a computer that can't keep up, the picture gets a little less sharp and
+  // stays fluid. If that doesn't help, the sharpness wasn't the reason, and it comes back.
+  let frames = -60, spent = 0, before = 0, settled = false;
+  function pace(passed) {
+    if (settled || passed > 200) return;
+    if (frames++ < 0) return; // the start is always slower
+    spent += passed;
+    if (frames < 40) return;
+    const mean = spent / frames;
+    frames = spent = 0;
+    if (before && mean > before * .9) { sharpness /= .75; settled = true; measure(); return; }
+    if (mean < 21 || renderer.getPixelRatio() * .75 < .7) { before = 0; return; }
+    before = mean; sharpness *= .75;
+    measure();
+  }
+
   let last = 0;
   function tick(time) {
     if (!seen || document.hidden) { last = 0; return; }
-    const passed = last ? Math.min(60, time - last) : 16; last = time;
-    along += (wanted - along) * (1 - Math.exp(-passed / 110));
+    const passed = last > 1 ? time - last : 16;
+    if (last > 1) pace(passed);
+    last = time;
+    along += (wanted - along) * (1 - Math.exp(-Math.min(passed, 60) / 120));
     if (Math.abs(wanted - along) < .0004) along = wanted;
     frame(time);
     requestAnimationFrame(tick);
   }
   const wake = () => { if (!last) { last = 1; requestAnimationFrame(tick); } };
   addEventListener('scroll', progress, { passive: true });
+  addEventListener('jump', () => { progress(); along = wanted; frame(performance.now(), crew.length); });
+  addEventListener('look', dress);
   addEventListener('visibilitychange', wake);
   addEventListener('pointermove', e => { if (e.pointerType === 'mouse') pointer = [e.clientX / innerWidth - .5, e.clientY / innerHeight - .5]; }, { passive: true });
+  story.classList.add('live');
+  await renderer.compileAsync(scene, camera);
+  measure(); along = wanted;
+  await dress();
   new ResizeObserver(measure).observe(stage);
   new IntersectionObserver(([s]) => { seen = s.isIntersecting; if (seen) wake(); }).observe(stage);
-  story.classList.add('live');
-  measure(); along = wanted; frame(0, crew.length);
   // For the still pictures and for looking at one moment, see README.md.
   return { still(v) { seen = false; along = v; frame(0, crew.length); } };
 }

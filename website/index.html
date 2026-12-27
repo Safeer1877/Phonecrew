@@ -5,14 +5,24 @@
 <title>Phonecrew: test every role of your app at the same time</title>
 <meta name="description" content="Phonecrew runs a crew of iPhones, Android phones and browser phones on your own Windows, Mac and Linux computers. Each phone has its own role and login, and one page controls them all.">
 <meta name="viewport" content="width=device-width">
-<meta name="theme-color" content="#0b1218">
+<meta name="theme-color" content="#ffffff">
 <meta property="og:type" content="website">
 <meta property="og:title" content="Test every role of your app at the same time">
 <meta property="og:description" content="A crew of iPhones, Android phones and browser phones on your own computers, each with its own login, controlled from one page.">
 <link rel="icon" href="images/logo.svg" type="image/svg+xml">
 <link rel="preload" href="fonts/archivo.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="style.css">
-<script>document.documentElement.className = !matchMedia('(prefers-reduced-motion: reduce)').matches && window.WebGL2RenderingContext ? 'js scene' : 'js';</script>
+<script>
+  // Before the first picture, so that nothing flashes: the look, and whether the scene can move.
+  {
+    let look;
+    try { look = localStorage.look; } catch {}
+    const root = document.documentElement.classList;
+    root.add('js');
+    root.toggle('dark', (look || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')) === 'dark');
+    root.toggle('scene', !matchMedia('(prefers-reduced-motion: reduce)').matches && !!window.WebGL2RenderingContext);
+  }
+</script>
 <script src="site.js" defer></script>
 </head>
 <body>
@@ -21,7 +31,7 @@
 <header id="header">
   <div class="wrap bar">
     <a class="brand" href="#top" aria-label="Phonecrew, start of the page"><img src="images/logo.svg" width="32" height="32" alt="">Phonecrew</a>
-    <nav aria-label="Main">
+    <nav id="menu" aria-label="Main">
       <a href="#platform">Platform</a>
       <a href="#computers">Computers</a>
       <a href="#automation">Automation</a>
@@ -29,7 +39,9 @@
       <a href="#faq">Questions</a>
       <a href="https://github.com/Safeer1877/Phonecrew#readme">Documentation</a>
     </nav>
+    <button class="round" id="look" type="button"><svg aria-hidden="true"><use href="#i-look"/></svg></button>
     <a class="button accent" href="#download">Download</a>
+    <button class="round" id="open-menu" type="button" aria-controls="menu" aria-expanded="false" aria-label="Menu"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 8h16"/><path d="M4 16h16"/></svg></button>
   </div>
 </header>
 
@@ -38,7 +50,7 @@
 <!-- The scene behind these five parts is drawn by story.js. Without it, each part shows a still picture of the scene, see README.md. -->
 <section class="story" id="story">
   <span id="top"></span>
-  <div class="track" aria-hidden="true"><div class="stage" id="stage"><canvas></canvas></div></div>
+  <div class="track"><div class="stage" id="stage"><canvas aria-hidden="true"></canvas></div></div>
   <article>
     <div class="words">
       <h1>Test every role of your app at the same time</h1>
@@ -91,51 +103,67 @@
     <article>
       <div>
         <h3><button type="button">Work on many phones as one</button></h3>
-        <p>Choose some phones and use one of them. The others wait for the same button, scroll to the same place and type their own login. Roles that see other pages can stay on their own screen.</p>
+        <div class="fold"><p>Choose some phones and use one of them. The others wait for the same button, scroll to the same place and type their own login. Roles that see other pages can stay on their own screen.</p></div>
       </div>
-      <figure><video src="films/follow.mp4" poster="films/follow.jpg" width="1600" height="1062" controls muted loop playsinline preload="none" aria-label="Three guards’ phones are chosen by dragging over them. One is used by hand to sign in, clock in and open a shift, and the other two do the same, each with its own login."></video></figure>
+      <figure><video src="films/follow.mp4" data-poster="films/follow.jpg" width="1600" height="1062" controls muted loop playsinline preload="none" aria-label="Three guards’ phones are chosen by dragging over them. One is used by hand to sign in, clock in and open a shift, and the other two do the same, each with its own login."></video></figure>
     </article>
     <article>
       <div>
         <h3><button type="button">Test without writing code</button></h3>
-        <p>Four checks are ready to run: the app opens, everyone can sign in, everyone is still signed in, and a walk through the whole app. For a test of your own, record what you do on one phone or put steps in order.</p>
+        <div class="fold"><p>Four checks are ready to run: the app opens, everyone can sign in, everyone is still signed in, and a walk through the whole app. For a test of your own, record what you do on one phone or put steps in order.</p></div>
       </div>
-      <figure><video src="films/record.mp4" poster="films/record.jpg" width="1600" height="1062" controls muted loop playsinline preload="none" aria-label="A guard’s phone is recorded while somebody opens a shift on it. The recording becomes a script, which then runs on all twelve phones."></video></figure>
+      <figure><video src="films/record.mp4" data-poster="films/record.jpg" width="1600" height="1062" controls muted loop playsinline preload="none" aria-label="A guard’s phone is recorded while somebody opens a shift on it. The recording becomes a script, which then runs on all twelve phones."></video></figure>
     </article>
     <article>
       <div>
         <h3><button type="button">Know which phone failed, and why</button></h3>
-        <p>Every run names the phones that passed and the ones that failed, with the reason and a picture of each step. Run only the failed ones again, or save the run as one file for your team.</p>
+        <div class="fold"><p>Every run names the phones that passed and the ones that failed, with the reason and a picture of each step. Run only the failed ones again, or save the run as one file for your team.</p></div>
       </div>
-      <figure><video src="films/results.mp4" poster="films/results.jpg" width="1600" height="1062" controls muted loop playsinline preload="none" aria-label="The check Explore the app runs on all twelve phones. Eleven pass, and one fails because its password is wrong. Every step has a picture."></video></figure>
+      <figure><video src="films/results.mp4" data-poster="films/results.jpg" width="1600" height="1062" controls muted loop playsinline preload="none" aria-label="The check Explore the app runs on all twelve phones. Eleven pass, and one fails because its password is wrong. Every step has a picture."></video></figure>
     </article>
     <article>
       <div>
         <h3><button type="button">See your app as a map</button></h3>
-        <p>The walk through the app becomes a map of every screen it found, and of what was pressed to get there. Look at the way of everyone, of one role or of one phone.</p>
+        <div class="fold"><p>The walk through the app becomes a map of every screen it found, and of what was pressed to get there. Look at the way of everyone, of one role or of one phone.</p></div>
       </div>
-      <figure><video src="films/map.mp4" poster="films/map.jpg" width="1600" height="1062" controls muted loop playsinline preload="none" aria-label="The same run as a map of screens with arrows between them, first for everyone and then for the managers only."></video></figure>
+      <figure><video src="films/map.mp4" data-poster="films/map.jpg" width="1600" height="1062" controls muted loop playsinline preload="none" aria-label="The same run as a map of screens with arrows between them, first for everyone and then for the managers only."></video></figure>
     </article>
     <article>
       <div>
         <h3><button type="button">Set up a team from a spreadsheet</button></h3>
-        <p>Make a group for each role, choose the kind of phone, and paste the logins from a list. Plus and minus add and remove phones.</p>
+        <div class="fold"><p>Make a group for each role, choose the kind of phone, and paste the logins from a list. Plus and minus add and remove phones.</p></div>
       </div>
-      <figure><video src="films/team.mp4" poster="films/team.jpg" width="1600" height="1062" controls muted loop playsinline preload="none" aria-label="A new group is made on the Team page, gets a kind of phone and a name, and its logins are pasted from a list."></video></figure>
+      <figure><video src="films/team.mp4" data-poster="films/team.jpg" width="1600" height="1062" controls muted loop playsinline preload="none" aria-label="A new group is made on the Team page, gets a kind of phone and a name, and its logins are pasted from a list."></video></figure>
     </article>
   </div>
 </section>
 
-<section class="wrap" id="capabilities">
+<section class="wrap same" id="capabilities">
   <div class="head">
     <h2>Built for workflows that cross roles</h2>
     <p class="lead">A shift, an order or an approval passes through many hands. Phonecrew plays all of them.</p>
   </div>
+  <figure class="routine" id="routine">
+    <ol>
+    <li><h3>First</h3>
+      <div class="role" style="--row: 1; --color: #b45309"><span class="phones" aria-hidden="true"><i></i><i></i></span><span><b>Supervisors</b> confirm the team</span></div>
+    </li>
+    <li><h3>Then</h3>
+      <div class="role" style="--row: 2; --color: #1d4ed8"><span class="phones" aria-hidden="true"><i></i><i></i><i></i><i></i></span><span><b>Guards</b> clock in</span></div>
+      <div class="role" style="--row: 3; --color: #0f766e"><span class="phones" aria-hidden="true"><i></i><i></i><i></i></span><span><b>Cleaners</b> clock in</span></div>
+      <div class="role" style="--row: 4; --color: #475569"><span class="phones" aria-hidden="true"><i></i></span><span><b>Camera room</b> opens the cameras</span></div>
+    </li>
+    <li><h3>At the end</h3>
+      <div class="role" style="--row: 5; --color: #6d28d9"><span class="phones" aria-hidden="true"><i></i><i></i></span><span><b>Managers</b> approve the hours</span></div>
+    </li>
+    </ol>
+    <figcaption class="small">A routine: the steps run one after another, and everyone inside a step works at the same time.</figcaption>
+  </figure>
   <div class="columns">
     <div>
       <h3>People</h3>
       <dl>
-        <dt>Routines</dt><dd>Play tests in order: supervisors confirm the team, everyone starts work, managers approve the hours.</dd>
+        <dt>Own screens</dt><dd>The same button may lead a supervisor to another page than a guard. Phonecrew marks that phone, and it goes on with you.</dd>
         <dt>Own logins</dt><dd>Each phone types its own username and password.</dd>
         <dt>Many languages</dt><dd>The ready-made checks understand apps in about 35 languages.</dd>
       </dl>
@@ -159,13 +187,13 @@
   </div>
 </section>
 
-<section class="mist" id="computers">
+<section class="band" id="computers">
   <div class="wrap">
     <div class="head">
       <h2>One crew over all your computers</h2>
       <p class="lead">A strong desktop at the office, a laptop, a server without a screen. Each one runs the phones it can, and one of them is where you work.</p>
     </div>
-    <figure class="film"><video id="wide-film" src="films/computers.mp4" poster="films/computers.jpg" width="1600" height="1062" controls muted loop playsinline preload="none" aria-label="A second computer joins with a code. New phones spread over both computers, and the Computers page shows the load of each."></video>
+    <figure class="film"><video id="wide-film" src="films/computers.mp4" data-poster="films/computers.jpg" width="1600" height="1062" controls muted loop playsinline preload="none" aria-label="A second computer joins with a code. New phones spread over both computers, and the Computers page shows the load of each."></video>
       <figcaption class="small">A second computer joins, and new phones spread over both. For this film, both were Phonecrews on one cloud computer.</figcaption></figure>
     <div class="table">
       <table>
@@ -226,7 +254,7 @@
   </div>
 </section>
 
-<section class="night" id="security">
+<section class="band" id="security">
   <div class="wrap">
     <div class="head">
       <h2>Your app and your logins stay on your computers</h2>
@@ -263,7 +291,7 @@
   </div>
 </section>
 
-<section class="wrap" id="faq">
+<section class="wrap same" id="faq">
   <h2>Questions</h2>
   <div class="questions">
     <details><summary>Are these real phones?</summary><p>No. iPhones run in Apple’s simulator, Android phones in Google’s emulator, and browser phones are real browsers in the size of a phone. They show how your app behaves for many people at once. For the camera, Bluetooth, or the feel of one certain model, test on a physical phone too.</p></details>
@@ -280,7 +308,7 @@
   </div>
 </section>
 
-<section class="mist" id="download">
+<section class="band" id="download">
   <div class="wrap">
     <div class="head">
       <h2>Download Phonecrew <span class="version">1.5.0</span></h2>
@@ -345,6 +373,7 @@
 </footer>
 
 <svg hidden>
+  <symbol id="i-look" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"/></symbol>
   <symbol id="i-mac" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="11" rx="1.5"/><path d="M2 19h20"/></symbol>
   <symbol id="i-windows" viewBox="0 0 24 24"><rect x="3.5" y="4" width="17" height="16" rx="1.5"/><path d="M12 4v16M3.5 12h17"/></symbol>
   <symbol id="i-linux" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="1.5"/><path d="m7 9 3 3-3 3M12.5 15H17"/></symbol>
