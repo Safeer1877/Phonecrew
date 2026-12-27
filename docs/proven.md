@@ -49,7 +49,7 @@ nothing about the others.
 | | Tried in the cloud | Real computer of a user |
 | --- | --- | --- |
 | Linux: browser phones | Works | Not tried |
-| Linux: Android phones | One real Android 14: start, picture, install and open an app. With longer time limits, because that computer can't run virtual machines and is many times slower | Not tried |
+| Linux: Android phones | One real Android 14: start, start again, picture, install and open an app, press a button from the page. The moving live picture could not be seen, because the test browser there can't play it. With longer time limits, because that computer can't run virtual machines and is many times slower | Not tried |
 | Linux on ARM | The program was built, but never started | Not tried |
 | Windows: the program starts, shows its page and joins others | Works in Wine, a stand-in for Windows | Not tried |
 | Windows: browser phones and Android phones | Not tried | Not tried |
