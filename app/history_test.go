@@ -137,3 +137,29 @@ func TestDeletedScriptsStayInTheHistory(t *testing.T) {
 		t.Errorf("kept %q", data)
 	}
 }
+
+// People type addresses without https://, so the page's settings accept them.
+func TestAddressesAreCompleted(t *testing.T) {
+	for typed, want := range map[string]string{
+		"staging.example.com":           "https://staging.example.com",
+		" localhost:3000 ":              "http://localhost:3000",
+		"192.168.1.20:8080/login":       "http://192.168.1.20:8080/login",
+		"https://staging.example.com/a": "https://staging.example.com/a",
+		"":                              "",
+	} {
+		var raw Config
+		s := Settings{Backend: typed, Apps: []AppSetting{{Name: "app", Web: typed}}}
+		if err := s.apply(&raw); err != nil {
+			t.Fatal(err)
+		}
+		if raw.Backend != want || raw.Apps["app"].Web != want {
+			t.Errorf("%q became the backend %q and the website %q, want %q", typed, raw.Backend, raw.Apps["app"].Web, want)
+		}
+	}
+	path := filepath.Join(t.TempDir(), "fleet.yaml")
+	for _, bad := range []string{"my website", "myapp://home"} {
+		if _, err := saveSettings(path, Settings{Backend: bad}); err == nil || !strings.Contains(err.Error(), "full address") {
+			t.Errorf("the backend %q gave %v, want the advice to write a full address", bad, err)
+		}
+	}
+}
