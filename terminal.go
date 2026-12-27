@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -251,7 +252,7 @@ func phonesInTerminal(ctx context.Context, file string, port int, command, only 
 		case err == nil:
 			defer relay.Close()
 			opened = len(relay.servers) > 0
-		case !errors.Is(err, errPortTaken): // or else "phonecrew relay" is running
+		case !errors.Is(err, errPortTaken) || !relayRuns(phones):
 			return err
 		}
 	}
@@ -271,6 +272,22 @@ func phonesInTerminal(ctx context.Context, file string, port int, command, only 
 		return err
 	}
 	return f.EraseMasters(ctx)
+}
+
+// relayRuns tells whether the way of each phone is open already, by "phonecrew
+// relay" in another terminal. Another Phonecrew has hardly the same ports.
+func relayRuns(phones []*Phone) bool {
+	return !slices.ContainsFunc(phones, func(p *Phone) bool {
+		if p.Port == 0 {
+			return false
+		}
+		conn, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", p.Port), time.Second)
+		if err != nil {
+			return true
+		}
+		conn.Close()
+		return false
+	})
 }
 
 func (p page) phones(ctx context.Context, command, only string, words []string, erase bool, out io.Writer) error {

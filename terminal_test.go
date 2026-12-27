@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/xml"
+	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -285,6 +287,12 @@ func TestTerminalWithoutPage(t *testing.T) {
 		t.Errorf("it doesn't see that the way is open:\n%s", out)
 	}
 	open.Close()
+	other, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", r.c.phones[1].Port))
+	r.must(err)
+	defer other.Close()
+	if err := phonesInTerminal(context.Background(), filepath.Join(r.c.dir, "fleet.yaml"), nobody, "up", "", nil, false, io.Discard); !errors.Is(err, errPortTaken) {
+		t.Errorf("another program has the port of one phone, and it says %v", err)
+	}
 	on("down")
 }
 
