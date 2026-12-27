@@ -390,8 +390,8 @@ func (h *helper) pulse() {
 	if err == nil {
 		if resp.StatusCode == http.StatusOK {
 			err = json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&out)
-		} else {
-			err = readFailure(resp)
+		} else if err = readFailure(resp); h.ctx.Err() == nil {
+			h.trouble(err) // it is there, and doesn't like what it hears
 		}
 		resp.Body.Close()
 	}

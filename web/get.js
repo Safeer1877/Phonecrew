@@ -37,9 +37,11 @@ function agree(kind, offer, where) {
 // getting shows how far it is, or what went wrong, or the button to begin. It
 // keeps itself up to date.
 export function getting(kind, label = 'Get it', id = '') {
+  let shown; // what the box stands at, while nothing is on its way. A button that is drawn anew would miss a click
   const box = h('div', { className: 'getting' }), draw = () => {
     const g = (id ? state.computers.find(c => c.id === id)?.getting : state.getting) ?? {}, now = g.now, mine = g.kind === kind;
     if (now && mine) {
+      shown = null;
       const part = now.total ? now.done / now.total : 0, text = now.what + (now.steps > 1 ? `, ${now.step} of ${now.steps}` : '');
       if (!box.querySelector('progress')) box.replaceChildren(h('span', {}), h('progress', { max: 1 }), button('Stop', () => id ? api('computers/get', { id, stop: true }) : api('get/stop', {}), { className: 'small plain' }));
       box.firstChild.textContent = text;
@@ -48,6 +50,9 @@ export function getting(kind, label = 'Get it', id = '') {
       bar.setAttribute('aria-label', text);
       return;
     }
+    const next = JSON.stringify([mine && g.problem, !!now]);
+    if (next === shown) return;
+    shown = next;
     box.replaceChildren(...[mine && g.problem && h('p', { className: 'bad' }, g.problem), button(label, () => get(kind, id), { disabled: !!now })].filter(Boolean));
   };
   draw();

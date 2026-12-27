@@ -21,15 +21,16 @@ const owner = () => !here.far; // the page of the computer itself, not one that 
 // The numbers change all the time, and get new text in their places. Everything
 // else is drawn anew when it changes.
 const solid = c => [c.id, c.name, c.state, c.paused, c.problems, c.version, c.getting?.kind, !!c.getting?.now, c.ready && Object.values(c.ready).map(r => [r.ok, r.do])];
+const calm = d => d && { ...d, guests: d.guests.map(g => ({ ...g, seen: g.here ? '' : when(g.seen) })) };
 
 export function updateComputers() {
   const codes = state.door?.codes.length > 0;
   if (shown && !codes) adding = false; // it was used, or its time is over
   shown = codes;
-  const next = JSON.stringify([state.computers.map(solid), state.door, state.lent && { ...state.lent, on: 0, phones: 0 }, state.joining, here.far?.state, here.far?.name, road, adding]);
+  const next = JSON.stringify([state.computers.map(solid), calm(state.door), state.lent && { ...state.lent, on: 0, phones: 0 }, state.joining, here.far?.state, here.far?.name, road, adding]);
   if (next !== shape || !$('#computers')) {
     shape = next;
-    const open = new Set([...document.querySelectorAll('#computers details[open]')].map(d => d.id)), at = $('main').scrollTop;
+    const open = new Set([...document.querySelectorAll('#computers details[open]')].map(d => d.id)), at = $('main').scrollTop, field = document.activeElement?.matches('#computers input:not([type=checkbox])') && document.activeElement, caret = field && field.selectionStart;
     $('main').replaceChildren(h('div', { id: 'computers', className: 'wide' },
       h('div', { className: 'top' }, h('h1', {}, 'Computers'), h('p', { className: 'soft', id: 'total' }),
         owner() && !state.lent?.id && !adding && button('Add a computer', () => { adding = true; updateComputers(); }, { className: several() ? '' : 'main', style: 'margin-left:auto' })),
@@ -37,6 +38,11 @@ export function updateComputers() {
       h('div', { className: 'machines' }, state.computers.map(machine)), owner() && door()));
     for (const id of open) if (id) document.getElementById(id)?.setAttribute('open', '');
     $('main').scrollTop = at;
+    if (field) { // somebody is typing
+      const same = document.querySelector(`#computers input[aria-label="${field.getAttribute('aria-label')}"]`);
+      same?.focus();
+      same?.setSelectionRange(caret, caret);
+    }
   }
   numbers();
   tick();
@@ -54,7 +60,7 @@ function machine(c) {
   return h('section', { className: `card machine ${c.state}${c.problems.length ? ' trouble' : ''}`, 'data-id': c.id, 'aria-label': name },
     h('header', {}, icon('computers'), h('div', {}, h('h2', {}, name), h('small', {}, [c.system, c.cores && `${c.cores} cores`, c.memory_mb && gb(c.memory_mb)].filter(Boolean).join(', '))), h('span', { className: 'state' }, h('i', {}), word)),
     c.problems.map(p => h('p', { className: 'bad' }, icon('warn'), h('span', {}, p))),
-    h('dl', {}, meter('phones', 'Phones on'), meter('cpu', 'Processor'), meter('memory', 'Memory free'), meter('disk', 'Disk free')),
+    h('dl', {}, [['phones', 'Phones on'], ['cpu', 'Processor'], ['memory', 'Memory free'], ['disk', 'Disk free']].map(([key, text]) => meter(c.id, key, text))),
     h('p', { className: 'runs soft' }, runs.length ? `Runs ${list(runs.map(k => KINDS[k]))}.` : c.ready ? 'It can\u2019t run phones yet.' : on ? 'Looking at what it can run\u2026' : ''),
     on && lacks.length > 0 && h('details', { id: 'lacks-' + (c.id || 'here'), open: !runs.length }, h('summary', {}, `What it needs for ${list(lacks.map(k => KINDS[k]))}`),
       h('div', { className: 'has' }, lacks.flatMap(k => [h('span', {}, KINDS[k][0].toUpperCase() + KINDS[k].slice(1)), h('div', {}, needs(c.ready[k], here.far || c.id, c.id))]))),
@@ -66,7 +72,8 @@ function machine(c) {
       }, { className: 'small' })));
 }
 
-const meter = (key, text) => h('div', { 'data-m': key }, h('dt', {}, text), h('dd', {}), h('span', { className: 'meter' }, h('i', { style: 'transform:scaleX(0)' })));
+const parts = {}; // how long each bar is, so that a card that is drawn anew has it at once
+const meter = (id, key, text) => h('div', { 'data-m': key }, h('dt', {}, text), h('dd', {}), h('span', { className: 'meter' }, h('i', { style: `transform:scaleX(${parts[id + key] ?? 0})` })));
 
 // numbers writes what changes into the cards that are there.
 function numbers() {
@@ -79,7 +86,7 @@ function numbers() {
       const el = card.querySelector(`[data-m=${key}]`), bar = el.querySelector('.meter');
       el.querySelector('dd').textContent = text;
       bar.classList.toggle('low', !!low);
-      bar.firstChild.style.transform = `scaleX(${Math.max(0, Math.min(1, part))})`;
+      bar.firstChild.style.transform = `scaleX(${parts[c.id + key] = Math.max(0, Math.min(1, part))})`;
     };
     const more = c.id && c.own ? `, and ${c.own} of its own` : '';
     put('phones', `${c.on} of ${c.phones}${more}`, c.phones ? c.on / c.phones : 0);
@@ -97,7 +104,7 @@ const when = t => new Date(t).toLocaleString([], { dateStyle: 'medium', timeStyl
 
 /* ---------- Adding one ---------- */
 
-const PROGRAMS = 'https://github.com/Safeer1877/Phonecrew#use-it-from-another-computer';
+const PROGRAMS = 'https://github.com/Safeer1877/Phonecrew#get-started';
 
 function add() {
   const d = state.door ?? { codes: [] };
