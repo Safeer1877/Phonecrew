@@ -118,16 +118,11 @@ func (f *follower) say(note string) {
 // run does the steps.
 func (f *follower) run(ctx context.Context) {
 	defer f.stop()
-	sess, release, err := f.crew.live.open(ctx, f.name)
+	release, err := f.connect(ctx)
 	if err != nil {
-		if ctx.Err() == nil {
-			f.say("Can't be used: " + err.Error())
-		}
 		return
 	}
-	defer release()
-	f.sess = original(sess)
-	f.tab = tabIn(sess)
+	defer func() { release() }()
 	var before *step
 	for {
 		f.mu.Lock()
@@ -150,6 +145,18 @@ func (f *follower) run(ctx context.Context) {
 			case <-f.unsaid(): // a held back beginning that turned out to be something else
 				f.flush(ctx)
 			}
+			continue
+		}
+		if over(f.sess) { // its computer went away, or its browser crashed
+			cancel()
+			again, err := f.connect(ctx)
+			if err != nil {
+				pause(ctx, 2*time.Second)
+				continue
+			}
+			release()
+			release = again
+			f.say("")
 			continue
 		}
 		if before != nil && !s.spare {
@@ -184,6 +191,19 @@ func (f *follower) run(ctx context.Context) {
 		f.doing = false
 		f.mu.Unlock()
 	}
+}
+
+// connect opens the way to the phone.
+func (f *follower) connect(ctx context.Context) (release func(), err error) {
+	sess, release, err := f.crew.live.open(ctx, f.name)
+	if err != nil {
+		if ctx.Err() == nil {
+			f.say("Can't be used: " + err.Error())
+		}
+		return nil, err
+	}
+	f.sess, f.tab = original(sess), tabIn(sess)
+	return release, nil
 }
 
 func (f *follower) look(ctx context.Context, picture bool) (*view, error) {

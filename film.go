@@ -276,7 +276,16 @@ func (l *Live) floor(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// small shows a phone until nobody looks any more, also when the way to it breaks
+// in between.
 func (l *Live) small(ctx context.Context, name string, pictures chan<- []byte) {
+	for ctx.Err() == nil {
+		l.filmSmall(ctx, name, pictures)
+		pause(ctx, time.Second)
+	}
+}
+
+func (l *Live) filmSmall(ctx context.Context, name string, pictures chan<- []byte) {
 	t := l.tabOf(ctx, name)
 	if t == nil {
 		return

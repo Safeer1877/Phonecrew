@@ -295,15 +295,47 @@ func TestBrowserPhonesOnAnotherComputer(t *testing.T) {
 				}
 			}
 
-			ws, _, err := websocket.Dial(ctx, strings.Replace(main.web.URL, "http", "ws", 1)+"/api/film/guards-1", &websocket.DialOptions{HTTPHeader: http.Header{"Authorization": {"Bearer " + main.s.key}}})
-			main.must(err)
-			defer ws.CloseNow()
-			ws.SetReadLimit(8 << 20)
-			_, picture, err := ws.Read(ctx)
-			main.must(err)
-			if !bytes.HasPrefix(picture, []byte("\xff\xd8")) {
-				t.Errorf("no picture but %.20q", picture)
+			film := func() {
+				ws, _, err := websocket.Dial(ctx, strings.Replace(main.web.URL, "http", "ws", 1)+"/api/film/guards-1", &websocket.DialOptions{HTTPHeader: http.Header{"Authorization": {"Bearer " + main.s.key}}})
+				main.must(err)
+				defer ws.CloseNow()
+				ws.SetReadLimit(8 << 20)
+				_, picture, err := ws.Read(ctx)
+				main.must(err)
+				if !bytes.HasPrefix(picture, []byte("\xff\xd8")) {
+					t.Errorf("no picture but %.20q", picture)
+				}
 			}
+			film()
+
+			// Both are in use, and the way to them breaks. It is found again, and what
+			// is done then still reaches the second one.
+			main.s.live.follow("guards-1", []string{"guards-2"})
+			press := func() {
+				sess, release, err := main.s.live.open(ctx, "guards-1")
+				main.must(err)
+				defer release()
+				main.must(sess.Press(ctx, device.Home))
+				for {
+					crews := main.s.live.state()
+					if len(crews) == 1 && len(crews[0].Coming) == 0 && len(crews[0].Behind) == 0 {
+						return
+					}
+					if err := pause(ctx, 50*time.Millisecond); err != nil {
+						t.Fatalf("after a press: %+v", crews)
+					}
+				}
+			}
+			press()
+			for _, p := range []*Phone{first, second} {
+				tab, err := main.fleetTab(p.Name)
+				main.must(err)
+				tab.close()
+				<-tab.ended
+			}
+			film()
+			press()
+			main.s.live.follow("guards-1", nil)
 
 			// Its browser goes on while this computer is not there, and is found again.
 			main.must(main.finish(request{Action: "stop", Only: []string{"guards-2"}}))

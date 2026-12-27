@@ -37,6 +37,8 @@ type Live struct {
 	looks   chan struct{}
 	work    sync.WaitGroup // what crews do in the background
 	capture func(ctx context.Context, phone string) (image.Image, error)
+
+	renewing sync.Mutex // one connection that broke is dropped at a time
 }
 
 // libraries is replaced in tests.
@@ -86,6 +88,54 @@ func (l *Live) close() {
 
 // open gives a phone's session. Call the function it returns when done.
 func (l *Live) open(ctx context.Context, phone string) (device.Session, func(), error) {
+	sess, release, err := l.running(ctx, phone)
+	if err != nil || !over(sess) {
+		return sess, release, err
+	}
+	// The library would keep a broken session for as long as somebody asks for it.
+	release()
+	if err := l.drop(ctx, phone); err != nil {
+		return nil, nil, err
+	}
+	return l.running(ctx, phone)
+}
+
+// drop makes the library forget a phone's session if it is broken. Of those who
+// notice at the same time only the first does it, so the new one stays.
+func (l *Live) drop(ctx context.Context, phone string) error {
+	l.renewing.Lock()
+	defer l.renewing.Unlock()
+	sess, release, err := l.running(ctx, phone)
+	if err != nil {
+		return err
+	}
+	broken := over(sess)
+	release()
+	if !broken {
+		return nil
+	}
+	return l.hub.Shutdown(ctx, phone) // see fleetBackend.Shutdown
+}
+
+// over tells whether the way to a phone broke, as when its computer went away or
+// its browser crashed.
+func over(sess device.Session) bool {
+	var gone <-chan struct{}
+	switch s := original(sess).(type) {
+	case *webSession:
+		gone = s.ended
+	case *farSession:
+		gone = s.gone
+	}
+	select {
+	case <-gone:
+		return true
+	default:
+		return false
+	}
+}
+
+func (l *Live) running(ctx context.Context, phone string) (device.Session, func(), error) {
 	sess, release, err := l.hub.Running(ctx, phone)
 	if errors.Is(err, device.ErrNotFound) {
 		l.s.refresh() // it may have been started a moment ago
