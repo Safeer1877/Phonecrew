@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a security problem
+    url: https://github.com/Safeer1877/Phonecrew/security/policy
+    about: Privately, not as an issue.
+  - name: Read the guides
+    url: https://github.com/Safeer1877/Phonecrew#guides
+    about: Your app, several computers, the terminal, and AI apps.

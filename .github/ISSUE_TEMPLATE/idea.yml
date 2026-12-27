@@ -1,0 +1,23 @@
+name: Share an idea
+description: Something is missing, or could be better.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: What do you want to do?
+      description: The job you have, and what makes it hard today. This helps more than a finished solution.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: How could Phonecrew help?
+      description: Your idea, if you have one. A drawing or an example from another program is welcome.
+  - type: checkboxes
+    id: help
+    attributes:
+      label: Would you help?
+      options:
+        - label: I'd like to build it, and send a pull request.
+        - label: I'd try it on my computer before it comes out.

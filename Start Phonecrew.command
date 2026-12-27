@@ -1,7 +1,7 @@
 #!/bin/bash
 # Double-click this file to start Phonecrew. The first time, it downloads its
 # tools into the folder .phonecrew/tools next to it (about 250 MB, no password
-# needed). It uses the Xcode and Android Studio that are already on this Mac.
+# needed). It uses the Xcode that is already on this Mac, and Android Studio if it is there.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 self="$here/$(basename "$0")"
@@ -83,7 +83,7 @@ if [ "$(cat "$tools/stamp" 2>/dev/null)" != "$stamp" ]; then
 fi
 
 xcrun simctl help >/dev/null 2>&1 || echo "Note: for iPhones, install Xcode from the App Store and open it once."
-[ -d "${ANDROID_HOME:-$HOME/Library/Android/sdk}/emulator" ] || echo "Note: for Android phones, open Android Studio once and make a phone in its Device Manager."
+[ -d "${ANDROID_HOME:-$HOME/Library/Android/sdk}/emulator" ] || echo "Note: for Android phones, Phonecrew can fetch Google's tools. Its page shows how."
 
 trap - ERR EXIT
 exec "$tools/phonecrew" "$@"

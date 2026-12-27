@@ -1,0 +1,43 @@
+name: Tell what you tried
+description: You used Phonecrew on a computer, phone or network that nobody has tried yet, and it worked or didn't.
+title: "Tried: "
+labels: [documentation]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you. [What is proven](https://github.com/Safeer1877/Phonecrew/blob/main/docs/proven.md) grows with reports like this.
+        Everybody can read this, so leave out logins, private addresses and names, also in the log and in pictures.
+  - type: input
+    id: computer
+    attributes:
+      label: Your computer
+      description: For several computers, name each, and how they reach each other.
+      placeholder: AMD Ryzen 7 7700, 32 GB, Windows 11 24H2
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version of Phonecrew
+      description: It is at the end of Settings.
+      placeholder: 1.5.0
+    validations:
+      required: true
+  - type: textarea
+    id: worked
+    attributes:
+      label: What worked?
+      description: Which phones, how many at once, and what you did with them. Name each step that you saw work.
+    validations:
+      required: true
+  - type: textarea
+    id: failed
+    attributes:
+      label: What didn't work, or was slow?
+  - type: textarea
+    id: log
+    attributes:
+      label: The log
+      description: Open Activity, press Copy the full log, and paste it here. Take out what is private first.
+      render: text

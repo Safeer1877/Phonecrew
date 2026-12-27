@@ -39,7 +39,7 @@ connects the two without opening your computer to the internet.
 
 1. In OpenAI's [tunnel settings](https://platform.openai.com/settings/organization/tunnels),
    create a tunnel that includes your ChatGPT workspace, and download
-   `tunnel-client` for Mac.
+   `tunnel-client` for your computer.
 2. In Terminal, with your own tunnel id, and the command from the
    **Connect AI** tab between the quotes of the last line:
    ```sh
