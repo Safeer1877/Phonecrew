@@ -1,15 +1,20 @@
 # The website
 
-One page, without a build step or anything from other servers. Any host for plain files can
-serve this folder as it is.
+The page at https://phonecrew.vercel.app, without a build step or anything from other servers.
+
+[Vercel](https://vercel.com) serves this folder as it is. Every push to `main` puts the page online, and
+every other branch gets a preview address of its own.
 
 | | |
 | --- | --- |
 | `index.html`, `style.css` | the words and the look |
+| `look.js` | runs first: the look, and whether the scene can move |
 | `site.js` | the light and the dark look, the download for the visitor's system first, the top bar, the films |
 | `story.js` | the 3D scene that moves while the visitor scrolls |
 | `lib/three.min.js` | the parts of [three.js](https://threejs.org) 0.186.0 that `story.js` uses |
-| `films`, `images`, `fonts` | films of the real Phonecrew, stills of the scene, [Archivo](https://github.com/Omnibus-Type/Archivo) |
+| `vercel.json`, `.vercelignore` | what browsers may load on the page, how long they keep files, and what isn't put online |
+| `404.html`, `robots.txt`, `sitemap.xml` | for wrong addresses and for search engines |
+| `films`, `images`, `fonts` | films of the real Phonecrew, stills of the scene, [Mona Sans](https://github.com/github/mona-sans) |
 
 To see it on your computer, run this in the folder and open http://localhost:8000:
 
@@ -22,6 +27,11 @@ python3 -m http.server
 The page has the look that the visitor's computer has, until they choose the other one with the button in
 the top bar. All colors are in two lists at the start of `style.css`, with the same names. Every film and
 still picture is there twice, the dark one with `-dark` in its name, and `site.js` picks the right one.
+
+## Another address
+
+The address of the website is in `index.html`, `robots.txt`, `sitemap.xml` and `vercel.json`. After moving to
+a domain of its own, replace `phonecrew.vercel.app` in all four.
 
 ## With a new version of Phonecrew
 
@@ -48,9 +58,16 @@ laptop shows `images/page.webp` or `images/page-dark.webp`, pictures of the real
 page is scrolled: 0 to 1 is the first part, 1 to 2 the second, and so on. `scene.still(2.5)` in the
 browser's console shows the middle of the third.
 
+Whoever stops scrolling in the middle of a change sees it come to its end. `SHOTS` in `story.js` says what the
+camera shows of each part, and the scene takes the room that the words leave, so it fits every window.
+
+The twelve phones are the ones on `images/page.webp`, and at the end they fly to their places there. After
+a new picture of the page, measure `PAGE` in `story.js` again.
+
 On a computer that can't keep up, the scene gets a little less sharp by itself, so that it stays
 fluid. Visitors without WebGL or scripts, or who asked for less motion, see still pictures.
-After a change of `story.js`, make them again with `node stills.js http://localhost:8000`.
+After a change of `story.js`, make them again with `node stills.js http://localhost:8000`. It also makes
+`images/share.jpg`, the picture next to a link to the page.
 
 `lib/three.min.js` was made with [esbuild](https://esbuild.github.io) from the `three` package. If
 `story.js` needs another part of it, add the name to a file with one line,

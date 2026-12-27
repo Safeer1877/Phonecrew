@@ -26,7 +26,7 @@ const fade = change => { if (document.startViewTransition && !calm.matches) docu
     root.classList.toggle('dark', dark);
     for (const film of document.querySelectorAll('video')) for (const attribute of ['data-poster', 'poster', 'src']) fit(film, attribute);
     for (const picture of document.querySelectorAll('.still')) fit(picture, 'src');
-    document.querySelector('meta[name=theme-color]').content = dark ? '#0b1218' : '#ffffff';
+    document.querySelector('meta[name=theme-color]').content = dark ? '#0b1218' : '#e4eaee';
     button.title = dark ? 'Light look' : 'Dark look';
     button.setAttribute('aria-label', button.title);
     dispatchEvent(new Event('look'));
@@ -112,6 +112,8 @@ if (root.classList.contains('scene')) {
 }
 
 // ---------- The routine plays once, when it is seen ----------
+// Its bars are there twice, the full ones in white letters over the pale ones, so that every word stays readable while they fill.
+for (const role of document.querySelectorAll('.role')) { const full = make('div', 'full', ...[...role.childNodes].map(n => n.cloneNode(true))); full.setAttribute('aria-hidden', 'true'); role.append(full); }
 new IntersectionObserver(([s], watch) => { if (s.isIntersecting) { s.target.classList.add('run'); watch.disconnect(); } }, { threshold: .6 }).observe(document.getElementById('routine'));
 
 // ---------- The films: they play while they can be seen, and one tour film at a time on wide screens ----------
