@@ -29,8 +29,16 @@ export async function api(path, body, method, signal) {
   return data;
 }
 
+// settle saves what still waits to be saved, see resize in phones.js.
+let saving = async () => {};
+export const onSettle = fn => { saving = fn; };
+export const settle = () => saving();
+
 // work starts something on phones. No names means all of them.
-export const work = (action, only, more) => api('do', { action, only: only ?? [], ...more });
+export async function work(action, only, more) {
+  await settle();
+  return api('do', { action, only: only ?? [], ...more });
+}
 
 export const isOn = p => p?.state === 'on' || p?.state === 'asleep'; // a phone that is asleep wakes when it is used
 export const phone = name => state.phones.find(p => p.name === name);

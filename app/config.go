@@ -526,7 +526,7 @@ func (c *Config) accounts(g Group) ([]Account, error) {
 		}
 	}
 	if n := len(list); (n > 0 || g.AccountsFile != "") && n < g.Count && !(g.ShareAccount && n > 0) {
-		return nil, fmt.Errorf("%d logins for %d phones: add more, or let phones share a login (share_account: true)", n, g.Count)
+		return nil, fmt.Errorf("there are logins for %d of its %d phones. Add more on the Team page, or let phones share a login", n, g.Count)
 	}
 	return list, nil
 }

@@ -1,9 +1,9 @@
 // Team, App, routines and part of the settings: views on one setup. Changes wait in a draft until
 // they are saved, also while the person looks at another page.
 
-import { $, h, act, button, counter, icon, keys, pick, pickone, toast } from './dom.js';
+import { $, h, act, button, counter, icon, keys, pick, pickone, refill, toast } from './dom.js';
 import { sendApp, sentName } from './send.js';
-import { state, api, here, theMac, isOn, playable, to, several } from './store.js';
+import { state, api, here, theMac, isOn, playable, settle, to, several } from './store.js';
 
 export let draft = null;
 let saved = '', built = [], redraw = null;
@@ -13,6 +13,7 @@ export const forget = () => { draft = null; watch(); };
 // load gets the setup, unless there is a draft with changes.
 export async function load() {
   if (draft && changed()) return;
+  await settle().catch(e => toast(e.message));
   const [s, apps] = await Promise.all([api('settings'), api('built')]);
   if (!s.apps.length) s.apps.push(newApp());
   [draft, built, saved] = [s, apps, JSON.stringify(s)];
@@ -50,7 +51,7 @@ export async function save() {
 }
 
 export const bind = (o, k, props) => h('input', { value: o[k] ?? '', oninput: e => { o[k] = e.target.value; }, ...props });
-export const page = (width, ...parts) => { const m = $('main'), y = m.scrollTop; m.replaceChildren(h('div', { className: width }, parts)); m.scrollTop = y; };
+export const page = (width, ...parts) => { const m = $('main'), y = m.scrollTop; refill(m, h('div', { className: width }, parts)); m.scrollTop = y; };
 
 /* ---------- Team ---------- */
 

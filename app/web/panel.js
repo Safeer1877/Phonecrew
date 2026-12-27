@@ -1,6 +1,6 @@
 // One phone, live, and the phones that do the same.
 
-import { $, h, button, icon, pick, many, toast } from './dom.js';
+import { $, h, button, icon, pick, many, refill, toast } from './dom.js';
 import { state, api, work, isOn, phone, to } from './store.js';
 import { dark, onLook } from './look.js';
 
@@ -130,7 +130,7 @@ function drawCrew() {
   const now = Object.keys(of).find(k => of[k].join() === copying.join()) ?? 'chosen';
   const who = [['', 'Nobody'], ...(now === 'chosen' ? [['chosen', many(copying.length, 'chosen phone')]] : []),
     ...(rest.length ? [['all', rest.length === 1 ? rest[0].name : `All ${rest.length} others`]] : []), ...(groups.length > 1 ? groups.map(g => ['g:' + g, 'All ' + g]) : [])];
-  box.replaceChildren(...[
+  refill(box, ...[
     rest.length > 0 && h('div', { className: 'bar' }, h('label', {}, 'Does the same', pick(now, who, v => { together(of[v] ?? copying); })),
       copying.length > 0 && !late.length && (slow.length ? h('span', { className: 'with soft' }, h('i', { className: 'spin' }), copying.length === 1 ? 'Moving' : `${copying.length - slow.length} of ${copying.length} with you`) :
         h('span', { className: 'with' }, icon('tick'), copying.length === 1 ? 'With you' : `All ${copying.length} with you`))),

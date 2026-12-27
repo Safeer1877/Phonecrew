@@ -20,26 +20,42 @@ const unreachable = "Phonecrew could not reach the backend: "
 
 // Relay gives every phone its own local port. Whatever arrives on that port is
 // passed to the backend marked with that phone's IP.
-type Relay struct {
-	servers []*http.Server
-	counts  map[string]*atomic.Int64
-	network *network
-	wg      sync.WaitGroup
+type Relay struct{ lanes map[string]*lane }
+
+// lane is how one phone reaches the backend.
+type lane struct {
+	as     string // everything that it depends on
+	server *http.Server
+	count  atomic.Int64
+	closed chan struct{}
 }
 
 func StartRelay(c *Config, phones []*Phone) (*Relay, error) {
-	return openRelay(c, phones, &network{state: map[string]string{}})
+	return openRelay(c, phones, &network{state: map[string]string{}}, nil)
 }
 
 var errPortTaken = errors.New("another program has it, maybe a second Phonecrew. Close that, or change relay.first_port in the setup")
 
-func openRelay(c *Config, phones []*Phone, n *network) (*Relay, error) {
-	r := &Relay{counts: map[string]*atomic.Int64{}, network: n}
+// openRelay takes the place of an older relay, if there is one. Phones for which
+// nothing changed keep their connections, so their apps notice nothing.
+func openRelay(c *Config, phones []*Phone, n *network, old *Relay) (*Relay, error) {
+	r := &Relay{lanes: map[string]*lane{}}
+	if old == nil {
+		old = &Relay{}
+	}
+	for _, p := range phones {
+		if w := old.lanes[p.Name]; w != nil && w.as == dependsOn(c, p) {
+			r.lanes[p.Name] = w
+			delete(old.lanes, p.Name)
+		}
+	}
+	old.Close() // now the ports of the others are free
 	if err := c.keepPorts(); err != nil {
+		r.Close()
 		return nil, err
 	}
 	for _, p := range phones {
-		if p.Port == 0 { // no backend to pass anything to
+		if p.Port == 0 || r.lanes[p.Name] != nil { // no backend to pass anything to, or open already
 			continue
 		}
 		ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", p.Port))
@@ -50,14 +66,12 @@ func openRelay(c *Config, phones []*Phone, n *network) (*Relay, error) {
 			}
 			return nil, fmt.Errorf("%s can't reach your backend, because port %d can't be used: %w", p.Name, p.Port, err)
 		}
-		count := &atomic.Int64{}
-		r.counts[p.Name] = count
-		srv := &http.Server{Handler: relayHandler(c, p, count, n), ReadHeaderTimeout: 30 * time.Second}
-		r.servers = append(r.servers, srv)
-		r.wg.Add(1)
+		w := &lane{as: dependsOn(c, p), closed: make(chan struct{})}
+		w.server = &http.Server{Handler: relayHandler(c, p, &w.count, n), ReadHeaderTimeout: 30 * time.Second}
+		r.lanes[p.Name] = w
 		go func() {
-			defer r.wg.Done()
-			if err := srv.Serve(ln); err != http.ErrServerClosed {
+			defer close(w.closed)
+			if err := w.server.Serve(ln); err != http.ErrServerClosed {
 				log.Printf("relay for %s stopped: %v", p.Name, err)
 			}
 		}()
@@ -65,23 +79,33 @@ func openRelay(c *Config, phones []*Phone, n *network) (*Relay, error) {
 	return r, nil
 }
 
+func dependsOn(c *Config, p *Phone) string {
+	return fmt.Sprint(p.Port, p.IP, p.Proxy, c.backend, c.Relay.Headers)
+}
+
 // Count is how many requests a phone has sent through the relay.
 func (r *Relay) Count(phone string) int64 {
-	if n := r.counts[phone]; n != nil {
-		return n.Load()
+	if w := r.lanes[phone]; w != nil {
+		return w.count.Load()
 	}
 	return 0
 }
 
+// Close gives requests that are under way a moment to end. A browser also keeps
+// connections open that it never used, and those would never end by themselves.
 func (r *Relay) Close() {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 	defer cancel()
-	for _, s := range r.servers {
-		if s.Shutdown(ctx) != nil {
-			s.Close()
-		}
+	var all sync.WaitGroup
+	for _, w := range r.lanes {
+		all.Go(func() {
+			if w.server.Shutdown(ctx) != nil {
+				w.server.Close()
+			}
+			<-w.closed
+		})
 	}
-	r.wg.Wait()
+	all.Wait()
 }
 
 // copyBuffers lets requests share the memory that answers pass through.

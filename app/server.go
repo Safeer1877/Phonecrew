@@ -58,6 +58,7 @@ type Server struct {
 	look    chan struct{} // asks watch for a fresh look at the phones
 
 	refreshing sync.Mutex // so an older answer never replaces a newer one
+	resizing   sync.Mutex
 
 	mu        sync.Mutex
 	c         *Config // nil until the setup is complete
@@ -261,21 +262,19 @@ func (s *Server) use(c *Config, problem error) {
 	s.changing = true
 	old := s.relay
 	s.mu.Unlock()
-	if old != nil {
-		old.Close()
-	}
 	var fleet *Fleet
 	var relay *Relay
+	if c == nil && old != nil {
+		old.Close()
+	}
 	if c != nil {
-		if relay, problem = openRelay(c, c.phones, s.network); problem != nil {
-			relay = nil
-		}
+		relay, problem = openRelay(c, c.phones, s.network, old)
 		fleet = NewFleet(c, s.log.report(0))
 		fleet.relay, fleet.homes, fleet.others = relay, s.homes, s.others
 	}
 	s.mu.Lock()
+	s.states, s.fresh = stillTrue(s.states, s.c, c), time.Time{}
 	s.c, s.fleet, s.relay, s.problem, s.trouble, s.changing = c, fleet, relay, "", "", false
-	s.states, s.fresh = map[string]State{}, time.Time{}
 	if problem != nil {
 		s.problem = problem.Error()
 	}
@@ -286,6 +285,22 @@ func (s *Server) use(c *Config, problem error) {
 	s.news.happened()
 	s.lookSoon()
 	s.others.tellAll()
+}
+
+// stillTrue leaves out the states of phones that are others in the new setup, though
+// they may have the same names.
+func stillTrue(states map[string]State, was, now *Config) map[string]State {
+	out := map[string]State{}
+	if was == nil || now == nil {
+		return out
+	}
+	for _, p := range now.phones {
+		before := was.phone(p.Name)
+		if state, known := states[p.Name]; known && before != nil && before.Engine == p.Engine && before.Computer == p.Computer {
+			out[p.Name] = state
+		}
+	}
+	return out
 }
 
 // retryRelay opens the relay once its ports are free. Without it, phones can't
@@ -506,11 +521,8 @@ func (s *Server) phones(files fs.FS) http.Handler {
 		reply(w, nil, s.runs.delete(r.PathValue("id")))
 	})
 	mux.HandleFunc("GET /api/runs/{id}/{file}", s.runs.serve)
-	post(mux, "/api/resize", func(_ context.Context, in struct {
-		Group string
-		Count int
-	}) (any, error) {
-		return nil, s.resize(in.Group, in.Count)
+	post(mux, "/api/resize", func(_ context.Context, in struct{ Counts map[string]int }) (any, error) {
+		return nil, s.resize(in.Counts)
 	})
 	post(mux, "/api/scripts", func(_ context.Context, in scriptInput) (any, error) {
 		defer s.news.happened()
@@ -827,13 +839,16 @@ var errNoSetup = errors.New("finish the setup first")
 var errChanging = errors.New("the setup is being changed, try again in a moment")
 
 func (s *Server) save(in Settings) error {
-	return s.change(func() (*Config, error) {
-		c, err := saveSettings(s.file, in)
-		if err == nil {
-			s.keepRenamed(in, c)
-		}
-		return c, err
-	})
+	return s.change(func() (*Config, error) { return s.saved(in) })
+}
+
+// saved writes new settings, and gives the setup that they make.
+func (s *Server) saved(in Settings) (*Config, error) {
+	c, err := saveSettings(s.file, in)
+	if err == nil {
+		s.keepRenamed(in, c)
+	}
+	return c, err
 }
 
 // restore goes back to an earlier setup.
@@ -868,18 +883,25 @@ func (s *Server) change(with func() (*Config, error)) error {
 	return nil
 }
 
-// resize changes how many phones a group has.
-func (s *Server) resize(group string, count int) error {
-	in, err := s.settings()
-	if err != nil {
-		return err
-	}
-	i := slices.IndexFunc(in.Groups, func(g GroupSetting) bool { return g.Name == group })
-	if i < 0 {
-		return fmt.Errorf("there is no group called %s", group)
-	}
-	in.Groups[i].Count = count
-	return s.save(in)
+// resize changes how many phones some groups have. Changes that come at the same
+// moment wait for each other, and each begins with what the one before it saved.
+func (s *Server) resize(counts map[string]int) error {
+	s.resizing.Lock()
+	defer s.resizing.Unlock()
+	return s.change(func() (*Config, error) {
+		in, err := s.settings()
+		if err != nil {
+			return nil, err
+		}
+		for group, count := range counts {
+			i := slices.IndexFunc(in.Groups, func(g GroupSetting) bool { return g.Name == group })
+			if i < 0 {
+				return nil, fmt.Errorf("there is no group called %s", group)
+			}
+			in.Groups[i].Count = count
+		}
+		return s.saved(in)
+	})
 }
 
 // offRemoved begins to switch off phones that a new setup left out. Trouble
