@@ -1,6 +1,6 @@
 # What is proven, feature by feature
 
-This list says how each part of Phonecrew 1.4.0 was tried. "Works" in one column says
+This list says how each part of Phonecrew 1.4.1 was tried. "Works" in one column says
 nothing about the others.
 
 - **On a real Mac:** by its user, on a 2021 MacBook Pro with 32 GB of memory, with
@@ -26,6 +26,10 @@ nothing about the others.
 | Browser phones: accounts stay | Not tried | Works, 30 at once | |
 | Ready-made checks, recording, scripts, routines | Not tried | Works | Works |
 | Checks in about 35 languages | Not tried | Works in 12 of them, with a small test website | A few words of others |
+| Sign-in of many kinds: cookie notice, introduction, slow page, two pages, frame, code by message | Not tried | Works with 12 small test websites | Works |
+| Apps made with Flutter | Not tried | Not tried | |
+| A phone that closes by itself takes part again after **Start** | Not tried | Works | Works |
+| The backend is off: the reason is named | Not tried | Works | Works |
 | A website instead of an app on iPhones and Android phones | Not tried | | Works |
 | Results, map, one file for the team | Not tried | Works | Works |
 | Set times | Not tried | Works | Works |

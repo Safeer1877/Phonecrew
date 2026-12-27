@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"slices"
 	"strings"
@@ -40,7 +41,12 @@ func checkCalled(flow string) *Check {
 }
 
 func (h *tester) start(ctx context.Context) error {
-	return h.do(ctx, "Open the app", func(func(x, y float64)) error { return h.open(ctx, false) })
+	return h.do(ctx, "Open the app", func(func(x, y float64)) error {
+		if err := h.open(ctx, false); err != nil {
+			return err
+		}
+		return h.healthy(ctx)
+	})
 }
 
 // healthy makes sure that the app is still running, and that a website has not
@@ -143,6 +149,50 @@ func matching(things []device.Element, w words) *device.Element {
 	return nil
 }
 
+// cookieButton is the way out of a notice about cookies, the one that allows the
+// least if there is a choice. It is nil when there is no such notice.
+func cookieButton(things []device.Element) *device.Element {
+	if !slices.ContainsFunc(things, func(e device.Element) bool { return onScreen(e.Frame) && cookieWords.in(e.Label) }) {
+		return nil
+	}
+	if no := matching(things, noThanks); no != nil {
+		return no
+	}
+	return matching(things, allRight)
+}
+
+// loading tells whether a screen only says that there will be more.
+func loading(things []device.Element) bool {
+	if slices.ContainsFunc(things, func(e device.Element) bool {
+		return onScreen(e.Frame) && (strings.Contains(e.Type, "ActivityIndicator") || strings.Contains(e.Type, "ProgressBar"))
+	}) {
+		return true
+	}
+	texts := readable(things)
+	return len(texts) <= 4 && slices.ContainsFunc(texts, func(e device.Element) bool { return loadingWords.in(e.Label) })
+}
+
+// onward is the button that leads through an introduction, or nil. On a screen
+// with more on it, "Next" could mean anything.
+func onward(things []device.Element) *device.Element {
+	if slices.ContainsFunc(things, isField) {
+		return nil
+	}
+	if skip := matching(things, skipWords); skip != nil {
+		return skip
+	}
+	buttons := 0
+	for _, e := range things {
+		if pressable(e) && strings.TrimSpace(e.Label) != "" {
+			buttons++
+		}
+	}
+	if buttons > 2 {
+		return nil
+	}
+	return matching(things, nextWords)
+}
+
 func (h *tester) signIn(ctx context.Context) error {
 	if err := h.start(ctx); err != nil {
 		return err
@@ -151,41 +201,68 @@ func (h *tester) signIn(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if !in {
-		h.f.say(h.p, "was signed in already")
+	what := "Is signed in"
+	if !in { // the picture shows which of the two it is
+		what = "Was signed in already, or asks for no login"
 	}
-	return h.do(ctx, "Is signed in", func(func(x, y float64)) error { return h.healthy(ctx) })
+	return h.do(ctx, what, func(func(x, y float64)) error { return h.healthy(ctx) })
 }
 
 // enter signs in, and tells whether that was needed.
 func (h *tester) enter(ctx context.Context) (needed bool, err error) {
 	var user, password, door *device.Element
-	settled, before, empty := 0, "", true
-	_, err = h.wait(ctx, 25*time.Second, func(t []device.Element) bool {
-		empty = len(readable(t)) == 0
-		user, password = loginFields(t)
-		door = matching(t, enterWords)
-		if password != nil || door != nil || user != nil && matching(t, submitWords) != nil {
-			return true
-		}
-		user = nil // a field for something else
-		// No sign-in to be seen, but it may still be loading.
-		now := key(t)
-		if now == before && !empty {
-			settled++
-		} else {
-			settled = 0
-		}
-		before = now
-		return settled >= 12
-	})
-	if err != nil {
+	var intro *device.Element
+	empty, waits := true, false
+	look := func() error {
+		settled, before := 0, ""
+		_, err := h.wait(ctx, 25*time.Second, func(t []device.Element) bool {
+			empty, waits, intro = len(readable(t)) == 0, loading(t), nil
+			user, password = loginFields(t)
+			door = matching(t, enterWords)
+			if password != nil || door != nil || user != nil && matching(t, submitWords) != nil {
+				return true
+			}
+			user = nil // a field for something else
+			// No sign-in to be seen, but it may still be loading.
+			now := key(t)
+			if now == before && !empty && !waits {
+				settled++
+			} else {
+				settled = 0
+			}
+			before = now
+			if settled >= 3 {
+				intro = onward(t)
+			}
+			return settled >= 12 || intro != nil
+		})
+		return err
+	}
+	if err := look(); err != nil {
 		return false, err
+	}
+	for pages := 0; intro != nil && pages < 8; pages++ {
+		e := intro
+		if err := h.do(ctx, "Tap “"+cut(e.Label, 40)+"”", func(spot func(x, y float64)) error {
+			spot(e.Frame.X+e.Frame.W/2, e.Frame.Y+e.Frame.H/2)
+			if err := h.pressOn(ctx, e); err != nil {
+				return err
+			}
+			return pause(ctx, 500*time.Millisecond)
+		}); err != nil {
+			return false, err
+		}
+		if err := look(); err != nil {
+			return false, err
+		}
 	}
 	if user == nil && password == nil {
 		if door == nil {
 			if empty {
 				return false, errors.New("nothing readable came up")
+			}
+			if waits {
+				return false, errors.New("the app was still loading after 25 seconds")
 			}
 			return false, nil
 		}
@@ -274,6 +351,12 @@ func (h *tester) enter(ctx context.Context) (needed bool, err error) {
 				}
 			}
 			return h.refused(ctx, still)
+		})
+	}
+	if things, err := h.things(ctx); err == nil && slices.ContainsFunc(things, isField) &&
+		slices.ContainsFunc(readable(things), func(e device.Element) bool { return codeWords.in(e.Label) }) {
+		return true, h.do(ctx, "Check the login", func(func(x, y float64)) error {
+			return errors.New("the app wants a code from a message or another app, which Phonecrew can't get. Use a test account without one, or type it by hand once: the phone stays signed in")
 		})
 	}
 	return true, nil
@@ -412,7 +495,7 @@ func (h *tester) stillIn(ctx context.Context) error {
 		shown, err := h.wait(ctx, 30*time.Second, func(t []device.Element) bool {
 			_, password := loginFields(t)
 			asks = password != nil
-			return asks || len(readable(t)) > 0 && time.Since(began) > 6*time.Second
+			return asks || len(readable(t)) > 0 && !loading(t) && time.Since(began) > 6*time.Second
 		})
 		switch {
 		case err != nil:
@@ -461,6 +544,8 @@ func (h *tester) explore(ctx context.Context) error {
 		return err
 	}
 	pressed, screens := map[string]bool{}, map[string]int{}
+	seen := atlas{leads: map[passage]string{}, used: map[passage]int{}, left: map[string]bool{}}
+	var last *passage
 	origin := h.where(ctx)
 	restarts, barren := 0, 0
 	for began := time.Now(); len(pressed) < walkSteps && time.Since(began) < walkMinutes; {
@@ -469,13 +554,24 @@ func (h *tester) explore(ctx context.Context) error {
 			return err
 		}
 		here := key(now)
+		if last != nil {
+			seen.leads[*last] = here
+			last = nil
+		}
 		next := h.next(now, pressed)
 		if h.where(ctx) != origin {
 			next = nil // it left the app's own site
 		}
-		if next != nil && screens[here] < fromScreen {
+		fresh := next != nil && screens[here] < fromScreen
+		seen.left[here] = fresh
+		if fresh {
 			screens[here]++
 			pressed[plainWords(next.Label)] = true
+		} else {
+			next = seen.toward(here, now)
+		}
+		if next != nil {
+			last = &passage{here, plainWords(next.Label)}
 			barren = 0
 			if err := h.do(ctx, "Tap “"+cut(strings.TrimSpace(next.Label), 40)+"”", func(spot func(x, y float64)) error {
 				spot(next.Frame.X+next.Frame.W/2, next.Frame.Y+next.Frame.H/2)
@@ -504,7 +600,8 @@ func (h *tester) explore(ctx context.Context) error {
 				continue
 			}
 		}
-		if restarts++; restarts > 2 {
+		restarts++
+		if known := slices.Contains(slices.Collect(maps.Values(seen.left)), true); restarts > 2 || restarts > 1 && !known {
 			break
 		}
 		barren = 0
@@ -517,6 +614,61 @@ func (h *tester) explore(ctx context.Context) error {
 	}
 	h.f.say(h.p, "walked through %d different screens", len(screens))
 	return h.healthy(ctx)
+}
+
+// A passage is a button on a screen.
+type passage struct{ screen, button string }
+
+// atlas is what a walk has learned about an app: where its buttons lead, and which
+// screens still have something new.
+type atlas struct {
+	leads map[passage]string
+	used  map[passage]int // to get somewhere again
+	left  map[string]bool
+}
+
+// toward is the button here that begins the shortest known way to a screen with
+// something new on it, or nil. Many apps have no other way back than their own
+// buttons.
+func (a atlas) toward(here string, now []device.Element) *device.Element {
+	buttons := map[string]*device.Element{}
+	for i, e := range now {
+		if name := plainWords(e.Label); pressable(e) && buttons[name] == nil {
+			buttons[name] = &now[i]
+		}
+	}
+	// A button that was not pressed on this screen most likely leads where the
+	// one of the same name on another screen does.
+	for w, to := range a.leads {
+		w.screen = here
+		if _, known := a.leads[w]; !known && buttons[w.button] != nil {
+			a.leads[w] = to
+		}
+	}
+	type stop struct {
+		screen string
+		first  string // the button to press here
+	}
+	var todo []stop
+	been := map[string]bool{here: true}
+	visit := func(from, first string) {
+		for w, to := range a.leads {
+			if w.screen == from && !been[to] && (from != here || buttons[w.button] != nil && a.used[w] < 3) {
+				been[to] = true
+				todo = append(todo, stop{to, cmp.Or(first, w.button)})
+			}
+		}
+	}
+	visit(here, "")
+	for i := 0; i < len(todo); i++ {
+		if at := todo[i]; a.left[at.screen] {
+			a.used[passage{here, at.first}]++
+			return buttons[at.first]
+		} else {
+			visit(at.screen, at.first)
+		}
+	}
+	return nil
 }
 
 // next is something to press that was not pressed before: what a page is made of

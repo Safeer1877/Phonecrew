@@ -21,9 +21,9 @@ a restart.
 
 | Laptop | Get Phonecrew |
 | --- | --- |
-| Windows 10 or 11 | [Phonecrew-1.4.0-windows.zip](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.4.0-windows.zip). Take **Phonecrew.exe** out of the zip file and open it. The first time, Windows says that it protected your PC, because Phonecrew is not signed with a paid certificate: press **More info**, then **Run anyway**. |
-| Mac | The [same app](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.4.0.dmg) as on the Mac with the phones. If macOS asks whether it may find devices on your network, allow it. |
-| Linux | [Phonecrew-1.4.0-linux.tar.gz](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.4.0-linux.tar.gz) for Intel and AMD processors. Unpack it, and run `./phonecrew`. It keeps its files in the folder where you run it. |
+| Windows 10 or 11 | [Phonecrew-1.4.1-windows.zip](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.4.1-windows.zip). Take **Phonecrew.exe** out of the zip file and open it. The first time, Windows says that it protected your PC, because Phonecrew is not signed with a paid certificate: press **More info**, then **Run anyway**. |
+| Mac | The [same app](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.4.1.dmg) as on the Mac with the phones. If macOS asks whether it may find devices on your network, allow it. |
+| Linux | [Phonecrew-1.4.1-linux.tar.gz](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.4.1-linux.tar.gz) for Intel and AMD processors. Unpack it, and run `./phonecrew`. It keeps its files in the folder where you run it. |
 
 ## What to expect
 

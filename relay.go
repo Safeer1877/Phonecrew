@@ -14,6 +14,9 @@ import (
 	"time"
 )
 
+// unreachable begins the answer to a phone when the backend gave none.
+const unreachable = "Phonecrew could not reach the backend: "
+
 // Relay gives every phone its own local port. Whatever arrives on that port is
 // passed to the backend marked with that phone's IP.
 type Relay struct {
@@ -118,7 +121,7 @@ func relayHandler(c *Config, p *Phone, count *atomic.Int64, n *network) http.Han
 			return nil
 		},
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
-			http.Error(w, "phonecrew relay could not reach the backend: "+err.Error(), http.StatusBadGateway)
+			http.Error(w, unreachable+err.Error(), http.StatusBadGateway)
 		},
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {

@@ -33,6 +33,7 @@ type Live struct {
 	stories map[string][]*step   // what was done on a phone since the app or a link was opened, for phones that have to catch up
 	readAt  map[string]time.Time // when a phone's screen was last read
 	scripts map[string]bool      // phones that are playing a script
+	tabs    map[string]*tab      // of the browser phones that are connected
 	answers map[string]string    // to questions that phones asked, see dialogs.go
 	looks   chan struct{}
 	work    sync.WaitGroup // what crews do in the background
@@ -45,7 +46,7 @@ var libraries = func(run string) []device.Backend {
 }
 
 func newLive(s *Server) *Live {
-	l := &Live{s: s, crews: map[string]*crew{}, stories: map[string][]*step{}, looks: slots(quick), readAt: map[string]time.Time{}, answers: map[string]string{}, scripts: map[string]bool{}}
+	l := &Live{s: s, crews: map[string]*crew{}, stories: map[string][]*step{}, looks: slots(quick), readAt: map[string]time.Time{}, answers: map[string]string{}, scripts: map[string]bool{}, tabs: map[string]*tab{}}
 	l.capture = s.capture
 	run := filepath.Join(filepath.Dir(s.file), ".phonecrew", "run")
 	var backends []device.Backend
@@ -128,9 +129,22 @@ func (l *Live) typeLogin(ctx context.Context, phone, field string) error {
 	return enter(ctx, phone, original(sess))
 }
 
-// forget closes the connections to phones that are being switched off.
+// forget closes the connections to phones that are being switched off, or that
+// closed by themselves. Those that copy another phone go on once they are back.
 func (l *Live) forget(phones []*Phone) {
 	for _, p := range phones {
+		l.mu.Lock()
+		crews := slices.Collect(maps.Values(l.crews))
+		l.mu.Unlock()
+		for _, c := range crews {
+			c.mu.Lock()
+			for _, f := range c.followers {
+				if f.name == p.Name {
+					f.reconnect()
+				}
+			}
+			c.mu.Unlock()
+		}
 		l.follow(p.Name, nil)
 		l.used(p.Name)
 		l.hub.Shutdown(l.s.base, p.Name) // see fleetBackend.Shutdown
@@ -268,9 +282,37 @@ func (b fleetBackend) Open(ctx context.Context, name string) (device.Session, er
 			return nil, err
 		}
 		b.s.lookSoon() // it may just have woken up
+		if t := tabIn(sess); t != nil {
+			b.s.live.watchTab(p, t)
+		}
 		return &phoneSession{sess, b.info(p), b.s.live, done}, nil
 	}
 	return nil, device.ErrNotFound
+}
+
+// watchTab lets go of a browser phone as soon as its browser is gone, so that the
+// next one is not taken for it.
+func (l *Live) watchTab(p *Phone, t *tab) {
+	l.mu.Lock()
+	l.tabs[p.Name] = t
+	l.mu.Unlock()
+	go func() {
+		select {
+		case <-l.s.base.Done():
+			return
+		case <-t.ended:
+		}
+		l.mu.Lock()
+		mine := l.tabs[p.Name] == t
+		if mine {
+			delete(l.tabs, p.Name)
+		}
+		l.mu.Unlock()
+		if mine {
+			l.forget([]*Phone{p})
+			l.s.refresh()
+		}
+	}()
 }
 
 // Shutdown is how the library lets go of a phone. The phone itself is switched
