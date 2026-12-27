@@ -43,10 +43,13 @@
 
 <br>
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/follow-dark.gif">
-  <img src="docs/images/follow-light.gif" alt="Demo: three guards are chosen, and one of them is used by hand. The other two sign in with their own logins, clock in and open the same shift">
-</picture>
+<p align="center">
+  <a href="https://phonecrew.vercel.app/films/demo.mp4"><img src="docs/images/demo.webp" alt="Demo film: one swipe moves 12 phones, each with its own account of a made-up photo app. Five of them are chosen, and one post goes out on all five. Then there are 30 phones, which swipe together, and at the end 42"></a><br>
+  <sub><b><a href="https://phonecrew.vercel.app/films/demo.mp4">Watch it in full quality</a></b> (45 seconds, with click sounds)<br>
+  Phonecrew 1.5.0 with browser phones on one cloud computer. It was filmed in slow motion and waiting was cut,<br>
+  so it doesn't show the real speed. Phones glide to new places only in the film, and some small labels are hidden.<br>
+  The photo app and its accounts are made up.</sub>
+</p>
 
 > [!NOTE]
 > **What was tried on real computers so far:** iPhones and browser phones on a Mac. Everything else
@@ -136,13 +139,18 @@ addresses. [Prepare your app](docs/your-app.md) explains both.
 
 ## See it work
 
-These films show the real Phonecrew page with a made-up staff app on 12 browser phones,
+The films below show the real Phonecrew page with a made-up staff app on 12 browser phones,
 on a cloud computer. Only the pointer and the line of text below were added, and waiting
 was cut. They don't show how fast iPhones or Android phones are.
 
 ### One phone moves them all
 
-That is the film at the top. Drag over the phones you want, then use one of them. The
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/follow-dark.gif">
+  <img src="docs/images/follow-light.gif" alt="Demo: three guards are chosen, and one of them is used by hand. The other two sign in with their own logins, clock in and open the same shift">
+</picture>
+
+Drag over the phones you want, then use one of them. The
 others look for the same button on their own screens, wait for it, and scroll to the
 same place. Browser phones ask the page itself, so they are at the same spot a moment
 later. A phone that can't keep up, for example because something popped up on it, turns red and says
@@ -255,7 +263,7 @@ The AI never sees the passwords. It can switch phones off, but not delete them.
 | --- | --- | --- |
 | **Install on a Mac** | ✅&nbsp;Works | Installed and opened on a 2021 MacBook Pro. |
 | **iPhones** | ✅&nbsp;Works | Five run together on that Mac, each new one ready in 18 seconds. With all five in use at the same moment, the picture follows a finger in 79 ms, at 45 pictures a second. That took 64% of the processor, and 53% of the memory stayed free. Measured with version 1.0.2. |
-| **Browser phones** | ✅&nbsp;Works | 30 at the same time on a cloud computer with 4 cores and 16 GB of memory: started in 21 seconds, all signed in within 5 seconds after that. 10 ran together on the MacBook Pro, with 53% of its memory free. |
+| **Browser phones** | ✅&nbsp;Works | 30 at the same time on a cloud computer with 4 cores and 16 GB of memory: started in 21 seconds, all signed in within 5 seconds after that. For the film at the top, 42 were on at once on a computer of that size, which says nothing about their speed. 10 ran together on the MacBook Pro, with 53% of its memory free. |
 | **One phone moves them all** | 🟡&nbsp;Partly | Browser phones: 11 of five different roles followed a twelfth through a made-up staff app, and were with it a third of a second after most taps, on a cloud computer with 4 cores. Not confirmed on real iPhones since it was rebuilt in version 1.1.0. |
 | **Checks, recording, results, map** | 🟡&nbsp;Partly | Work on 12 browser phones with that app. Not tried on real iPhones or Android phones yet. |
 | **Staying signed in** | 🟡&nbsp;Partly | Browser phones: 30 were still signed in after being switched off and on. iPhones and Android phones keep their storage too, but this is not confirmed on a Mac yet. |
