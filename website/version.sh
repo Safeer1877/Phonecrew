@@ -1,11 +1,11 @@
 #!/bin/bash
-# Gives the website the version that is in main.go: on the page, and in the
+# Gives the website the version that is in app/main.go: on the page, and in the
 # download addresses. With --check it changes nothing, and fails if they differ.
 set -euo pipefail
 cd "$(dirname "$0")"
 
-version="$(sed -nE 's/^(const|var)? *version *= "(.*)"$/\2/p' ../main.go)"
-[ -n "$version" ] || { echo "main.go has no version" >&2; exit 1; }
+version="$(sed -nE 's/^(const|var)? *version *= "(.*)"$/\2/p' ../app/main.go)"
+[ -n "$version" ] || { echo "app/main.go has no version" >&2; exit 1; }
 page="$(sed -E "s/Phonecrew-[0-9]+\.[0-9]+\.[0-9]+/Phonecrew-$version/g; s/(class=\"version\">|\"softwareVersion\": \")[0-9.]+/\1$version/" index.html)"
 
 if [ "${1:-}" = --check ]; then

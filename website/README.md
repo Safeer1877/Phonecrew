@@ -36,7 +36,7 @@ a domain of its own, replace `phonecrew.vercel.app` in all four.
 ## With a new version of Phonecrew
 
 1. Put the files on the `downloads` branch.
-2. Run `./version.sh`. It takes the version from `main.go` and puts it on the page and into the
+2. Run `./version.sh`. It takes the version from `app/main.go` and puts it on the page and into the
    download addresses. `./version.sh --check` only looks whether they fit.
 3. Check the sizes under the downloads.
 

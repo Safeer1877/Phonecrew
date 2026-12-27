@@ -1,10 +1,15 @@
 /phonecrew
+/phonecrew.exe
 /dist/
-/*.syso
+/app/app
+/app/app.exe
+/app/dist/
+/app/*.syso
 /e2e/build/
 .phonecrew/
 # Your own fleet file and logins stay on your computer.
-/fleet.yaml
-/accounts*.csv
+fleet.yaml
+!/demo/fleet.yaml
+accounts*.csv
 .env
 .DS_Store

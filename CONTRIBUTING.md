@@ -36,10 +36,10 @@ One pull request for one change is easiest to read.
 ### Build and start it
 
 You need Git and [Go](https://go.dev/dl/) 1.27.1 or newer, and a browser such as Google Chrome. There is no
-build step for the page: its files are plain JavaScript and CSS in `web`, and Go puts them into the program.
+build step for the page: its files are plain JavaScript and CSS in `app/web`, and Go puts them into the program.
 
 ```sh
-go build -o phonecrew .
+go build -o phonecrew ./app
 ./phonecrew page
 ```
 
@@ -75,7 +75,7 @@ go test -race -timeout 20m ./...   # takes up to ten minutes
 
 `-race` needs a C compiler, such as gcc. Without one, leave it out: GitHub runs it for you.
 
-While you work, `go test -run NameOfTheTest .` runs only the tests that you need. The tests use small
+While you work, `go test -run NameOfTheTest ./app` runs only the tests that you need. The tests use small
 stand-ins for Apple's and Google's tools, so they need no phones. Those with real browser phones run
 only where a browser is installed. GitHub runs the same checks on every pull request.
 
@@ -87,15 +87,15 @@ say that too: that is fine, as long as it is known. `e2e/check.sh iphone`, `emul
 
 | Place | What is there |
 | --- | --- |
-| `*.go` | The program. `main.go` has the commands, `server.go` answers the page, `fleet.go` starts and stops phones. |
-| `ios.go`, `android.go`, `emulator.go`, `webphone.go` | One kind of phone each |
-| `crew.go`, `follower.go` | One phone moves the others |
-| `checks.go`, `play.go`, `player.go`, `runs.go` | Checks, scripts and their results |
-| `computers.go`, `helpers.go`, `lend.go`, `door.go` | Several computers |
-| `web` | The page |
-| `testdata/bin` | The stand-ins for Apple's and Google's tools |
+| `app` | The program. `main.go` has the commands, `server.go` answers the page, `fleet.go` starts and stops phones. |
+| `app/ios.go`, `android.go`, `emulator.go`, `webphone.go` | One kind of phone each |
+| `app/crew.go`, `follower.go` | One phone moves the others |
+| `app/checks.go`, `play.go`, `player.go`, `runs.go` | Checks, scripts and their results |
+| `app/computers.go`, `helpers.go`, `lend.go`, `door.go` | Several computers |
+| `app/web` | The page |
+| `app/testdata/bin` | The stand-ins for Apple's and Google's tools |
 | `e2e`, `demo` | The tests on real phones, and the example team and the films |
-| `docs`, `website` | The guides, and [phonecrew.vercel.app](https://phonecrew.vercel.app) with a [guide of its own](website/README.md) |
+| `docs`, `website` | The guides with an example of the setup file, and [phonecrew.vercel.app](https://phonecrew.vercel.app) with a [guide of its own](website/README.md) |
 | `release` | Makes the downloads |
 
 ### What fits here

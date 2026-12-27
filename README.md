@@ -399,7 +399,7 @@ an AI that you connect sees what is on the screens.
 | [Let an AI use the phones](docs/ai.md) | Claude, Codex and ChatGPT, and what an AI can do |
 | [Phonecrew on several computers](docs/computers.md) | Join PCs, Macs and servers, or control them from a laptop |
 | [Phonecrew in Terminal](docs/terminal.md) | Every command, and what scripts can use |
-| [All settings](fleet.example.yaml) | The setup file, with an explanation of each line |
+| [All settings](docs/examples/fleet.example.yaml) | The setup file, with an explanation of each line |
 | [Android containers](docs/android-containers.md) | Android phones without Google services |
 
 ## Help, ideas and contributing

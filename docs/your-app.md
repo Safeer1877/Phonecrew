@@ -53,7 +53,7 @@ cookies so logins keep working. It can't change full addresses written inside
 your backend's replies: an app that follows those leaves the relay.
 
 **2. Your test backend must trust the header.** Accept it only together with a
-secret, such as the `X-Relay-Key` header in the [example file](../fleet.example.yaml).
+secret, such as the `X-Relay-Key` header in the [example file](examples/fleet.example.yaml).
 **Never turn this on in production:** it lets the caller choose their own IP.
 
 **Real public IPs** are needed only when something you don't control checks the

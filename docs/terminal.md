@@ -29,7 +29,7 @@ phonecrew down                        # switch off
 ```
 
 The page and Terminal share one file, `fleet.yaml`.
-[`fleet.example.yaml`](../fleet.example.yaml) shows what more it can do. Scripts are
+[`fleet.example.yaml`](examples/fleet.example.yaml) shows what more it can do. Scripts are
 [Maestro](https://docs.maestro.dev) files and can use `${USERNAME}`,
 `${PASSWORD}`, `${ROLE}`, `${GROUP}`, `${PHONE}`, `${PHONE_INDEX}`, `${PHONE_IP}`,
 `${APP_ID}`, `${BACKEND_URL}`, and anything under a group's `env`.
