@@ -1,21 +1,21 @@
 <img src="logo.png" width="72" alt="The Phonecrew logo">
 
-# Download Phonecrew 1.5.0
+# Download Phonecrew 1.5.2
 
 | For | File | You need |
 | --- | --- | --- |
-| **Windows** | **[Phonecrew-1.5.0-windows.zip](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.5.0-windows.zip)** (41 MB) | Windows 10 or 11, Intel or AMD |
-| **Mac** | **[Phonecrew-1.5.0.dmg](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.5.0.dmg)** (83 MB) | Apple silicon (M1 or newer) and macOS 15 or newer |
-| **Linux** | **[Phonecrew-1.5.0-linux.tar.gz](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.5.0-linux.tar.gz)** (41 MB) | An Intel or AMD processor |
-| **Linux on ARM** | **[Phonecrew-1.5.0-linux-arm64.tar.gz](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.5.0-linux-arm64.tar.gz)** (40 MB) | An ARM processor. Browser phones only |
+| **Windows** | **[Phonecrew-1.5.2-windows.zip](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.5.2-windows.zip)** (41 MB) | Windows 10 or 11, Intel or AMD |
+| **Mac** | **[Phonecrew-1.5.2.dmg](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.5.2.dmg)** (83 MB) | Apple silicon (M1 or newer) and macOS 15 or newer |
+| **Linux** | **[Phonecrew-1.5.2-linux.tar.gz](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.5.2-linux.tar.gz)** (41 MB) | An Intel or AMD processor |
+| **Linux on ARM** | **[Phonecrew-1.5.2-linux-arm64.tar.gz](https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.5.2-linux-arm64.tar.gz)** (40 MB) | An ARM processor. Browser phones only |
 
 Windows and Linux run Android phones and browser phones themselves. iPhones need a
 Mac, because Apple allows them only there. You can
 [join several computers](https://github.com/Safeer1877/Phonecrew/blob/main/docs/computers.md)
 and use all their phones on one page.
 
-**Not tried yet:** a real Windows computer, version 1.5.0 on a Mac, and two real
-computers over a network. So far 1.5.0 was tested on Linux in the cloud, and the
+**Not tried yet:** a real Windows computer, version 1.5.2 on a Mac, and two real
+computers over a network. So far 1.5.2 was tested on Linux in the cloud, and the
 Windows program in a stand-in for Windows, without phones.
 [What is proven](https://github.com/Safeer1877/Phonecrew/blob/main/docs/proven.md)
 says it for every feature.
@@ -49,9 +49,9 @@ file's name in PowerShell on Windows. It should show:
 
 | File | SHA-256 |
 | --- | --- |
-| Phonecrew-1.5.0-linux-arm64.tar.gz | `fdd8605e4b21d96392526b2b8044f1d6bd14ee7634bd14cb94d81ddac063b8fa` |
-| Phonecrew-1.5.0-linux.tar.gz | `8161c23a4e308e5c3f3ce8ade6cb150f54855c5dbb65fdf7abf5c0345bf0480f` |
-| Phonecrew-1.5.0-windows.zip | `2bef872a28727aa5ebf3e0251715d8225fe85e663709b77280b80908c44c3d83` |
-| Phonecrew-1.5.0.dmg | `f25305ef93f2be461043f93a6fe0192c3246ebb1700b82af002b08a406c025cd` |
+| Phonecrew-1.5.2-linux-arm64.tar.gz | `a5b2064f930c65d80c3b092760a603473bfeb8c22e1e5e73b0c673423c99e841` |
+| Phonecrew-1.5.2-linux.tar.gz | `071af6c53d44307bb914363c0f334bc3e38a55179f80d88b62a03d98ef87b707` |
+| Phonecrew-1.5.2-windows.zip | `f4c65f25c3578a5db797f51fa15f8f357363a92688301290af6bbbe1a2a2aefa` |
+| Phonecrew-1.5.2.dmg | `9d76d823684f09b27f64c1d30c9138c5834b62d7568ec0f3f6324b63e7486b10` |
 
 The code is in the [main branch](https://github.com/Safeer1877/Phonecrew).
