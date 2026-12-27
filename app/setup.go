@@ -123,7 +123,7 @@ func scriptPath(name string) string {
 // apply puts the page's settings into a fleet file.
 func (s Settings) apply(raw *Config) error {
 	setDefault(&raw.Fleet, defaultFleet)
-	raw.Backend = strings.TrimSpace(s.Backend)
+	raw.Backend = fullAddress(s.Backend)
 	raw.IOS.Device = strings.TrimSpace(s.Device)
 	raw.Android.AVD, raw.Android.OwnIDs = strings.TrimSpace(s.AVD), s.OwnIDs
 	raw.Android.SleepAfterMinutes, raw.Android.Fresh = &s.Sleep, s.Fresh
@@ -139,7 +139,7 @@ func (s Settings) apply(raw *Config) error {
 		if _, twice := raw.Apps[a.Name]; twice {
 			return fmt.Errorf("two apps are called %s", a.Name)
 		}
-		app := App{Web: strings.TrimSpace(a.Web)}
+		app := App{Web: fullAddress(a.Web)}
 		if a.IOSID != "" || a.IOSPath != "" {
 			app.IOS = &Build{ID: a.IOSID, Path: a.IOSPath}
 		}

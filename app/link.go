@@ -42,6 +42,15 @@ func fullLink(typed string) (string, error) {
 	return "", fmt.Errorf("%q is not a link. Write an address such as example.com, or an app link such as myapp://home", link)
 }
 
+// fullAddress completes the address of a website or backend. What can't be one
+// stays as it was typed, for the check of the whole setup to explain.
+func fullAddress(typed string) string {
+	if link, err := fullLink(typed); err == nil {
+		return link
+	}
+	return strings.TrimSpace(typed)
+}
+
 // errNoAppFor explains why a phone could not open a link.
 func errNoAppFor(link string) error {
 	if strings.HasPrefix(link, "http://") || strings.HasPrefix(link, "https://") {
