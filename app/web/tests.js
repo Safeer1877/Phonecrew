@@ -64,7 +64,7 @@ export function testsPage() {
     h('div', {}, part)));
   watch();
 }
-const shapeOfList = () => JSON.stringify([state.scripts, state.times, state.by_itself, state.phones.map(p => [p.name, isOn(p)]), state.checks]);
+const shapeOfList = () => JSON.stringify([state.scripts, state.routines, state.times, state.by_itself, state.phones.map(p => [p.name, p.login, isOn(p)]), state.checks]);
 
 // updateTests draws the page again when something on it has changed, but never
 // under the hands of someone who is typing.

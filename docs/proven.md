@@ -1,6 +1,6 @@
 # What is proven, feature by feature
 
-This list says how each part of Phonecrew 1.5.1 was tried. "Works" in one column says
+This list says how each part of Phonecrew 1.5.2 was tried. "Works" in one column says
 nothing about the others.
 
 - **On a real Mac:** by its user, on a 2021 MacBook Pro with 32 GB of memory, with
