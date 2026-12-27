@@ -496,7 +496,11 @@ func (f *Fleet) Status(ctx context.Context, phones []*Phone) error {
 		if err != nil {
 			state = State(err.Error())
 		}
-		f.say(p, "%-8s %-15s %-22s %s", p.Platform, p.IP, p.BackendURL(), state)
+		where := ""
+		if !f.others.none() {
+			where = ", " + f.others.nameOf(f.home(p))
+		}
+		f.say(p, "%-8s %-15s %-22s %s%s", p.Platform, p.IP, p.BackendURL(), state, where)
 	}
 	return ctx.Err()
 }

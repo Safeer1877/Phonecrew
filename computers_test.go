@@ -2,9 +2,11 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -370,4 +372,35 @@ func (n *notes) all() []string {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	return slices.Clone(n.lines)
+}
+
+// A computer whose door is another one since a restart is found there.
+func TestSearch(t *testing.T) {
+	late := &net.OpError{Op: "dial", Err: os.ErrDeadlineExceeded}
+	for _, c := range []struct {
+		name  string
+		at    string           // where it is
+		wrong map[string]error // what others say, errStranger if not named
+		asks  int
+	}{
+		{"where it was", "10.0.0.1:8702", nil, 1},
+		{"at its second address", "10.0.0.2:8702", nil, 2},
+		{"at another door", "10.0.0.1:8703", nil, 4},
+		{"asleep", "", map[string]error{"10.0.0.1": late, "10.0.0.2": late}, 2},
+		{"behind a firewall", "", map[string]error{"10.0.0.1:8701": late, "10.0.0.2": late}, 3},
+		{"not there", "", nil, 16},
+	} {
+		asks := 0
+		err := search([]string{"10.0.0.1:8702", "10.0.0.2:8702"}, func(place string) error {
+			asks++
+			host, _, _ := net.SplitHostPort(place)
+			if place == c.at {
+				return nil
+			}
+			return cmp.Or(c.wrong[place], c.wrong[host], errStranger)
+		})
+		if (err == nil) != (c.at != "") || asks != c.asks {
+			t.Errorf("%s: %v after %d questions", c.name, err, asks)
+		}
+	}
 }

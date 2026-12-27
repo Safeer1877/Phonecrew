@@ -182,10 +182,10 @@ function resize(group, was, count) {
 }
 
 function tile(p) {
-  const t = { img: h('img', { alt: '', hidden: true, draggable: false }), face: h('span', { className: 'face' }), signs: h('span', { className: 'signs' }), name: h('b', {}, p.name), about: h('small', {}), note: h('small', {}) };
+  const t = { img: h('img', { alt: '', hidden: true, draggable: false }), face: h('span', { className: 'face' }), signs: h('span', { className: 'signs' }), name: h('b', {}, p.name), about: h('small', {}), where: h('small', {}), note: h('small', {}) };
   t.screen = h('button', { type: 'button', className: 'screen', onclick: e => press(e, p.name) }, h('span', { className: 'glass' }, t.img, t.face, t.signs));
   t.tick = h('button', { type: 'button', className: 'tick', role: 'checkbox', 'aria-label': 'Choose ' + p.name, title: 'Choose', onclick: () => toggle(p.name) }, icon('tick'));
-  t.root = h('div', { className: 'phone', 'data-name': p.name }, t.screen, t.tick, h('div', { className: 'cap', title: [p.name, p.login, p.ip, p.computer && 'on ' + p.computer].filter(Boolean).join('\n') }, t.name, t.about, t.note));
+  t.root = h('div', { className: 'phone', 'data-name': p.name }, t.screen, t.tick, h('div', { className: 'cap', title: [p.name, p.login, p.ip, p.computer && 'on ' + p.computer].filter(Boolean).join('\n') }, t.name, t.about, t.where, t.note));
   tiles.set(p.name, t);
   return t.root;
 }
@@ -234,8 +234,10 @@ export function updatePhones(go) {
     const signs = [p.recorded && ['rec', 'Recording'], p.network !== 'normal' && ['', p.network === 'slow' ? 'Slow network' : 'No network']].filter(Boolean);
     if (t.signed !== signs.join()) { t.signed = signs.join(); t.signs.replaceChildren(...signs.map(([c, text]) => h('span', { className: c }, text))); }
     t.name.hidden = !style('name');
-    t.about.textContent = [style('login') && p.login, style('role') && p.role, (style('ip') || style('login') && !p.login) && p.ip, several() && style('computer') && p.computer].filter(Boolean).join(', ');
+    t.about.textContent = [style('login') && p.login, style('role') && p.role, (style('ip') || style('login') && !p.login) && p.ip].filter(Boolean).join(', ');
     t.about.hidden = !t.about.textContent;
+    t.where.textContent = several() && style('computer') ? p.computer || state.computers[0].name : '';
+    t.where.hidden = !t.where.textContent;
     t.note.textContent = why ?? '';
     t.note.className = why ? 'why' : '';
     t.note.title = why ?? '';

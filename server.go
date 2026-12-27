@@ -179,6 +179,35 @@ func (s *Server) meet() {
 	go s.lent.watch(s.base)
 }
 
+// comesLimit is how long a command in the terminal waits for the other computers.
+var comesLimit = 12 * time.Second
+
+// reach does the same for a command in the terminal, and waits until the computers
+// that run phones for this one are there.
+func (s *Server) reach(ctx context.Context) {
+	if len(s.bonds.with(forUsing))+len(s.door.guestsFor(forLending)) == 0 {
+		return
+	}
+	s.door.begin()
+	s.joined()
+	s.bonds.begin()
+	var missing []string
+	for until := time.Now().Add(comesLimit); ; {
+		missing = nil
+		for _, h := range s.others.list() {
+			if !h.usable() {
+				missing = append(missing, h.label)
+			}
+		}
+		if len(missing) == 0 || time.Now().After(until) || pause(ctx, 100*time.Millisecond) != nil {
+			break
+		}
+	}
+	for _, name := range missing {
+		s.log.add(name + " can't be reached. Is it on and awake, with Phonecrew open?")
+	}
+}
+
 // loadKey reads the key that protects the page, or makes one the first time.
 func loadKey(path string) (string, error) {
 	data, err := os.ReadFile(path)
@@ -341,10 +370,18 @@ func (s *Server) handler() http.Handler {
 	post(mux, "/api/here/leave", func(ctx context.Context, _ struct{}) (any, error) { return nil, s.remote.leave(ctx) })
 	post(mux, "/api/here/take", func(ctx context.Context, _ struct{}) (any, error) { return nil, s.remote.take(ctx) })
 	post(mux, "/api/door", func(_ context.Context, in struct{ On bool }) (any, error) { return nil, s.door.set(in.On) })
-	post(mux, "/api/door/code", func(_ context.Context, in struct{ Stop bool }) (any, error) {
+	post(mux, "/api/door/code", func(_ context.Context, in struct {
+		Stop    bool
+		Address string // that others reach this computer by, if it doesn't know it itself
+	}) (any, error) {
 		if in.Stop {
 			s.door.dropCode()
 			return nil, nil
+		}
+		if in.Address != "" {
+			if err := s.door.alsoAt(in.Address); err != nil {
+				return nil, err
+			}
 		}
 		return nil, s.door.newCode()
 	})
@@ -390,6 +427,7 @@ func (s *Server) phones(files fs.FS) http.Handler {
 		reply(w, v, err)
 	})
 	mux.HandleFunc("GET /api/screen/{phone}", s.screens.serve)
+	mux.HandleFunc("GET /api/shot/{phone}", s.shot)
 	mux.HandleFunc("GET /api/floor", s.live.floor)
 	mux.HandleFunc("GET /api/scripts/{name}", func(w http.ResponseWriter, r *http.Request) {
 		v, err := s.readScript(r.PathValue("name"))
@@ -741,6 +779,35 @@ func (s *Server) state() stateReply {
 			Network: s.network.of(p.Name), Place: place, Recorded: taped[p.Name]})
 	}
 	return out
+}
+
+// shot answers with a picture of a phone in full size.
+func (s *Server) shot(w http.ResponseWriter, r *http.Request) {
+	picture, err := s.fullPicture(r.Context(), r.PathValue("phone"))
+	if err != nil {
+		reply(w, nil, err)
+		return
+	}
+	w.Header().Set("Content-Type", "image/png")
+	w.Write(picture)
+}
+
+func (s *Server) fullPicture(ctx context.Context, phone string) ([]byte, error) {
+	f, on := s.phonesIn(On, Asleep)
+	i := slices.IndexFunc(on, func(p *Phone) bool { return p.Name == phone })
+	if i < 0 {
+		return nil, errNotRunning
+	}
+	dir, err := os.MkdirTemp("", "phonecrew")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(dir)
+	file := filepath.Join(dir, "shot.png")
+	if err := f.with(ctx, on[i], func(d Device) error { return d.Screenshot(ctx, on[i], file) }); err != nil {
+		return nil, err
+	}
+	return os.ReadFile(file)
 }
 
 func (s *Server) settings() (Settings, error) {

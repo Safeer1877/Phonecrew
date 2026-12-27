@@ -52,16 +52,16 @@ function machine(c) {
   const on = c.state === 'on', runs = Object.keys(KINDS).filter(k => c.ready?.[k].ok), lacks = Object.keys(KINDS).filter(k => c.ready && !c.ready[k].ok), name = c.id ? c.name : here.far?.name ?? c.name;
   const word = c.state === 'away' ? 'Can\u2019t be reached' : c.state === 'old' ? 'Needs an update' : c.paused ? 'Takes a break' : c.id ? 'Joined' : owner() ? 'This computer' : 'The computer you control';
   return h('section', { className: `card machine ${c.state}${c.problems.length ? ' trouble' : ''}`, 'data-id': c.id, 'aria-label': name },
-    h('header', {}, icon('computers'), h('div', {}, h('h2', {}, name), h('small', {}, [c.system, c.cores && `${c.cores} processor cores`].filter(Boolean).join(', '))), h('span', { className: 'state' }, h('i', {}), word)),
+    h('header', {}, icon('computers'), h('div', {}, h('h2', {}, name), h('small', {}, [c.system, c.cores && `${c.cores} cores`, c.memory_mb && gb(c.memory_mb)].filter(Boolean).join(', '))), h('span', { className: 'state' }, h('i', {}), word)),
     c.problems.map(p => h('p', { className: 'bad' }, icon('warn'), h('span', {}, p))),
     h('dl', {}, meter('phones', 'Phones on'), meter('cpu', 'Processor'), meter('memory', 'Memory free'), meter('disk', 'Disk free')),
     h('p', { className: 'runs soft' }, runs.length ? `Runs ${list(runs.map(k => KINDS[k]))}.` : c.ready ? 'It can\u2019t run phones yet.' : on ? 'Looking at what it can run\u2026' : ''),
     on && lacks.length > 0 && h('details', { id: 'lacks-' + (c.id || 'here'), open: !runs.length }, h('summary', {}, `What it needs for ${list(lacks.map(k => KINDS[k]))}`),
       h('div', { className: 'has' }, lacks.flatMap(k => [h('span', {}, KINDS[k][0].toUpperCase() + KINDS[k].slice(1)), h('div', {}, needs(c.ready[k], here.far || c.id, c.id))]))),
-    c.id && h('div', { className: 'row' }, h('span', { className: 'soft', 'data-n': 'way' }), h('span', { className: 'gap' }),
+    c.id && h('div', { className: 'row' }, h('span', { className: 'soft way', 'data-n': 'way' }), h('span', { className: 'gap' }),
       on && button(c.paused ? 'Go on' : 'Take a break', () => api('computers/pause', { id: c.id, on: !c.paused }), { className: 'small', title: c.paused ? 'It takes new phones again' : 'It takes no new phones. Those that are on stay on.' }),
       owner() && button('Remove', async () => {
-        if (!await ask({ title: `Remove ${c.name}?`, text: 'Its phones are switched off. What is on them stays on its disk until somebody deletes it there. Here, those phones start as new ones on another computer.', ok: 'Remove', risk: true })) return;
+        if (!await ask({ title: `Remove ${c.name}?`, text: 'Its phones are switched off. What is on them stays on its disk until somebody deletes it there. Here, those phones start as new ones on another computer. Groups that always run on this one need another choice under Team first.', ok: 'Remove', risk: true })) return;
         await api('computers/remove', { id: c.id });
       }, { className: 'small' })));
 }
@@ -84,7 +84,7 @@ function numbers() {
     const more = c.id && c.own ? `, and ${c.own} of its own` : '';
     put('phones', `${c.on} of ${c.phones}${more}`, c.phones ? c.on / c.phones : 0);
     put('cpu', live ? `${c.cpu}%` : '\u2013', live ? c.cpu / 100 : 0, c.cpu > 90);
-    put('memory', live ? `${c.free}% of ${gb(c.memory_mb)}` : '\u2013', live ? c.free / 100 : 0, c.free < 20);
+    put('memory', live ? c.free + '%' : '\u2013', live ? c.free / 100 : 0, c.free < 20);
     put('disk', live && c.disk_mb ? gb(c.disk_mb) : '\u2013', live ? Math.min(1, c.disk_mb / 204800) : 0, c.disk_mb < 10240);
     const way = card.querySelector('[data-n=way]');
     if (way) way.textContent = c.state === 'away' ? (known ? 'Last here ' + when(c.seen) : 'Not here yet') : `${c.delay} ms away, Phonecrew ${c.version}`;
@@ -129,7 +129,7 @@ function code(d) {
       h('li', {}, 'Type this code there:')),
     h('output', { className: 'big', 'aria-label': 'The code' }, c.code),
     h('p', { className: 'soft' }, 'Then press Allow here. The code works once, for ', h('span', { id: 'left' }), '.'),
-    d.codes.length > 1 && h('label', { className: 'soft' }, 'The other computer is in the', pick(String(Math.min(road, d.codes.length - 1)), d.codes.map((o, i) => [String(i), `${o.way === 'VPN' ? 'same VPN' : 'same network'} (${o.address})`]), v => { road = +v; updateComputers(); })),
+    d.codes.length > 1 && h('label', { className: 'soft' }, 'The other computer comes from the', pick(String(Math.min(road, d.codes.length - 1)), d.codes.map((o, i) => [String(i), `${{ VPN: 'same VPN', Internet: 'internet' }[o.way] ?? 'same network'} (${o.address})`]), v => { road = +v; updateComputers(); })),
     h('div', { className: 'row' }, button('Copy', async () => { await navigator.clipboard.writeText(c.code); toast('Copied'); }), button('Cancel', () => api('door/code', { stop: true }), { className: 'plain' })));
 }
 

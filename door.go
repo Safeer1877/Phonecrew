@@ -49,8 +49,9 @@ type door struct {
 
 // doorFile is what is remembered.
 type doorFile struct {
-	On     bool    `json:"on"`
-	Guests []Guest `json:"guests"`
+	On      bool       `json:"on"`
+	Guests  []Guest    `json:"guests"`
+	Address netip.Addr `json:"address,omitzero"` // see alsoAt
 }
 
 // What a computer comes for. A computer can have more than one of these.
@@ -357,7 +358,7 @@ func (d *door) state() *doorState {
 	defer d.mu.Unlock()
 	out := &doorState{On: d.saved.On, Why: d.why, Codes: []doorCode{}, Knocks: []knock{}, Guests: []guestState{}}
 	if d.invite != nil {
-		roads = roadsHere()
+		roads = d.roads()
 		out.Until = d.invite.until
 		for _, w := range roads {
 			c := joinCode{netip.AddrPortFrom(w.addr, uint16(d.port)), d.invite.secret}
@@ -725,6 +726,9 @@ func roadsHere() []road {
 				continue
 			}
 			w := road{"Same network", at.Addr().Unmap()}
+			if !w.addr.IsPrivate() {
+				w.name = internet
+			}
 			if c.Flags&net.FlagPointToPoint != 0 || netip.MustParsePrefix("100.64.0.0/10").Contains(w.addr) { // point to point
 				w.name = "VPN"
 			}
@@ -745,13 +749,39 @@ func rank(w road) int {
 	return 2 // an address on the internet
 }
 
+const internet = "Internet"
+
+// roads are the ways to this computer. A cloud server doesn't know the address
+// that it has on the internet, so a person may have named that one. Call it with
+// the lock held.
+func (d *door) roads() []road {
+	roads := roadsHere()
+	if at := d.saved.Address; at.IsValid() && !slices.ContainsFunc(roads, func(w road) bool { return w.addr == at }) {
+		roads = append([]road{{internet, at}}, roads...)
+	}
+	return roads
+}
+
+// alsoAt notes an address that others reach this computer by, although it isn't
+// its own: a router or a cloud passes on what comes there.
+func (d *door) alsoAt(text string) error {
+	at, err := netip.ParseAddr(strings.TrimSpace(text))
+	if err != nil || !at.Is4() || at.IsLoopback() || at.IsUnspecified() {
+		return fmt.Errorf("%q is not an address that other computers could reach: it looks like 203.0.113.7", text)
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.saved.Address = at
+	return writeJSON(d.path, d.saved)
+}
+
 // addresses are all the places to look for this computer later, its name in the
 // home network too: that one stays when the router gives it another address.
 // Call it with the lock held.
 func (d *door) addresses() []string {
 	port := fmt.Sprint(d.port)
 	var out []string
-	for _, w := range roadsHere() {
+	for _, w := range d.roads() {
 		out = append(out, net.JoinHostPort(w.addr.String(), port))
 	}
 	if name, err := os.Hostname(); err == nil {

@@ -59,6 +59,9 @@ func (s *Server) computers() []computerState {
 		}
 	}
 	own := computerState{gauge: s.lent.gage.now(), State: computerOn, Seen: time.Now(), On: on[here], Phones: lives[here], Ready: s.lent.gage.ready(), Getting: s.getter.state()}
+	if lent := s.lent.state(); lent != nil { // those for another computer run here too
+		own.On, own.Phones = own.On+lent.On, own.Phones+lent.Phones
+	}
 	out := []computerState{own}
 	for _, h := range s.others.list() {
 		h.mu.Lock()

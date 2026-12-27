@@ -37,6 +37,7 @@ const usage = `phonecrew runs many light test phones at once.
   phonecrew relay                 keep the relay open while you use phones by hand
   phonecrew status
   phonecrew down [--erase]        switch phones off; --erase also deletes them
+  phonecrew lend [code]           run phones on this computer for another Phonecrew
   phonecrew mcp                   for AI apps: let them use the phones
   phonecrew get android|browser   fetch what phones need and this computer lacks
 
@@ -46,6 +47,7 @@ Options, after the command:
   --flow file   with run: the same script on every chosen phone
   --port n      port of the page (default 8700)
   --yes         with get: you have read Google's terms and accept them
+  --address ip  with lend: where others reach this computer on the internet, if it is behind a router
 `
 
 var helpWords = []string{"help", "-h", "-help", "--help"}
@@ -84,6 +86,7 @@ func cli(ctx context.Context, args []string) error {
 	port := fs.Int("port", defaultPagePort, "")
 	hidden := fs.Bool("no-browser", false, "")
 	yes := fs.Bool("yes", false, "")
+	address := fs.String("address", "", "")
 
 	// Accept options before and after words, as in: run shift-day --only guards
 	var words []string
@@ -100,7 +103,7 @@ func cli(ctx context.Context, args []string) error {
 		words = append(words, fs.Arg(0))
 		rest = fs.Args()[1:]
 	}
-	most, known := map[string]int{"check": 0, "plan": 0, "speed": 0, "page": 0, "mcp": 0, "up": 0, "run": 1, "do": 2, "relay": 0, "status": 0, "down": 0, "get": 1}[command]
+	most, known := map[string]int{"check": 0, "plan": 0, "speed": 0, "page": 0, "mcp": 0, "up": 0, "run": 1, "do": 2, "relay": 0, "status": 0, "down": 0, "get": 1, "lend": 4}[command]
 	if !known {
 		return fmt.Errorf("unknown command %q, see phonecrew help", command)
 	}
@@ -115,6 +118,10 @@ func cli(ctx context.Context, args []string) error {
 		return bridgeMCP(ctx, *file, *port)
 	case "run":
 		return runInTerminal(ctx, *file, *port, *only, strings.Join(words, ""), *flow, os.Stdout)
+	case "up", "do", "status", "down":
+		return phonesInTerminal(ctx, *file, *port, command, *only, words, *erase, os.Stdout)
+	case "lend":
+		return lendInTerminal(ctx, *file, *port, strings.Join(words, ""), *address, *yes, os.Stdin, os.Stdout)
 	case "get":
 		if len(words) == 0 {
 			return errors.New("get what: android or browser?")
@@ -129,32 +136,21 @@ func cli(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	f := NewFleet(c, printTo(os.Stdout))
-	if *only == "" && (command == "status" || command == "down") {
-		extra, err := f.leftovers(ctx)
-		if err != nil {
-			return err
-		}
-		phones = append(phones[:len(phones):len(phones)], extra...)
-	}
 	switch command {
 	case "check":
 		return check(ctx, c, phones)
 	case "plan":
+		tell := printTo(os.Stdout)
 		for _, p := range phones {
 			user := p.Account.Username
 			if user == "" {
 				user = "no login"
 			}
-			f.say(p, "%-8s %-12s %-15s %-22s %s", p.Platform, p.Role, p.IP, p.BackendURL(), user)
+			tell(p, fmt.Sprintf("%-8s %-12s %-15s %-22s %s", p.Platform, p.Role, p.IP, p.BackendURL(), user))
 		}
 		return nil
 	case "speed":
 		return speedOnly(ctx, *file, *only)
-	case "up":
-		return f.Up(ctx, phones, false)
-	case "do":
-		return do(ctx, f, phones, words)
 	case "relay":
 		relay, err := StartRelay(c, phones)
 		if err != nil {
@@ -163,27 +159,31 @@ func cli(ctx context.Context, args []string) error {
 		fmt.Printf("Relay open for %d phones. Press Ctrl-C to stop.\n", len(phones))
 		<-ctx.Done()
 		relay.Close()
-		return nil
-	case "status":
-		return f.Status(ctx, phones)
-	default:
-		if err := f.Down(ctx, phones, *erase); err != nil || !*erase || *only != "" {
-			return err
-		}
-		return f.EraseMasters(ctx)
 	}
+	return nil
+}
+
+// checkWords tells whether do can be told this.
+func checkWords(words []string) error {
+	if len(words) == 0 {
+		return errors.New("do needs an action: launch, stop, install, open or shot")
+	}
+	if !slices.Contains([]string{"launch", "stop", "install", "open", "shot"}, words[0]) {
+		return fmt.Errorf("unknown action %q", words[0])
+	}
+	if needs := words[0] == "open" || words[0] == "shot"; needs != (len(words) == 2) {
+		return fmt.Errorf("do %s: wrong number of words, see phonecrew help", words[0])
+	}
+	return nil
 }
 
 func do(ctx context.Context, f *Fleet, phones []*Phone, words []string) error {
-	if len(words) == 0 {
-		return errors.New("do needs an action: launch, stop, install, open or shot")
+	if err := checkWords(words); err != nil {
+		return err
 	}
 	action, arg := words[0], ""
 	if len(words) == 2 {
 		arg = words[1]
-	}
-	if needs := action == "open" || action == "shot"; needs != (arg != "") {
-		return fmt.Errorf("do %s: wrong number of words, see phonecrew help", action)
 	}
 	if action == "open" {
 		var err error
@@ -348,28 +348,35 @@ func getInTerminal(ctx context.Context, kind string, yes bool) error {
 // openPage shows the page in the browser. When it is already open somewhere,
 // it only opens another window.
 func openPage(ctx context.Context, file string, port int, browser bool) error {
+	return servePage(ctx, file, port, func(link string, new bool) {
+		if new {
+			fmt.Println("phonecrew is running. Close it with Quit on the page, or press Ctrl-C here.")
+		}
+		if browser && showLink(ctx, link) == nil {
+			return
+		}
+		fmt.Println("Open this address in your browser:", link)
+	})
+}
+
+// servePage is Phonecrew as long as it is open. It tells the page's address, and
+// whether it wasn't open before. If it was, there is nothing more to do.
+func servePage(ctx context.Context, file string, port int, opened func(link string, new bool)) error {
 	s, err := NewServer(ctx, file, port)
 	if err != nil {
 		return err
 	}
 	link := s.url() + "/?key=" + s.key
-	show := func() {
-		if browser && showLink(ctx, link) == nil {
-			return
-		}
-		fmt.Println("Open this address in your browser:", link)
-	}
 	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
 	if err != nil {
 		if pageAt(ctx, s.url(), s.key) {
-			show()
+			opened(link, false)
 			return nil
 		}
 		return fmt.Errorf("port %d is already used, maybe by a Phonecrew from another folder. Close that first. In Terminal you can also choose another port: --port %d", port, port+1)
 	}
 	s.reload()
-	fmt.Println("phonecrew is running. Close it with Quit on the page, or press Ctrl-C here.")
-	show()
+	opened(link, true)
 	return s.Serve(ln)
 }
 

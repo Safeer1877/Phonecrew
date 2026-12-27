@@ -10,9 +10,11 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -156,4 +158,101 @@ func TestProxyWithPassword(t *testing.T) {
 	if !strings.Contains(shown, "Welcome") || signedIn == 0 || refused == 0 {
 		t.Errorf("signed in %d times, refused %d times, shows %q", signedIn, refused, shown)
 	}
+}
+
+// said collects what a command writes while a test reads it.
+type said struct {
+	mu   sync.Mutex
+	text strings.Builder
+}
+
+func (s *said) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.text.Write(p)
+}
+
+func (s *said) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.text.String()
+}
+
+// A server without a screen runs phones for another computer, from its terminal.
+func TestLendInTerminal(t *testing.T) {
+	oneMachine = true
+	t.Cleanup(func() { oneMachine = false })
+	main := newDesk(t, crewOfThree)
+	file := filepath.Join(t.TempDir(), "fleet.yaml")
+	free, err := net.Listen("tcp", "127.0.0.1:0")
+	main.must(err)
+	port := free.Addr().(*net.TCPAddr).Port
+	free.Close()
+	lend := func(code, typed string) (out *said, stop func() error) {
+		ctx, cancel := context.WithCancel(context.Background())
+		out, ended := &said{}, make(chan error, 1)
+		go func() { ended <- lendInTerminal(ctx, file, port, code, "", false, strings.NewReader(typed), out) }()
+		once := sync.OnceValue(func() error {
+			cancel()
+			return <-ended
+		})
+		t.Cleanup(func() { once() })
+		return out, once
+	}
+	there := func() bool { all := main.computers(); return len(all) == 2 && all[1].State == computerOn }
+	says := func(out *said, text string) func() bool {
+		return func() bool { return strings.Contains(out.String(), text) }
+	}
+
+	out, stop := lend(main.code(), "")
+	main.until("it knocks", func() bool { return len(main.look().Door.Knocks) == 1 })
+	main.ask("/api/door/answer", map[string]any{"id": main.look().Door.Knocks[0].ID, "yes": true})
+	main.until("it is there", there)
+	main.until("it says so", says(out, "This computer runs phones for "+computerName()))
+	main.must(stop())
+
+	// Again, now without a code. The main computer ends it.
+	main.until("it is away", func() bool { return !there() })
+	out, stop = lend("", "")
+	main.until("it is back", there)
+	main.ask("/api/computers/remove", map[string]string{"id": main.computers()[1].ID})
+	main.until("both know", func() bool { return len(main.computers()) == 1 })
+	time.Sleep(3 * time.Second) // it looks every two
+	if err := stop(); err == nil || !strings.Contains(err.Error(), "ended it") {
+		t.Errorf("it ended with %v and said\n%s", err, out)
+	}
+
+	// With a code of its own, and a person who says yes in the terminal.
+	out, stop = lend("", "yes\n")
+	main.until("a code", says(out, "The code works for ten minutes"))
+	code := regexp.MustCompile(`[0-9A-Z]{4}(-[0-9A-Z]{4}){3}`).FindString(out.String())
+	main.ask("/api/computers/join", map[string]string{"code": code, "for": forUsing})
+	main.until("it is there with its own code", there)
+	if !strings.Contains(out.String(), "wants to run its phones on this computer") {
+		t.Errorf("it asked:\n%s", out)
+	}
+
+	// The terminal of the main computer has the page do the work.
+	at, err := strconv.Atoi(main.web.URL[strings.LastIndex(main.web.URL, ":")+1:])
+	main.must(err)
+	on := func(command string, words ...string) string {
+		t.Helper()
+		var out bytes.Buffer
+		if err := phonesInTerminal(context.Background(), filepath.Join(main.c.dir, "fleet.yaml"), at, command, "guards", words, false, &out); err != nil {
+			t.Errorf("%s %v: %v\n%s", command, words, err, &out)
+		}
+		return out.String()
+	}
+	on("up")
+	shots := t.TempDir()
+	on("do", "shot", shots)
+	if pictures, _ := os.ReadDir(shots); len(pictures) != 2 {
+		t.Errorf("%d pictures", len(pictures))
+	}
+	on("do", "stop")
+	if out := on("status"); strings.Count(out, "on, "+computerName()) != 2 {
+		t.Errorf("status:\n%s", out)
+	}
+	on("down")
+	main.must(stop())
 }

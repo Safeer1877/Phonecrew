@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"sync"
 	"time"
 )
@@ -151,6 +152,47 @@ func takeOver(ctx context.Context, conn net.Conn, path string) (net.Conn, error)
 		return nil, errors.Join(err, ctx.Err())
 	}
 	return &readAhead{conn, in}, nil
+}
+
+// search asks at each place until the computer is found. It may have changed its
+// door, because another program was at the old one when Phonecrew started. So where
+// something answers but the computer doesn't, its other doors are asked too.
+func search(places []string, ask func(place string) error) error {
+	err, asked := error(errAway), map[string]bool{}
+	found := func(place string) bool {
+		asked[place] = true
+		err = ask(place)
+		return err == nil || errors.Is(err, errMayNot)
+	}
+	silent := func() bool {
+		var slow net.Error
+		var unknown *net.DNSError
+		return errors.As(err, &unknown) || errors.As(err, &slow) && slow.Timeout()
+	}
+	var hosts []string
+	for _, place := range places {
+		if found(place) {
+			return err
+		}
+		if host, _, bad := net.SplitHostPort(place); bad == nil && !silent() && !slices.Contains(hosts, host) {
+			hosts = append(hosts, host)
+		}
+	}
+	for _, host := range hosts {
+		for port := doorPort; port < doorPort+doorPorts; port++ {
+			place := net.JoinHostPort(host, strconv.Itoa(port))
+			if asked[place] {
+				continue
+			}
+			if found(place) {
+				return err
+			}
+			if silent() {
+				break // a firewall, which lets every question run out of time
+			}
+		}
+	}
+	return err
 }
 
 // readAhead is a connection of which a little was read already.
@@ -333,13 +375,14 @@ func (b *bonds) keepUp(ctx context.Context, one *bond) {
 		var w welcomeBack
 		var waiting bool
 		var took time.Duration
-		err := error(errAway)
-		for _, at = range places {
-			if w, waiting, took, err = sayHello(ctx, t); err == nil || errors.Is(err, errMayNot) {
-				break
+		var err error
+		err = search(places, func(place string) (err error) {
+			at = place
+			if w, waiting, took, err = sayHello(ctx, t); err != nil {
+				t.CloseIdleConnections()
 			}
-			t.CloseIdleConnections()
-		}
+			return err
+		})
 		if ctx.Err() != nil {
 			return
 		}

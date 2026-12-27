@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // All Android phones with Google services are copies of one master. The master
@@ -250,7 +251,7 @@ func (d *emulatorDevice) prepare(ctx context.Context, slot int, w way) error {
 		return err
 	}
 	serial := emulatorSerial(n.port)
-	installed, err := adb(ctx, serial, "shell", "pm", "list", "packages", "-e")
+	installed, err := patiently(ctx, serial, "pm", "list", "packages", "-e")
 	if err != nil {
 		return err
 	}
@@ -262,7 +263,7 @@ func (d *emulatorDevice) prepare(ctx context.Context, slot int, w way) error {
 	}
 	// No animations: they cost drawing time and make scripts wait.
 	for _, name := range []string{"window_animation_scale", "transition_animation_scale", "animator_duration_scale"} {
-		if _, err := adb(ctx, serial, "shell", "settings", "put", "global", name, "0"); err != nil {
+		if _, err := patiently(ctx, serial, "settings", "put", "global", name, "0"); err != nil {
 			return err
 		}
 	}
@@ -273,10 +274,7 @@ func (d *emulatorDevice) prepare(ctx context.Context, slot int, w way) error {
 	// Google's id for a phone, which push and sign-in use, must not be the same
 	// on every copy. Without one, each copy asks for its own.
 	for _, name := range []string{"com.google.android.gsf", "com.google.android.gms"} {
-		if err := waitFor(ctx, "making the master anonymous", adbPatience, func() (bool, error) {
-			_, err := adb(ctx, serial, "shell", "pm", "clear", name) // fails while Android is still busy starting
-			return err == nil, nil
-		}); err != nil {
+		if _, err := patiently(ctx, serial, "pm", "clear", name); err != nil {
 			return err
 		}
 	}
@@ -295,6 +293,23 @@ func (d *emulatorDevice) prepare(ctx context.Context, slot int, w way) error {
 		_, running := d.note(masterAVD)
 		return !running, nil
 	})
+}
+
+// firstPatience is how long Android may take from saying that it is ready until
+// all of its services are. On a slow computer its upper half may even start once
+// more meanwhile.
+const firstPatience = 2 * time.Minute
+
+// patiently runs a command on a phone that started for the first time.
+func patiently(ctx context.Context, serial string, command ...string) (out string, err error) {
+	for until := time.Now().Add(firstPatience); ; {
+		if out, err = adb(ctx, serial, append([]string{"shell"}, command...)...); err == nil || time.Now().After(until) {
+			return out, err
+		}
+		if gone := pause(ctx, pollEvery); gone != nil {
+			return "", err
+		}
+	}
 }
 
 // ownID gives a copy its own ANDROID_ID, the id that apps see. Android makes a

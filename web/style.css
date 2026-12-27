@@ -421,6 +421,7 @@ dialog.finder { width: min(560px, 92vw); padding: 8px; margin-top: 14vh; }
 .machine .meter { grid-column: 1 / -1; }
 .machine.away dl { opacity: .55; }
 .machine .runs { margin: 0; font-size: 13.5px; }
+.machine .way { flex: 1 1 60px; }
 .machine details { margin-top: 10px; font-size: 13.5px; }
 .machine .has { margin-top: 12px; grid-template-columns: 110px minmax(0, 1fr); }
 .machine > .row { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); font-size: 13px; }

@@ -205,23 +205,19 @@ func (m *remote) keepUp(ctx context.Context, id string, tried chan struct{}) {
 	var at string
 	t := m.transport(id, func() string { return at })
 	defer t.CloseIdleConnections()
-	ask := func(address string) (w welcomeBack, waiting bool, took time.Duration, err error) {
-		at = address
-		return sayHello(ctx, t)
-	}
 	known := sync.OnceFunc(func() { close(tried) })
 	defer known()
 	for first := true; ctx.Err() == nil; first = false {
 		var w welcomeBack
 		var waiting bool
 		var took time.Duration
-		err := error(errStranger)
-		for _, address := range m.places() {
-			if w, waiting, took, err = ask(address); err == nil || errors.Is(err, errMayNot) {
-				break
+		err := search(m.places(), func(place string) (err error) {
+			at = place
+			if w, waiting, took, err = sayHello(ctx, t); err != nil {
+				t.CloseIdleConnections()
 			}
-			t.CloseIdleConnections()
-		}
+			return err
+		})
 		if ctx.Err() != nil {
 			return
 		}
