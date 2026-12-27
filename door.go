@@ -49,15 +49,26 @@ type door struct {
 
 // doorFile is what is remembered.
 type doorFile struct {
-	On     bool    `json:"on"`
-	Guests []Guest `json:"guests"`
+	On      bool       `json:"on"`
+	Guests  []Guest    `json:"guests"`
+	Address netip.Addr `json:"address,omitzero"` // see alsoAt
 }
 
-// Guest is a computer that may control the phones.
+// What a computer comes for. A computer can have more than one of these.
+const (
+	forControl = ""     // it controls the phones of this computer
+	forLending = "lend" // it runs phones for this computer
+	forUsing   = "use"  // it has phones of its own run by this computer
+)
+
+var purposes = []string{forControl, forLending, forUsing}
+
+// Guest is a computer that may come in.
 type Guest struct {
 	ID     string    `json:"id"`
 	Name   string    `json:"name"`
 	System string    `json:"system"`
+	For    []string  `json:"for"`
 	Since  time.Time `json:"since"`
 	Seen   time.Time `json:"seen"`
 }
@@ -75,6 +86,7 @@ type knock struct {
 	Name    string    `json:"name"`
 	System  string    `json:"system"`
 	Address string    `json:"address"`
+	For     string    `json:"for"`
 	at      time.Time // when it last asked
 }
 
@@ -88,7 +100,13 @@ const (
 
 func newDoor(s *Server, me identity, dir string) (*door, error) {
 	d := &door{s: s, me: me, path: filepath.Join(dir, "computers.json"), changed: s.news.happened, lines: map[*line]string{}, seen: map[string]time.Time{}}
-	return d, readJSON(d.path, &d.saved)
+	err := readJSON(d.path, &d.saved)
+	for i, g := range d.saved.Guests {
+		if len(g.For) == 0 { // from version 1.3 or 1.4
+			d.saved.Guests[i].For = []string{forControl}
+		}
+	}
+	return d, err
 }
 
 // readJSON reads a file that Phonecrew wrote. One that isn't there is empty.
@@ -271,9 +289,22 @@ func (d *door) answer(id string, yes bool) error {
 	if !yes {
 		return nil
 	}
-	d.saved.Guests = slices.DeleteFunc(d.saved.Guests, func(g Guest) bool { return g.ID == id })
-	d.saved.Guests = append(d.saved.Guests, Guest{ID: id, Name: k.Name, System: k.System, Since: time.Now(), Seen: time.Now()})
-	d.s.log.add(k.Name + " may now control these phones")
+	if k.For == forUsing {
+		if other := d.s.lent.host(); other != "" && other != id {
+			return errors.New("this computer already runs phones for another one: end that first")
+		}
+	}
+	reasons := []string{k.For}
+	d.saved.Guests = slices.DeleteFunc(d.saved.Guests, func(g Guest) bool {
+		if g.ID == id {
+			reasons = append(reasons, slices.DeleteFunc(g.For, func(f string) bool { return f == k.For })...)
+		}
+		return g.ID == id
+	})
+	d.saved.Guests = append(d.saved.Guests, Guest{ID: id, Name: k.Name, System: k.System, For: reasons, Since: time.Now(), Seen: time.Now()})
+	d.s.log.add(map[string]string{forControl: k.Name + " may now control these phones", forLending: k.Name + " runs phones for this computer now",
+		forUsing: "This computer now runs phones for " + k.Name}[k.For])
+	defer d.s.soon(d.s.joined)
 	return writeJSON(d.path, d.saved)
 }
 
@@ -286,7 +317,8 @@ func (d *door) remove(id string) error {
 	if i < 0 {
 		return nil
 	}
-	d.s.log.add(d.saved.Guests[i].Name + " can no longer control these phones")
+	d.s.log.add(d.saved.Guests[i].Name + " was removed and can't come in any more")
+	defer d.s.soon(d.s.joined)
 	d.saved.Guests = slices.Delete(d.saved.Guests, i, i+1)
 	delete(d.seen, id)
 	if d.using == id {
@@ -326,7 +358,7 @@ func (d *door) state() *doorState {
 	defer d.mu.Unlock()
 	out := &doorState{On: d.saved.On, Why: d.why, Codes: []doorCode{}, Knocks: []knock{}, Guests: []guestState{}}
 	if d.invite != nil {
-		roads = roadsHere()
+		roads = d.roads()
 		out.Until = d.invite.until
 		for _, w := range roads {
 			c := joinCode{netip.AddrPortFrom(w.addr, uint16(d.port)), d.invite.secret}
@@ -420,6 +452,7 @@ const linkVersion = 1
 
 type joinAsk struct {
 	Link   int    `json:"link"`
+	For    string `json:"for,omitempty"`
 	Name   string `json:"name"`
 	System string `json:"system"`
 	Proof  string `json:"proof"`
@@ -476,7 +509,27 @@ func (d *door) handler() http.Handler {
 		d.take(id)
 		reply(w, nil, nil)
 	}))
+	mux.HandleFunc("POST /link/spare", guests(func(w http.ResponseWriter, r *http.Request, id string) {
+		if !d.isFor(id, forLending) {
+			http.Error(w, "it was not allowed to do that", http.StatusForbidden)
+			return
+		}
+		if conn, err := handOver(w); err == nil {
+			d.s.others.spare(id, conn)
+		}
+	}))
+	mux.HandleFunc("/lend/", guests(func(w http.ResponseWriter, r *http.Request, id string) {
+		if !d.isFor(id, forUsing) {
+			http.Error(w, "it was not allowed to do that", http.StatusForbidden)
+			return
+		}
+		d.s.lent.ServeHTTP(w, r)
+	}))
 	mux.HandleFunc("/", guests(func(w http.ResponseWriter, r *http.Request, id string) {
+		if !d.isFor(id, forControl) {
+			http.Error(w, "it was not allowed to do that", http.StatusForbidden)
+			return
+		}
 		if other := d.use(id); other != "" {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusConflict)
@@ -505,6 +558,25 @@ func (d *door) guest(r *http.Request) string {
 	}
 	d.lines[l] = id
 	return id
+}
+
+// isFor tells whether a computer was let in for this.
+func (d *door) isFor(id, reason string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return slices.ContainsFunc(d.saved.Guests, func(g Guest) bool { return g.ID == id && slices.Contains(g.For, reason) })
+}
+
+// guestsFor lists the computers that were let in for this.
+func (d *door) guestsFor(reason string) (out []Guest) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for _, g := range d.saved.Guests {
+		if slices.Contains(g.For, reason) {
+			out = append(out, g)
+		}
+	}
+	return out
 }
 
 func (d *door) nameOf(id string) string {
@@ -566,7 +638,7 @@ func (d *door) join(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unreadable request", http.StatusBadRequest)
 		return
 	}
-	if ask.Link != linkVersion {
+	if ask.Link != linkVersion || !slices.Contains(purposes, ask.For) {
 		reply(w, nil, errOtherVersion)
 		return
 	}
@@ -596,7 +668,7 @@ func (d *door) join(w http.ResponseWriter, r *http.Request) {
 	d.invite = nil
 	host, _, _ := net.SplitHostPort(r.RemoteAddr)
 	d.knocks = append(slices.DeleteFunc(d.knocks, func(k *knock) bool { return k.ID == id }),
-		&knock{ID: id, Name: cleanName(ask.Name), System: cleanName(ask.System), Address: host, at: time.Now()})
+		&knock{ID: id, Name: cleanName(ask.Name), System: cleanName(ask.System), Address: host, For: ask.For, at: time.Now()})
 	reply(w, map[string]string{"proof": code.proof("main", d.me.id, id), "name": computerName(), "system": systemName}, nil)
 }
 
@@ -639,8 +711,8 @@ type road struct {
 	addr netip.Addr
 }
 
-// roadsHere lists them, the most likely one first.
-func roadsHere() []road {
+// roadsHere lists them, the most likely one first. Tests change it.
+var roadsHere = func() []road {
 	var roads []road
 	cards, _ := net.Interfaces()
 	for _, c := range cards {
@@ -654,6 +726,9 @@ func roadsHere() []road {
 				continue
 			}
 			w := road{"Same network", at.Addr().Unmap()}
+			if !w.addr.IsPrivate() {
+				w.name = internet
+			}
 			if c.Flags&net.FlagPointToPoint != 0 || netip.MustParsePrefix("100.64.0.0/10").Contains(w.addr) { // point to point
 				w.name = "VPN"
 			}
@@ -674,13 +749,39 @@ func rank(w road) int {
 	return 2 // an address on the internet
 }
 
+const internet = "Internet"
+
+// roads are the ways to this computer. A cloud server doesn't know the address
+// that it has on the internet, so a person may have named that one. Call it with
+// the lock held.
+func (d *door) roads() []road {
+	roads := roadsHere()
+	if at := d.saved.Address; at.IsValid() && !slices.ContainsFunc(roads, func(w road) bool { return w.addr == at }) {
+		roads = append([]road{{internet, at}}, roads...)
+	}
+	return roads
+}
+
+// alsoAt notes an address that others reach this computer by, although it isn't
+// its own: a router or a cloud passes on what comes there.
+func (d *door) alsoAt(text string) error {
+	at, err := netip.ParseAddr(strings.TrimSpace(text))
+	if err != nil || !at.Is4() || at.IsLoopback() || at.IsUnspecified() {
+		return fmt.Errorf("%q is not an address that other computers could reach: it looks like 203.0.113.7", text)
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.saved.Address = at
+	return writeJSON(d.path, d.saved)
+}
+
 // addresses are all the places to look for this computer later, its name in the
 // home network too: that one stays when the router gives it another address.
 // Call it with the lock held.
 func (d *door) addresses() []string {
 	port := fmt.Sprint(d.port)
 	var out []string
-	for _, w := range roadsHere() {
+	for _, w := range d.roads() {
 		out = append(out, net.JoinHostPort(w.addr.String(), port))
 	}
 	if name, err := os.Hostname(); err == nil {

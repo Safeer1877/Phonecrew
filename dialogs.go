@@ -186,7 +186,7 @@ func (l *Live) answered(phone string, x, y float64) {
 			}
 			f.mu.Lock()
 			v := f.asks
-			f.asks = nil
+			f.asks, f.helped = nil, time.Now()
 			f.mu.Unlock()
 			f.waken() // it may go on now
 			l.work.Go(func() { l.learn(v, x, y) })
@@ -200,6 +200,12 @@ func (f *follower) closeDialog(ctx context.Context, leader, v *view) (bool, erro
 	b := f.crew.live.answer(leader, v)
 	if b == nil {
 		return false, nil
+	}
+	f.mu.Lock()
+	rest := time.Until(f.helped.Add(time.Second))
+	f.mu.Unlock()
+	if rest > 0 { // this may be from before the answer by hand, and a second tap would hit what is behind it
+		return true, pause(ctx, rest)
 	}
 	f.crew.live.s.log.add(fmt.Sprintf("%s: a dialog came up, answered with %s", f.name, describe(b)))
 	if err := f.press(ctx, b.Frame.X+b.Frame.W/2, b.Frame.Y+b.Frame.H/2, 0); err != nil {

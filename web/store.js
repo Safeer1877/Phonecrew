@@ -1,12 +1,23 @@
 // What the server knows, kept up to date.
 
-export let state = { version: 0, phones: [], scripts: [], routines: [], jobs: [], past: [], crews: [], checks: [], times: [], latest: null };
+export let state = { version: 0, phones: [], scripts: [], routines: [], jobs: [], computers: [], past: [], crews: [], checks: [], times: [], latest: null };
 
 // here is about this computer. far in it is the one whose phones it controls, if any.
 export let here = { far: null, connect: {} };
 export const lookHere = async () => { here = await api('here'); return here; };
 // theMac is what to call the computer that runs the phones.
 export const theMac = () => here.far?.name ?? (here.system === 'Mac' ? 'this Mac' : 'this computer');
+
+// anywhere adds what the other computers can run to what this one can. on is the
+// computer to thank for it.
+export function anywhere(ready) {
+  const out = { ...ready };
+  for (const kind of ['ios', 'android', 'web']) {
+    const c = !ready[kind].ok && state.computers.find(c => c.id && c.state === 'on' && !c.paused && c.ready?.[kind].ok);
+    if (c) out[kind] = { ...c.ready[kind], on: c.name };
+  }
+  return out;
+}
 
 export async function api(path, body, method, signal) {
   const r = await fetch('/api/' + path, body === undefined && !method ? { signal } :
@@ -31,6 +42,9 @@ export const playable = () => [...state.checks.map(c => [c.id, c.name]), ...stat
 
 // to leads to another page.
 export const to = (name, how) => dispatchEvent(new CustomEvent('go', { detail: { name, how } }));
+
+// several tells whether phones run on more than one computer.
+export const several = () => state.computers.length > 1;
 
 const listeners = [];
 export const onNews = fn => { listeners.push(fn); };

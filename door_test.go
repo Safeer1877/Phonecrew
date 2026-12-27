@@ -334,11 +334,15 @@ func (c *cable) pass(from, to net.Conn) {
 }
 
 func TestTheOtherComputerGoesAway(t *testing.T) {
+	really := roadsHere
+	t.Cleanup(func() { roadsHere = really })
+	roadsHere = func() []road { // the laptop shall know no way but the cable
+		return []road{{"Same network", netip.AddrFrom4([4]byte{255, 255, 255, 255})}}
+	}
 	main, laptop := newDesk(t, crewOfThree), newLaptop(t)
 	main.ask("/api/door", map[string]bool{"on": true})
-	main.s.door.mu.Lock() // the laptop shall know no way but the cable
+	main.s.door.mu.Lock()
 	port := main.s.door.port
-	main.s.door.port = 1
 	main.s.door.mu.Unlock()
 	wire := newCable(t, fmt.Sprint("127.0.0.1:", port))
 	main.ask("/api/door/code", map[string]bool{})
@@ -346,7 +350,13 @@ func TestTheOtherComputerGoesAway(t *testing.T) {
 	main.ask("/api/door/answer", map[string]any{"id": laptop.s.door.me.id, "yes": true})
 	laptop.until("through the cable", func() bool { return laptop.farState() == farOn })
 
-	since := laptop.version()
+	var since int64
+	laptop.until("nothing is new", func() bool {
+		before := since
+		since = laptop.version()
+		time.Sleep(200 * time.Millisecond)
+		return since == before
+	})
 	type answer struct {
 		code int
 		took time.Duration
@@ -389,6 +399,7 @@ func TestTheOtherComputerGoesAway(t *testing.T) {
 	defer fake.Close()
 	wire.pull(true)
 	laptop.until("away again", func() bool { return laptop.farState() == farAway })
+	main.ask("/api/door", map[string]bool{"on": false}) // or it would be found at its other doors
 	laptop.s.remote.mu.Lock()
 	laptop.s.remote.far.Addresses = []string{fake.Listener.Addr().String()}
 	laptop.s.remote.mu.Unlock()

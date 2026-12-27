@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 
 	"gopkg.in/yaml.v3"
 )
@@ -290,6 +291,9 @@ func writeFile(path string, data []byte, mode os.FileMode) error {
 	if err == nil {
 		err = tmp.Chmod(mode)
 	}
+	if err == nil && mode&0o077 == 0 {
+		err = onlyMine(tmp.Name())
+	}
 	if err == nil {
 		err = tmp.Sync() // else a power cut could leave an empty file under the good name
 	}
@@ -299,5 +303,15 @@ func writeFile(path string, data []byte, mode os.FileMode) error {
 	if err != nil {
 		return err
 	}
-	return os.Rename(tmp.Name(), path)
+	return moveFile(tmp.Name(), path)
+}
+
+// moveFile gives a file its final name, over an older one. Windows refuses that
+// for as long as somebody reads the older one, which is a moment only.
+func moveFile(from, to string) error {
+	for began := time.Now(); ; time.Sleep(10 * time.Millisecond) {
+		if err := os.Rename(from, to); err == nil || !movesLate(err) || time.Since(began) > 2*time.Second {
+			return err
+		}
+	}
 }

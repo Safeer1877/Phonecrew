@@ -39,6 +39,7 @@ type follower struct {
 	anew   bool               // what is remembered from before doesn't count any more
 	own    bool               // it did the same, and shows the screen of its own role
 	asks   *view              // a question that nobody has answered yet, see dialogs.go
+	helped time.Time          // when a person last answered on this very phone
 
 	// Only used by run:
 	held    string  // the start of the leader's own login, see write
@@ -132,11 +133,11 @@ func (f *follower) reconnect() {
 func (f *follower) run(ctx context.Context) {
 	defer f.stop()
 	for {
+		f.mu.Lock()
+		f.closed = false
+		f.mu.Unlock()
 		sess, release, err := f.crew.live.open(ctx, f.name)
 		if err == nil {
-			f.mu.Lock()
-			f.closed = false
-			f.mu.Unlock()
 			f.say("")
 			f.sess, f.tab = original(sess), tabIn(sess)
 			f.follow(ctx)
@@ -147,10 +148,13 @@ func (f *follower) run(ctx context.Context) {
 			return
 		}
 		for off := true; off; {
-			_, on := f.crew.live.s.phonesIn(On, Asleep)
-			if off = !slices.ContainsFunc(on, func(p *Phone) bool { return p.Name == f.name }); off {
+			state := f.crew.live.s.stateOf(f.name)
+			switch off = state != On && state != Asleep; {
+			case state == Away:
+				f.say("Its computer can't be reached. It goes on once it is back")
+			case off:
 				f.say("It is off. Press Start, and it goes on")
-			} else if err != nil {
+			case err != nil:
 				f.say("Can't be used: " + err.Error())
 			}
 			if pause(ctx, time.Second) != nil {

@@ -32,12 +32,20 @@ func appBundle(exe string) string {
 }
 
 // defaultFleetFile is where the setup lives when nobody says otherwise: in the
-// person's own Phonecrew folder with an app, or in the current folder.
+// person's own Phonecrew folder. In a terminal, one in the current folder comes
+// first.
 func defaultFleetFile() string {
 	exe, err := program()
 	home, homeErr := os.UserHomeDir()
-	if err != nil || homeErr != nil || !isApp(exe) {
+	if homeErr != nil {
 		return "fleet.yaml"
+	}
+	if err != nil || !isApp(exe) {
+		for _, sign := range []string{"fleet.yaml", ".phonecrew"} {
+			if _, err := os.Stat(sign); err == nil {
+				return "fleet.yaml"
+			}
+		}
 	}
 	return filepath.Join(home, "Phonecrew", "fleet.yaml")
 }
@@ -121,20 +129,30 @@ func pageVersion(ctx context.Context, base, key string) string {
 	return hello.Version
 }
 
-// unpackTools puts the app's helper tools in the person's Library, once for
-// each version, and returns their folder. They can't run from inside the app:
-// macOS would ask about each of them.
-func unpackTools(bundle string) (string, error) {
+// toolsInApp unpacks the helper tools that a Mac app brings along. They can't run
+// from inside the app: macOS would ask about each of them.
+func toolsInApp(bundle string) (string, error) {
 	id, err := os.ReadFile(filepath.Join(bundle, "Resources", "tools.id"))
 	if err != nil {
 		return "", err
 	}
-	home, err := os.UserHomeDir()
+	f, err := os.Open(filepath.Join(bundle, "Resources", "tools.tar.gz"))
 	if err != nil {
 		return "", err
 	}
-	all := filepath.Join(home, "Library", "Application Support", "Phonecrew", "tools")
-	dir := filepath.Join(all, strings.TrimSpace(string(id)))
+	defer f.Close()
+	return unpackTools(strings.TrimSpace(string(id)), f)
+}
+
+// unpackTools puts helper tools into Phonecrew's own folder, once for each
+// version, and returns where they are.
+func unpackTools(id string, packed io.Reader) (string, error) {
+	home, err := ownHome()
+	if err != nil {
+		return "", err
+	}
+	all := filepath.Join(home, "tools")
+	dir := filepath.Join(all, id)
 	if _, err := os.Stat(dir); err == nil {
 		return dir, nil
 	}
@@ -147,7 +165,7 @@ func unpackTools(bundle string) (string, error) {
 		return "", err
 	}
 	defer os.RemoveAll(fresh)
-	if err := unpack(filepath.Join(bundle, "Resources", "tools.tar.gz"), fresh); err != nil {
+	if err := unpack(packed, fresh); err != nil {
 		return "", err
 	}
 	if err := os.Rename(fresh, dir); err != nil {
@@ -156,21 +174,16 @@ func unpackTools(bundle string) (string, error) {
 		}
 	}
 	for _, o := range old {
-		if o != dir && !strings.HasPrefix(filepath.Base(o), "new-") {
-			os.RemoveAll(o)
+		if gone := filepath.Join(all, "new-old"); o != dir && !strings.HasPrefix(filepath.Base(o), "new-") && os.Rename(o, gone) == nil { // Windows says no while they run
+			os.RemoveAll(gone)
 		}
 	}
 	return dir, nil
 }
 
 // unpack writes the files of a .tar.gz into a folder.
-func unpack(file, dir string) error {
-	f, err := os.Open(file)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	z, err := gzip.NewReader(f)
+func unpack(packed io.Reader, dir string) error {
+	z, err := gzip.NewReader(packed)
 	if err != nil {
 		return err
 	}

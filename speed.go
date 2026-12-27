@@ -97,7 +97,13 @@ func (s *Server) SpeedTest(ctx context.Context, f *Fleet, phones []*Phone) error
 		if err != nil {
 			return SpeedRow{}, err
 		}
-		row := SpeedRow{Phones: len(on), All: all, FreeMemory: m.FreePercent, SwapMB: max(0, m.SwapMB-start.SwapMB), CPU: cpu,
+		free := m.FreePercent
+		for _, h := range f.others.list() { // it is the fullest computer that sets the limit
+			if g := h.gauge(); slices.ContainsFunc(on, func(p *Phone) bool { return f.home(p) == h.id }) && g.MemoryMB > 0 {
+				free, cpu = min(free, g.Free), max(cpu, g.CPU)
+			}
+		}
+		row := SpeedRow{Phones: len(on), All: all, FreeMemory: free, SwapMB: max(0, m.SwapMB-start.SwapMB), CPU: cpu,
 			DiskMB: max(0, diskStart-disk), ResponseMS: int(response.Milliseconds()), FPS: fps, Verdict: verdict(response, fps)}
 		s.mu.Lock()
 		s.speed = append(s.speed, row)
@@ -136,7 +142,10 @@ func (s *Server) SpeedTest(ctx context.Context, f *Fleet, phones []*Phone) error
 			continue
 		}
 		f.say(p, "adding it as phone %d", len(on)+1)
-		err := f.bring(ctx, p)
+		err := f.settle(ctx, []*Phone{p})[p]
+		if err == nil {
+			err = f.bring(ctx, p)
+		}
 		if errors.Is(err, errLowMemory) {
 			why = "Stopped: another phone would not fit in memory."
 			break
@@ -183,6 +192,9 @@ func (s *Server) SpeedTest(ctx context.Context, f *Fleet, phones []*Phone) error
 		why = "The limit is still open: " + strings.Join(missing, ", ") + " did not start, so this computer was not tested with more phones."
 	case missing != nil:
 		why += " " + strings.Join(missing, ", ") + " did not start and were not measured."
+	}
+	if !f.others.none() {
+		why += " The phones are on several computers, and processor and memory are those of the busiest one."
 	}
 	s.mu.Lock()
 	s.speedNote = why

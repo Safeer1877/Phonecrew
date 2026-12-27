@@ -126,6 +126,7 @@ type Group struct {
 	FirstIP      string            `yaml:"first_ip,omitempty"`
 	Proxies      []string          `yaml:"proxies,omitempty"`
 	Env          map[string]string `yaml:"env,omitempty"`
+	Computer     string            `yaml:"computer,omitempty"` // where its phones run: a joined computer, "this", or empty for the one with the most room
 }
 
 // Phone is one simulated phone, worked out from its group.
@@ -146,6 +147,17 @@ type Phone struct {
 	Port     int // relay port on this computer, 0 without a backend
 	Proxy    *url.URL
 	Env      map[string]string
+	Computer string      // the wish of its group, see homes
+	kept     *string     // the computer that has it, for phones that the setup no longer lists
+	doors    map[int]int // ports of this computer that take the place of the phone's own, see workshop
+}
+
+// hostPort is the port of this computer behind a port that the phone calls.
+func (p *Phone) hostPort(port int) int {
+	if at := p.doors[port]; at != 0 {
+		return at
+	}
+	return port
 }
 
 // groupIP is the first address of the group at a place in the setup, from 1.
@@ -176,6 +188,14 @@ var reservedEnv = map[string]bool{
 	"BACKEND_URL": true, "PHONE": true, "PHONE_INDEX": true, "PHONE_IP": true, "GROUP": true, "ROLE": true,
 	"APP_ID": true, "USERNAME": true, "PASSWORD": true,
 }
+
+// envAllowed tells whether a group's env may use a name.
+func envAllowed(name string) bool {
+	return envRE.MatchString(name) && !reservedEnv[name] && !strings.HasPrefix(name, "LD_") && !strings.HasPrefix(name, "DYLD_")
+}
+
+// ownEnv are the reserved names that phonecrew fills in.
+var ownEnv = map[string]bool{"BACKEND_URL": true, "PHONE": true, "PHONE_INDEX": true, "PHONE_IP": true, "GROUP": true, "ROLE": true, "APP_ID": true, "USERNAME": true, "PASSWORD": true}
 
 // defaultSleep is after how many minutes without use an Android phone sleeps.
 const defaultSleep = 3
@@ -364,7 +384,7 @@ func (c *Config) build() error {
 			p := &Phone{
 				Name: phoneName(g.Name, i), Group: g.Name, Role: g.Role, Platform: g.Platform, Engine: engine, Push: g.Push, Complete: g.Complete,
 				Index: i, Slot: slots[engine], App: Build{ID: app.ID, Path: c.path(app.Path), Web: app.Web},
-				Flow: c.path(g.Flow), IP: ip, Env: g.Env,
+				Flow: c.path(g.Flow), IP: ip, Env: g.Env, Computer: g.Computer,
 			}
 			setDefault(&p.Role, g.Name)
 			if !ip.IsValid() {
@@ -417,8 +437,11 @@ func (c *Config) checkGroup(g Group, seen map[string]bool) error {
 	case len(g.Proxies) > 0 && len(g.Proxies) < g.Count:
 		return fmt.Errorf("group %s: %d proxies for %d phones, give one for each phone", g.Name, len(g.Proxies), g.Count)
 	}
+	if g.Computer != "" && g.Computer != thisComputer && g.Engine == "redroid" {
+		return fmt.Errorf("group %s: Android containers run on this computer only", g.Name)
+	}
 	for k := range g.Env {
-		if !envRE.MatchString(k) || reservedEnv[k] {
+		if !envAllowed(k) {
 			return fmt.Errorf("group %s: env name %q can't be used, choose another one in CAPITALS", g.Name, k)
 		}
 	}

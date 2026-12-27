@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -27,7 +28,11 @@ func needBrowser(t *testing.T) {
 	if found == "" {
 		t.Skip("no browser here")
 	}
-	wrapper := filepath.Join(t.TempDir(), "browser")
+	if runtime.GOOS == "windows" {
+		t.Setenv("PHONECREW_BROWSER", found)
+		return
+	}
+	wrapper := filepath.Join(t.TempDir(), "browser") // for servers, where tests run as root
 	if err := os.WriteFile(wrapper, fmt.Appendf(nil, "#!/bin/sh\nexec '%s' --no-sandbox \"$@\"\n", found), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -234,6 +239,37 @@ func TestTapsLandWhilePicturesAreTaken(t *testing.T) {
 		r.must(page.run(ctx, "at", &at))
 		if abs(at-webWidth/2) > 1.5 {
 			t.Fatalf("try %d: a tap at %d landed at %.0f", i+1, webWidth/2, at)
+		}
+	}
+}
+
+// Phones are not sent to a computer whose browsers would refuse to start.
+func TestWhereNoBrowserStarts(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("only Linux has these rules")
+	}
+	needBrowser(t)
+	if why, _ := noBrowserHere(findBrowser()); why != "" {
+		t.Errorf("the browser that somebody chose is refused: %s", why)
+	}
+	t.Setenv("PHONECREW_BROWSER", "")
+	really := appArmorRule
+	defer func() { appArmorRule = really }()
+	appArmorRule = filepath.Join(t.TempDir(), "rule")
+	if err := os.WriteFile(appArmorRule, []byte("1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if os.Geteuid() == 0 {
+		for _, program := range []string{"", "/usr/bin/google-chrome"} {
+			if why, _ := noBrowserHere(program); !strings.Contains(why, "ordinary user") {
+				t.Errorf("as root with %q: %q", program, why)
+			}
+		}
+		return
+	}
+	for program, want := range map[string]bool{"": true, ownBrowser(): true, "/usr/bin/google-chrome": false} {
+		if why, link := noBrowserHere(program); (why != "") != want || (link != "") != want {
+			t.Errorf("with %q: %q %s", program, why, link)
 		}
 	}
 }

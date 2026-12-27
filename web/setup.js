@@ -3,7 +3,7 @@
 
 import { $, h, act, button, counter, icon, keys, pick, pickone, toast } from './dom.js';
 import { sendApp, sentName } from './send.js';
-import { state, api, here, theMac, isOn, playable, to } from './store.js';
+import { state, api, here, theMac, isOn, playable, to, several } from './store.js';
 
 export let draft = null;
 let saved = '', built = [], redraw = null;
@@ -63,7 +63,7 @@ function usual(g) {
   for (let i = 2; taken(name, g); i++) name = `${USUAL[g.platform]}-${i}`;
   return name;
 }
-const newGroup = () => ({ name: '', was: '', platform: draft.groups.at(-1)?.platform ?? 'ios', count: 2, google: true, push: false, complete: false, app: draft.apps[0]?.name ?? '', script: '', accounts: [], proxies: [], shareAccount: false });
+const newGroup = () => ({ name: '', was: '', platform: draft.groups.at(-1)?.platform ?? 'ios', count: 2, google: true, push: false, complete: false, app: draft.apps[0]?.name ?? '', script: '', accounts: [], proxies: [], shareAccount: false, computer: '' });
 
 // Phones are called after their group, so its name has to be simple. Routines
 // follow a group to its new name.
@@ -92,6 +92,13 @@ export function teamPage({ add, check } = {}) {
   if (check) { const name = $('.group-name[aria-invalid=true]'); name?.scrollIntoView({ block: 'center' }); name?.focus(); }
 }
 
+// places are the computers that can run a group.
+function places(g) {
+  const list = [['', 'Whichever has most room'], ['this', here.far?.name ?? 'This computer'], ...state.computers.filter(c => c.id).map(c => [c.name, c.name])];
+  return list.some(([v]) => v === g.computer) ? list : [...list, [g.computer, g.computer + ' (not joined)']];
+}
+const moved = g => g.computer && g.was && state.phones.some(p => p.group === g.was && p.state !== 'off' && (p.computer || 'this') !== g.computer);
+
 function groupCard(g) {
   const s = draft;
   return h('div', { className: 'card' },
@@ -110,6 +117,8 @@ function groupCard(g) {
     h('div', { className: 'fields' },
       s.apps.length > 1 && [h('span', {}, 'App'), pick(g.app, s.apps.map(a => [a.name, a.name]), v => { g.app = v; })],
       h('span', { className: 'topped' }, 'Logins'), logins(g),
+      (several() || g.computer) && [h('span', {}, 'Runs on'), pick(g.computer, places(g), v => { g.computer = v; teamPage(); }, { 'aria-label': 'Computer that runs these phones' }),
+        moved(g) && h('p', { className: 'help' }, 'Phones that lived on another computer start here as new ones. The old ones are switched off, and keep their apps and sign-ins there.')],
       h('span', {}, 'Own script'), pick(g.script, [['', 'None'], ...playable()], v => { g.script = v; }, { 'aria-label': 'Own script' }),
       g.platform === 'ios' && [h('span', {}, 'Runs as'), h('div', { className: 'row' }, pickone(g.complete, [[false, 'Light, for one app'], [true, 'Complete iPhone']], v => { g.complete = v; teamPage(); }, 'How much of an iPhone'),
         !g.complete && h('label', {}, h('input', { type: 'checkbox', checked: g.push, onchange: e => { g.push = e.target.checked; } }), 'With push notifications')),
@@ -119,7 +128,7 @@ function groupCard(g) {
           oninput: e => { g.proxies = e.target.value.split('\n').map(l => l.trim()).filter(Boolean); } }),
         h('p', { className: 'soft', style: 'margin:0 0 8px' }, `One on each line, for ${g.count === 1 ? 'this phone' : `each of the ${g.count} phones`}. ${g.platform === 'web' ? 'All websites then see the address of the proxy.' : 'Your test backend is then reached through the proxy.'}`),
         h('button', { className: 'plain', onclick: () => { g.proxies = []; hide(g, 'own', false); teamPage(); } }, 'Without proxies')) :
-        h('div', { className: 'row' }, h('span', { className: 'soft' }, 'Through this computer'), h('button', { onclick: () => { hide(g, 'own', true); teamPage(); } }, 'Use a proxy for each phone')),
+        h('div', { className: 'row' }, h('span', { className: 'soft' }, several() ? 'Through the computer that it runs on' : 'Through this computer'), h('button', { onclick: () => { hide(g, 'own', true); teamPage(); } }, 'Use a proxy for each phone')),
       g.platform === 'android' && [h('span', {}, 'Services'), h('label', {}, h('input', { type: 'checkbox', checked: g.google, onchange: e => { g.google = e.target.checked; teamPage(); } }), 'Google services: sign-in with Google, push, maps')],
       g.platform === 'android' && !g.google && h('p', { className: 'help' }, 'Phones without Google services run in containers, which need the extra setup in docs/android-containers.md.')));
 }

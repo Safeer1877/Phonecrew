@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // All Android phones with Google services are copies of one master. The master
@@ -149,7 +150,7 @@ func (d *emulatorDevice) remake(ctx context.Context, source, dir, settings strin
 	d.tell("Making the light Android master from " + strings.TrimSuffix(filepath.Base(source), ".avd") + ". This happens once and takes a few minutes.")
 	ways := d.ways()
 	var first error
-	advice := "Update the Android Emulator in Android Studio (Settings, Android SDK, SDK Tools), then start again"
+	advice := "Update the Android Emulator in Settings, at \"What phones need\", then start again"
 	for i, w := range ways {
 		if w.plain {
 			if settings, err = originalConfig(source); err != nil {
@@ -250,7 +251,7 @@ func (d *emulatorDevice) prepare(ctx context.Context, slot int, w way) error {
 		return err
 	}
 	serial := emulatorSerial(n.port)
-	installed, err := adb(ctx, serial, "shell", "pm", "list", "packages", "-e")
+	installed, err := patiently(ctx, serial, "pm", "list", "packages", "-e")
 	if err != nil {
 		return err
 	}
@@ -262,7 +263,7 @@ func (d *emulatorDevice) prepare(ctx context.Context, slot int, w way) error {
 	}
 	// No animations: they cost drawing time and make scripts wait.
 	for _, name := range []string{"window_animation_scale", "transition_animation_scale", "animator_duration_scale"} {
-		if _, err := adb(ctx, serial, "shell", "settings", "put", "global", name, "0"); err != nil {
+		if _, err := patiently(ctx, serial, "settings", "put", "global", name, "0"); err != nil {
 			return err
 		}
 	}
@@ -273,10 +274,7 @@ func (d *emulatorDevice) prepare(ctx context.Context, slot int, w way) error {
 	// Google's id for a phone, which push and sign-in use, must not be the same
 	// on every copy. Without one, each copy asks for its own.
 	for _, name := range []string{"com.google.android.gsf", "com.google.android.gms"} {
-		if err := waitFor(ctx, "making the master anonymous", adbPatience, func() (bool, error) {
-			_, err := adb(ctx, serial, "shell", "pm", "clear", name) // fails while Android is still busy starting
-			return err == nil, nil
-		}); err != nil {
+		if _, err := patiently(ctx, serial, "pm", "clear", name); err != nil {
 			return err
 		}
 	}
@@ -295,6 +293,23 @@ func (d *emulatorDevice) prepare(ctx context.Context, slot int, w way) error {
 		_, running := d.note(masterAVD)
 		return !running, nil
 	})
+}
+
+// firstPatience is how long Android may take from saying that it is ready until
+// all of its services are. On a slow computer its upper half may even start once
+// more meanwhile.
+const firstPatience = 2 * time.Minute
+
+// patiently runs a command on a phone that started for the first time.
+func patiently(ctx context.Context, serial string, command ...string) (out string, err error) {
+	for until := time.Now().Add(firstPatience); ; {
+		if out, err = adb(ctx, serial, append([]string{"shell"}, command...)...); err == nil || time.Now().After(until) {
+			return out, err
+		}
+		if gone := pause(ctx, pollEvery); gone != nil {
+			return "", err
+		}
+	}
 }
 
 // ownID gives a copy its own ANDROID_ID, the id that apps see. Android makes a
@@ -355,7 +370,8 @@ var (
 )
 
 // sourceAVD finds the folder of a virtual device made in Android Studio. With
-// no name it picks one with Google services, best an image that isn't locked.
+// no name it picks one with Google services, best an image that isn't locked, or
+// else the one that Phonecrew made itself (see androidtools.go).
 func sourceAVD(name string) (string, error) {
 	home, _ := os.UserHomeDir()
 	where := os.Getenv("ANDROID_AVD_HOME")
@@ -406,7 +422,10 @@ func sourceAVD(name string) (string, error) {
 	case name != "":
 		return "", fmt.Errorf("Android Studio has no virtual device called %q (it has: %s)", name, listOr(names, "none"))
 	case best == "":
-		return "", errors.New("make one phone in Android Studio first: Device Manager, Add a new device, any phone, and an image with \"Google APIs\" or \"Google Play\"")
+		if _, err := os.Stat(filepath.Join(ownPhone(), "config.ini")); err == nil {
+			return ownPhone(), nil
+		}
+		return "", errors.New("Android is not on this computer yet: Phonecrew can get it for you in Settings, at \"What phones need\"")
 	}
 	return best, nil
 }

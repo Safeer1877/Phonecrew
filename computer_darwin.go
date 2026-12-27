@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"os"
 	"os/exec"
 	"strconv"
@@ -79,3 +80,26 @@ func keepAwake(ctx context.Context) {
 		go cmd.Wait()
 	}
 }
+
+func totalMemoryMB() int {
+	size, _ := unix.SysctlUint64("hw.memsize")
+	return int(size >> 20)
+}
+
+// chooseFile opens the Mac's own window for files.
+func chooseFile(ctx context.Context, platform string) (string, error) {
+	script := `POSIX path of (choose file with prompt "Choose the simulator build of your iPhone app (.app)" of type {"com.apple.application-bundle"})`
+	if platform == "android" {
+		script = `POSIX path of (choose file with prompt "Choose your Android app (.apk)" of type {"apk"})`
+	}
+	out, err := output(ctx, nil, "osascript", "-e", "activate", "-e", script)
+	if err != nil && strings.Contains(err.Error(), "-128") { // Cancel
+		return "", nil
+	}
+	return out, err
+}
+
+// noVirtual has nothing to add: every Mac that Phonecrew runs on can do it.
+func noVirtual() (why string, fixable bool) { return "", false }
+
+func switchOnVirtual() error { return errors.New("there is nothing to switch on, on a Mac") }

@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"strings"
-	"syscall"
 	"time"
 )
 
@@ -46,6 +45,7 @@ const (
 	On     State = "on"
 	Off    State = "off"
 	Asleep State = "asleep"
+	Away   State = "away" // its computer can't be reached
 )
 
 var errClosed = errors.New("the app is not running any more. It crashed, or closed itself")
@@ -76,7 +76,7 @@ func output(ctx context.Context, extraEnv []string, name string, args ...string)
 		what += " " + args[0]
 	}
 	cmd := exec.CommandContext(ctx, name, args...)
-	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
+	cmd.Cancel = func() error { return askToEnd(cmd.Process.Pid) }
 	cmd.WaitDelay = 5 * time.Second
 	cmd.Env = append(os.Environ(), extraEnv...)
 	var stdout, stderr bytes.Buffer
@@ -104,6 +104,7 @@ func run(ctx context.Context, name string, args ...string) error {
 
 // waitFor repeats check until it succeeds, reports a fatal error, or time runs out.
 func waitFor(ctx context.Context, what string, limit time.Duration, check func() (bool, error)) error {
+	all := ctx // of which this is a part
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	for {
@@ -113,8 +114,11 @@ func waitFor(ctx context.Context, what string, limit time.Duration, check func()
 		}
 		select {
 		case <-ctx.Done():
-			if ctx.Err() == context.DeadlineExceeded {
+			switch {
+			case all.Err() == nil:
 				return fmt.Errorf("%s took longer than %s", what, limit)
+			case all.Err() == context.DeadlineExceeded:
+				return fmt.Errorf("%s took too long", what)
 			}
 			return ctx.Err()
 		case <-time.After(pollEvery):
