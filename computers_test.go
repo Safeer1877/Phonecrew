@@ -83,6 +83,42 @@ const farCrew = `groups:
   - {name: bosses, platform: android, count: 1, app: crew, computer: "%s", flow: approve.yaml, accounts: [{username: b1, password: c}]}
 `
 
+// Phones from before the first computer joined are counted where they are.
+func TestCountAfterJoining(t *testing.T) {
+	main := newDesk(t, crewOfThree)
+	main.must(main.finish(request{Action: "start"}))
+	main.must(main.finish(request{Action: "stop", Only: []string{main.s.fleet.c.phones[0].Name}}))
+	main.lends(newHelper(t, "ios", "android"), false)
+	main.s.refresh()
+	count := func(why string) {
+		t.Helper()
+		if all := main.computers(); all[0].On != 2 || all[0].Phones != 3 || all[1].On != 0 || all[1].Phones != 0 {
+			t.Errorf("%s, 2 of 3 phones are on here, and the control room says %d of %d here and %d of %d there", why, all[0].On, all[0].Phones, all[1].On, all[1].Phones)
+		}
+	}
+	count("at first")
+	h := main.s.fleet.homes
+	main.must(h.forget(main.s.fleet.c.phones[1].Name)) // as if an older version had started it
+	count("with one that nobody wrote down")
+}
+
+// A computer that was just allowed gets a moment to answer before the page says
+// that it can't be reached.
+func TestNewComputerConnects(t *testing.T) {
+	main := newDesk(t, crewOfThree)
+	main.s.others.are([]member{{id: "far", name: "Laptop", reach: func(context.Context) (net.Conn, error) { return nil, errAway }}})
+	if c := main.computers()[1]; c.State != computerComing || len(c.Problems) > 0 {
+		t.Errorf("at first it is %q with the problems %q", c.State, c.Problems)
+	}
+	h := main.s.others.of("far")
+	h.mu.Lock()
+	h.added = time.Now().Add(-awayAfter)
+	h.mu.Unlock()
+	if c := main.computers()[1]; c.State != computerAway || len(c.Problems) != 1 {
+		t.Errorf("later it is %q with the problems %q", c.State, c.Problems)
+	}
+}
+
 // Everything that people do with phones works on those of another computer,
 // whichever of the two made the connection.
 func TestPhonesOnAnotherComputer(t *testing.T) {

@@ -56,7 +56,7 @@ const gb = mb => mb >= 10240 ? Math.round(mb / 1024) + ' GB' : (mb / 1024).toFix
 
 function machine(c) {
   const on = c.state === 'on', runs = Object.keys(KINDS).filter(k => c.ready?.[k].ok), lacks = Object.keys(KINDS).filter(k => c.ready && !c.ready[k].ok), name = c.id ? c.name : here.far?.name ?? c.name;
-  const word = c.state === 'away' ? 'Can\u2019t be reached' : c.state === 'old' ? 'Needs an update' : c.paused ? 'Takes a break' : c.id ? 'Joined' : owner() ? 'This computer' : 'The computer you control';
+  const word = c.state === 'away' ? 'Can\u2019t be reached' : c.state === 'coming' ? 'Connecting\u2026' : c.state === 'old' ? 'Needs an update' : c.paused ? 'Takes a break' : c.id ? 'Joined' : owner() ? 'This computer' : 'The computer you control';
   return h('section', { className: `card machine ${c.state}${c.problems.length ? ' trouble' : ''}`, 'data-id': c.id, 'aria-label': name },
     h('header', {}, icon('computers'), h('div', {}, h('h2', {}, name), h('small', {}, [c.system, c.cores && `${c.cores} cores`, c.memory_mb && gb(c.memory_mb)].filter(Boolean).join(', '))), h('span', { className: 'state' }, h('i', {}), word)),
     c.problems.map(p => h('p', { className: 'bad' }, icon('warn'), h('span', {}, p))),
@@ -80,7 +80,7 @@ function numbers() {
   const all = state.computers, on = state.phones.filter(isOn).length;
   $('#total').textContent = !all.length ? '' : [several() && many(all.length, 'computer'), state.phones.length ? `${on} of ${many(state.phones.length, 'phone')} on` : several() ? 'no phones yet' : 'No phones yet'].filter(Boolean).join(', ');
   for (const c of all) {
-    const card = document.querySelector(`.machine[data-id="${CSS.escape(c.id)}"]`), known = c.memory_mb > 0, live = c.state !== 'away' && known;
+    const card = document.querySelector(`.machine[data-id="${CSS.escape(c.id)}"]`), known = c.memory_mb > 0, live = !['away', 'coming'].includes(c.state) && known;
     if (!card) continue;
     const put = (key, text, part, low) => {
       const el = card.querySelector(`[data-m=${key}]`), bar = el.querySelector('.meter');
@@ -94,7 +94,7 @@ function numbers() {
     put('memory', live ? c.free + '%' : '\u2013', live ? c.free / 100 : 0, c.free < 20);
     put('disk', live && c.disk_mb ? gb(c.disk_mb) : '\u2013', live ? Math.min(1, c.disk_mb / 204800) : 0, c.disk_mb < 10240);
     const way = card.querySelector('[data-n=way]');
-    if (way) way.textContent = c.state === 'away' ? (known ? 'Last here ' + when(c.seen) : 'Not here yet') : `${c.delay} ms away, Phonecrew ${c.version}`;
+    if (way) way.textContent = c.state === 'coming' ? '' : c.state === 'away' ? (known ? 'Last here ' + when(c.seen) : 'Not here yet') : `${c.delay} ms away, Phonecrew ${c.version}`;
   }
   const l = state.lent;
   if (l && $('#lent')) $('#lent').textContent = l.gone ? '' : `${l.on} of ${many(l.phones, 'phone')} on now.`;

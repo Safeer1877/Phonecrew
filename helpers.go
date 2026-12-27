@@ -55,6 +55,7 @@ type helper struct {
 	open    map[net.Conn]bool
 	here    bool
 	missed  int // pulses without an answer
+	added   time.Time
 	seen    time.Time
 	delay   time.Duration
 	last    *pulse
@@ -110,10 +111,11 @@ func (hs *helpers) add(m member) *helper {
 			hs.s.log.add(err.Error())
 		}
 	}
-	h := &helper{id: m.id, label: label, all: hs, reach: m.reach, poke: make(chan struct{}, 1), sums: map[string]string{}, waiting: make(chan net.Conn, 16), open: map[net.Conn]bool{}, ports: map[int]bool{}}
+	h := &helper{id: m.id, label: label, all: hs, reach: m.reach, poke: make(chan struct{}, 1), sums: map[string]string{}, added: time.Now(), waiting: make(chan net.Conn, 16), open: map[net.Conn]bool{}, ports: map[int]bool{}}
 	h.ctx, h.end = context.WithCancel(hs.s.base)
 	h.wire = &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) { return h.dial(ctx) }, MaxIdleConnsPerHost: 8, IdleConnTimeout: time.Minute, DisableCompression: true}
 	go h.keepUp()
+	time.AfterFunc(awayAfter, hs.s.news.happened) // by now it is here, or the page says that it can't be reached
 	return h
 }
 

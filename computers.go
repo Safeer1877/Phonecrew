@@ -13,7 +13,7 @@ import (
 type computerState struct {
 	ID string `json:"id"` // empty for this computer
 	gauge
-	State    string    `json:"state"` // on, away or old: its Phonecrew doesn't fit this one
+	State    string    `json:"state"` // on, coming, away or old: its Phonecrew doesn't fit this one
 	Delay    int       `json:"delay"` // ms, there and back
 	Seen     time.Time `json:"seen"`
 	On       int       `json:"on"`     // phones of this setup that run there
@@ -26,9 +26,10 @@ type computerState struct {
 }
 
 const (
-	computerOn   = "on"
-	computerAway = "away"
-	computerOld  = "old"
+	computerOn     = "on"
+	computerComing = "coming" // it was added a moment ago, and hasn't answered yet
+	computerAway   = "away"
+	computerOld    = "old"
 )
 
 // computers lists them, this one first.
@@ -42,11 +43,12 @@ func (s *Server) computers() []computerState {
 		reserve = *f.c.Limits.MinFreePercent
 		for _, p := range f.c.phones {
 			at, known := f.homes.of(p.Name)
-			if known || s.others.none() {
-				lives[at]++
-			}
-			if state := states[p.Name]; state == On || state == Asleep {
+			runs := states[p.Name] == On || states[p.Name] == Asleep
+			if runs {
 				on[at]++
+			}
+			if known || runs || s.others.none() {
+				lives[at]++
 			}
 			if p.Computer != "" { // nobody chose this for the others, so it is no problem of that computer
 				if id, _, err := f.wish(p); err == nil {
@@ -74,6 +76,8 @@ func (s *Server) computers() []computerState {
 					c.State = computerOld
 				}
 			}
+		} else if time.Since(h.added) < awayAfter {
+			c.State = computerComing
 		}
 		h.mu.Unlock()
 		c.Name = h.label
@@ -90,6 +94,8 @@ func (s *Server) computers() []computerState {
 func (c computerState) problems(reserve int, wants map[string]bool, open bool) []string {
 	out := []string{}
 	switch c.State {
+	case computerComing:
+		return out
 	case computerAway:
 		if c.Calls && !open {
 			return append(out, "Other computers can't come in here. Switch that on, on this page.")

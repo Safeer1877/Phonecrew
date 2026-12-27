@@ -223,6 +223,9 @@ func (f *Fleet) start(ctx context.Context, p *Phone) error {
 	if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
 		return fmt.Errorf("it didn't start within %s", limit)
 	}
+	if _, known := f.homes.of(p.Name); err == nil && !known && p.kept == nil && f.others != nil && f.others.none() {
+		return f.homes.set(p.Name, here) // for when another computer joins
+	}
 	return err
 }
 

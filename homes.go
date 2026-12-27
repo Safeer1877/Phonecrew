@@ -131,7 +131,7 @@ func (r room) left(p *Phone, need int) int {
 func (f *Fleet) settle(ctx context.Context, phones []*Phone) map[*Phone]error {
 	failed := map[*Phone]error{}
 	if f.others.none() {
-		return failed // they are all here, and go on being here if another computer joins
+		return failed // they are all here, and start writes that down
 	}
 	var rooms []room
 	var found map[string]string
@@ -199,7 +199,7 @@ func (f *Fleet) move(ctx context.Context, p *Phone, from, to string) {
 }
 
 // find looks for phones that exist already although nobody wrote down where:
-// those from before the first computer joined.
+// those that an older version made, or that were removed from the setup.
 func (f *Fleet) find(ctx context.Context) map[string]string {
 	found := map[string]string{}
 	for at, looked := range f.others.lookAt(ctx, f) {
