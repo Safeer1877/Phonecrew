@@ -39,6 +39,7 @@ type follower struct {
 	anew   bool               // what is remembered from before doesn't count any more
 	own    bool               // it did the same, and shows the screen of its own role
 	asks   *view              // a question that nobody has answered yet, see dialogs.go
+	helped time.Time          // when a person last answered on this very phone
 
 	// Only used by run:
 	held    string  // the start of the leader's own login, see write
