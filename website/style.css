@@ -279,7 +279,7 @@ th small { display: block; font-size: var(--small); font-weight: 400; color: var
 /* ---------- Questions ---------- */
 #faq { display: grid; gap: 32px var(--between); interpolate-size: allow-keywords; }
 @media (min-width: 900px) { #faq { grid-template-columns: 4fr 8fr; } #faq h2 { position: sticky; top: 112px; align-self: start; } }
-details { border-bottom: 1px solid var(--line); }
+details { scroll-margin-top: 28px; border-bottom: 1px solid var(--line); }
 details:first-child { border-top: 1px solid var(--line); }
 summary { display: flex; justify-content: space-between; gap: 24px; align-items: center; padding: 20px 0; font-size: 19px; font-weight: 580; letter-spacing: -.01em; cursor: pointer; list-style: none; }
 summary::-webkit-details-marker { display: none; }
