@@ -10,6 +10,7 @@ cd "$(dirname "$0")/.."
 
 winres_version=0.3.3 # puts the icon and the version into a Windows program
 eval "$(grep -E '^runner_version=[0-9.]+$' "Start Phonecrew.command")"
+eval "$(grep -oE '^agent_device_version=v[0-9.]+' release/build.sh)"
 
 version="$(sed -nE 's/^(const|var)? *version *= "(.*)"$/\2/p' main.go)"
 work="$(mktemp -d)"
@@ -54,10 +55,12 @@ program linux arm64 "$work/arm64/phonecrew"
 # The licenses of everything inside, in one file. A program with a module that
 # has none is not made.
 {
-	for file in LICENSE NOTICE; do
+	for file in LICENSE NOTICE THIRD_PARTY_NOTICES.md; do
 		if [ -f "$file" ]; then printf '===== Phonecrew: %s =====\n\n' "$file"; cat "$file"; echo; fi
 	done
-	printf '===== Go =====\n\n'
+	printf '===== agent-device, parts of which are in maestro-runner =====\n\n'
+	curl -fsSL --retry 3 "https://raw.githubusercontent.com/callstackincubator/agent-device/$agent_device_version/LICENSE"
+	printf '\n===== Go =====\n\n'
 	cat "$(go env GOROOT)/LICENSE"
 	{
 		echo "$runner@v$runner_version"
