@@ -34,7 +34,6 @@ async function open(scale) {
   const key = fs.readFileSync(path.join(work, '.phonecrew', 'key'), 'utf8').trim();
   await context.addCookies([{ name: 'phonecrew', value: key, url: base, sameSite: 'Strict' }]);
   await context.addInitScript(t => {
-    Object.defineProperty(navigator, 'platform', { get: () => 'MacIntel' }); // shows the keys of a Mac
     localStorage.setItem('toured', 1); localStorage.setItem('theme', t); for (const s of ['app', 'logins', 'script']) localStorage.setItem('later-' + s, 1);
   }, theme);
   page = await context.newPage();
@@ -311,25 +310,62 @@ async function team() {
   await finish();
 }
 
-// computers joins a second Phonecrew, which plays the laptop.
+// computers joins two more Phonecrews, which play a cloud server and a laptop.
+// Phones that were on before stay where they are, so the ones of the film start anew.
 async function computers() {
-  const home = path.join(work, 'laptop'), port = PORT + 20;
-  fs.mkdirSync(home);
-  named('Laptop', ['page', '--no-browser', '--port', String(port), '-f', path.join(home, 'fleet.yaml')], home);
-  await wait(2000);
-  const key = fs.readFileSync(path.join(home, '.phonecrew', 'key'), 'utf8').trim();
+  const join = async (name, port) => {
+    const home = path.join(work, name), { door } = await state();
+    fs.mkdirSync(home);
+    named(name, ['lend', door.codes[0].code, '--port', String(port), '-f', path.join(home, 'fleet.yaml')], home);
+    await app.getByRole('button', { name: 'Allow', exact: true }).waitFor();
+  };
   const post = (what, body) => app.locator('body').evaluate((_, [what, body]) => fetch('/api/' + what, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(r => r.text()), [what, body]);
-  const code = async () => { await post('door/code', {}); await wait(500); return (await state()).door.codes[0].code; };
-  await post('door', { on: true });
-  const joined = await fetch(`http://localhost:${port}/api/here/join`, { method: 'POST', headers: { 'Content-Type': 'application/json', Cookie: 'phonecrew=' + key }, body: JSON.stringify({ code: await code() }) });
-  if (!joined.ok) throw new Error('joining: ' + await joined.text());
-  await app.getByRole('button', { name: 'Allow', exact: true }).click();
+  const all = (await state()).phones.map(p => p.name), of = group => all.filter(name => name.startsWith(group)), fresh = async names => { await ask({ action: 'erase', only: names }); await calm(); };
+  const allowed = async name => { await app.locator('.machine').filter({ hasText: name }).getByText('Runs browser phones').waitFor(); };
+  await page.keyboard.press('Escape');
+  await fresh(all.filter(name => !name.startsWith('cleaners')));
+  for (const seen of ['Results', 'Activity', 'Computers']) await side(seen); // no news in the side bar
+  await wait(6000); // and none at the bottom
+  await say('When one computer is too small, add another');
+  await roll('computers');
   await wait(1500);
-  await side('Computers');
-  await code();
+  await press('Add a computer');
   await wait(700);
+  await press('Show a code');
+  await say('Type this code there, in Phonecrew or in its terminal');
+  await wait(2600);
+  pause();
+  await join('Cloud-1', PORT + 20);
+  resume();
+  await say('Nobody gets in without your yes');
+  await wait(1500);
+  await press('Allow');
+  await allowed('Cloud-1');
+  await wait(2200);
+  await say('New phones go where there is most room');
+  await click(app.getByRole('button', { name: /^Phones/ }).first());
+  await wait(900);
+  await click(app.locator('#desk').getByRole('button', { name: /^Start/ }));
+  await wait(2500);
+  pause();
+  await calm();
+  await wait(1500);
+  resume();
+  await wait(1800);
+  await say('One page shows how every computer is doing');
+  await click(app.getByRole('button', { name: /^Computers/ }).first());
+  await wait(3500);
+  await finish();
+  await post('door/code', {});
+  await wait(1000);
+  await join('Laptop-2', PORT + 40);
+  await app.getByRole('button', { name: 'Allow', exact: true }).click();
+  await allowed('Laptop-2');
+  await fresh([...of('managers'), ...of('supervisors')]);
+  await ask({ action: 'start' });
+  await calm();
+  await wait(4000);
   await still('computers');
-  await post('door', { on: false });
 }
 
 async function main() {
@@ -338,7 +374,7 @@ async function main() {
   execFileSync('go', ['build', '-o', path.join(work, 'app'), './demo/app'], { cwd: root });
   fs.copyFileSync(path.join(__dirname, 'fleet.yaml'), path.join(work, 'fleet.yaml'));
   run(path.join(work, 'app'), [], work);
-  named('Studio', ['page', '--no-browser', '-f', path.join(work, 'fleet.yaml')], work);
+  named('Office-PC', ['page', '--no-browser', '-f', path.join(work, 'fleet.yaml')], work);
   await wait(1500);
   browser = await chromium.launch({ args: ['--force-device-scale-factor=1.5'] }); // the films are as sharp as this
   await open(1.5);

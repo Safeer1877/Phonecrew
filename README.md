@@ -3,25 +3,37 @@
 </p>
 
 <p align="center">
-  Run many light iPhones, Android phones and browser phones at the same time, each with its own
-  role, login and IP address, and control them all from one page. On Windows, Mac and
-  Linux, on one computer or on many.
+  Test your app the way a whole team uses it. Phonecrew runs many iPhones, Android phones<br>
+  and browser phones at once, each with its own role, login and IP address, and you control<br>
+  them all from one page. On one computer, or on many.
+</p>
+
+<table align="center">
+<tr>
+<td align="center" width="33%"><a href="https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.5.0-windows.zip"><img src="docs/images/download-windows.png" width="250" alt="Download for Windows"></a></td>
+<td align="center" width="33%"><a href="https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.5.0.dmg"><img src="docs/images/download-mac.png" width="250" alt="Download for Mac"></a></td>
+<td align="center" width="33%"><a href="https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.5.0-linux.tar.gz"><img src="docs/images/download-linux.png" width="250" alt="Download for Linux"></a></td>
+</tr>
+<tr>
+<td valign="top">Runs Android phones and browser phones.</td>
+<td valign="top">Runs iPhones, Android phones and browser phones.</td>
+<td valign="top">Runs Android phones and browser phones, also on a server without a screen.</td>
+</tr>
+<tr>
+<td valign="top"><sub>Windows 10 or 11, Intel or AMD processor. 41 MB</sub></td>
+<td valign="top"><sub>Apple silicon (M1 or newer), macOS 15 or newer. 83 MB</sub></td>
+<td valign="top"><sub>Intel or AMD processor. 41 MB. For ARM, <a href="https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.5.0-linux-arm64.tar.gz">there is another file</a>, for browser phones only.</sub></td>
+</tr>
+</table>
+
+<p align="center">
+  <sub>Version 1.5.0, free, under the <a href="#license">Apache License 2.0</a>. <a href="https://github.com/Safeer1877/Phonecrew/tree/downloads#check-the-files">Check a download</a></sub>
 </p>
 
 <p align="center">
-  <b><a href="https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.5.0-windows.zip">Download for Windows</a></b> &nbsp;&nbsp;&nbsp;
-  <b><a href="https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.5.0.dmg">Download for Mac</a></b> &nbsp;&nbsp;&nbsp;
-  <b><a href="https://github.com/Safeer1877/Phonecrew/raw/downloads/Phonecrew-1.5.0-linux.tar.gz">Download for Linux</a></b>
-</p>
-
-<p align="center">
-  <sub>Version 1.5.0. Windows 10 or 11, Linux, or a Mac with Apple silicon and macOS 15 or newer.<br>
-  Use one computer, or <a href="#many-computers-one-control-room">join many into one</a>.</sub>
-</p>
-
-<p align="center">
+  <a href="#see-it-work">See it work</a> &nbsp;&nbsp;&nbsp;
   <a href="#get-started">Get started</a> &nbsp;&nbsp;&nbsp;
-  <a href="#a-look-around">A look around</a> &nbsp;&nbsp;&nbsp;
+  <a href="#many-computers-one-control-room">Many computers</a> &nbsp;&nbsp;&nbsp;
   <a href="#ask-an-ai-to-do-it">Use it with AI</a> &nbsp;&nbsp;&nbsp;
   <a href="#what-is-proven-so-far">What is proven</a> &nbsp;&nbsp;&nbsp;
   <a href="#guides">Guides</a>
@@ -30,14 +42,14 @@
 <br>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/demo-dark.gif">
-  <img src="docs/images/demo-light.gif" alt="Demo: some guards are chosen, one phone is used by hand while the others do the same, and then a check runs on all 12 phones and shows its result">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/follow-dark.gif">
+  <img src="docs/images/follow-light.gif" alt="Demo: three guards are chosen, and one of them is used by hand. The other two sign in with their own logins, clock in and open the same shift">
 </picture>
 
-<p align="center">
-  <sub>The real Phonecrew page with a made-up staff app on 12 browser phones. Browser phones are real
-  browsers in the size of a phone, not simulators. The demo doesn't show how fast simulators are.</sub>
-</p>
+> [!NOTE]
+> **What was tried on real computers so far:** iPhones and browser phones on a Mac. Everything else
+> ran on computers in the cloud, and on Windows no phone has run yet.
+> [What is proven so far](#what-is-proven-so-far) says exactly what was tried, and where.
 
 ## Why Phonecrew
 
@@ -55,7 +67,7 @@ Tap on one phone, and the others press the same button on their own screens. Eac
 <td width="33%" valign="top">
 <img src="docs/images/icon-script.svg" width="46" alt=""><br><br>
 <b>Tests without code</b><br>
-Four checks are ready to run. For your own, do it once on a phone and press <b>Save</b>, or put steps in order.
+Four checks are ready to run. For your own, do it once on a phone and save it, or put steps in order.
 </td>
 <td width="33%" valign="top">
 <img src="docs/images/icon-groups.svg" width="46" alt=""><br><br>
@@ -67,7 +79,7 @@ Guards, cleaners and managers each do their own job at the same time, by hand or
 <td width="33%" valign="top">
 <img src="docs/images/icon-ip.svg" width="46" alt=""><br><br>
 <b>An IP for each phone</b><br>
-Your test backend sees a different address for every phone.
+Your test backend sees a different address for every phone, after a small change in your app's test build.
 </td>
 <td width="33%" valign="top">
 <img src="docs/images/icon-google.svg" width="46" alt=""><br><br>
@@ -111,36 +123,37 @@ Claude, ChatGPT and other AI apps can start, watch and use the phones.
 Computers with an ARM processor: a Mac runs all three, Linux only browser phones, and there is no
 Phonecrew for Windows on ARM.
 
+iPhones and Android phones are simulators by Apple and Google, not devices in your hand.
 Give Phonecrew your app as a file, or the address of a website, which opens in Safari on
-iPhones and in Chrome on Android phones. Your app needs a small change to use separate
-IP addresses, and iPhones need a simulator build. [Prepare your app](docs/your-app.md)
-explains both.
+iPhones and in Chrome on Android phones. iPhones need a simulator build of your app: App
+Store downloads can't run on them. Your app also needs a small change to use separate IP
+addresses. [Prepare your app](docs/your-app.md) explains both.
 
-## A look around
+## See it work
+
+These films show the real Phonecrew page with a made-up staff app on 12 browser phones,
+on a cloud computer. Only the pointer and the line of text below were added, and waiting
+was cut. They don't show how fast iPhones or Android phones are.
 
 ### One phone moves them all
 
-Drag over the phones you want, then use one of them. The others look for the same
-button on their own screens, wait for it, and scroll to the same place. Browser phones
-ask the page itself, so they are at the same spot a moment later. A phone that
-can't keep up, for example because something popped up on it, turns red and says
+That is the film at the top. Drag over the phones you want, then use one of them. The
+others look for the same button on their own screens, wait for it, and scroll to the
+same place. Browser phones ask the page itself, so they are at the same spot a moment
+later. A phone that can't keep up, for example because something popped up on it, turns red and says
 why. **Help it** opens it while the others wait, **Tap again** repeats a tap that got
 lost, and **Catch up** repeats what you did since the app or link was opened.
 
 The same button may lead a supervisor to another page than a guard. Such a phone shows
 **Own screen**, and goes on with you.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/phones-dark.png">
-  <img src="docs/images/phones-light.png" alt="The Phones page. One guard is used by hand, and two other guards do the same">
-</picture>
-
 ### Test without writing code
 
-- **Ready-made checks:** does the app open, can everyone sign in, are they still
-  signed in, and a walk through the whole app that leaves alone what sounds like
-  sending, paying, deleting or signing out. They understand apps in about 35
-  languages, close cookie notices, and get past an introduction to the sign-in.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/record-dark.gif">
+  <img src="docs/images/record-light.gif" alt="Demo: a script is recorded on one phone, saved as four steps, and played on all 12 phones. 11 pass, and the one with a wrong password fails">
+</picture>
+
 - **Record:** press **Record a script** on an open phone, use it, and save. Every
   other phone can then do the same with its own login.
 - **Build:** put steps in order, and try them on one phone first.
@@ -150,55 +163,62 @@ The same button may lead a supervisor to another page than a guard. Such a phone
   while Phonecrew is open. It keeps your computer awake for them, and can open by itself
   when you log in.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/scripts-dark.png">
-  <img src="docs/images/scripts-light.png" alt="The Tests page with the ready-made checks and a recorded script of three steps">
-</picture>
-
 ### See what happened on every phone
 
-Each run says which phones passed, which failed and why, with a picture of every
-step. The last 100 runs are kept, and a run can be saved as one file to send to
-your team.
-
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/results-dark.png">
-  <img src="docs/images/results-light.png" alt="The result of a check on 12 phones. 11 passed, and one failed because its password is wrong">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/results-dark.gif">
+  <img src="docs/images/results-light.gif" alt="Demo: the ready-made check Explore the app runs on 12 phones. The result lists every phone, with a picture of each step and the reason why one failed">
 </picture>
 
+Four checks are ready to run: does the app open, can everyone sign in, are they still
+signed in, and a walk through the app that leaves alone what sounds like sending, paying,
+deleting or signing out. They understand apps in about 35 languages,
+close cookie notices, and get past an introduction to the sign-in.
+
+Each run says which phones passed, which failed and why, with a picture of every
+step. You can run only the failed ones again. The last 100 runs are kept, and a run can
+be saved as one file to send to your team.
+
 ### A map of your app
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/map-dark.gif">
+  <img src="docs/images/map-light.gif" alt="Demo: the same run as a map of the screens in the app, with arrows from what was pressed to the screen that came. Then only the way of the managers is shown">
+</picture>
 
 The same run as a map: every screen that was found, and what was pressed to get from
 one to the next. Look at everyone's way, or at that of one role or phone.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/map-dark.png">
-  <img src="docs/images/map-light.png" alt="The map of the app, with eight screens and arrows between them">
-</picture>
-
 ### Set up your team
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/team-dark.gif">
+  <img src="docs/images/team-light.gif" alt="Demo: a new group is added, its kind of phone is chosen, its logins are pasted from a list, and its two phones appear on the Phones page">
+</picture>
 
 Make a group for each role on the **Team** page, choose the kind of phone, and paste
 its logins from a list. iPhones run **light**, with only what one app needs, or
-**complete**, with all of Apple's services. The **+** and **−** next to a group on
+**complete**, with all the services of Apple's simulator. The **+** and **−** next to a group on
 the Phones page add and remove phones.
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/setup-dark.png">
-  <img src="docs/images/setup-light.png" alt="The setup of a group of four guards, each with a login">
-</picture>
 
 ### Make it yours
 
-White or black, or like your computer. The side bar folds away with **⌘B**, and **⌘K** finds
+White or black, or like your computer. The side bar folds away with **⌘B**, **⌘K** finds
 any phone, script or page, and the **View** button sets the size of the phones and
-what stands under them.
+what stands under them. On Windows and Linux, press **Ctrl** instead of **⌘**.
 
 ## Many computers, one control room
 
 When one computer is too small, add more: a PC under the desk, a colleague's laptop, a
 server in the cloud, a Mac for the iPhones. Their phones appear on your page as if they
 were all on yours, and do the same as the phone in your hand.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/computers-dark.gif">
+  <img src="docs/images/computers-light.gif" alt="Demo: a second computer joins with a code and a press on Allow. The phones that were off start, spread over both computers, and the Computers page shows how busy each one is">
+</picture>
+
+<sub>In this film, the second computer is another Phonecrew on the same cloud computer.</sub>
 
 1. On your computer, open **Computers**, press **Add a computer** and **Show a code**.
 2. On the other one, open Phonecrew, choose **Run phones for another computer**, and type
@@ -212,11 +232,6 @@ it. You can also **control** a strong computer from a light laptop, in the same 
 Everything between them is encrypted, with no server in the middle. They only have to reach
 each other: in one network, in a VPN, or because one has an address on the internet.
 [Phonecrew on several computers](docs/computers.md) tells more, also what is not tried yet.
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/computers-dark.png">
-  <img src="docs/images/computers-light.png" alt="The Computers page with three computers. Each shows how many phones are on, and how much memory, processor and disk is free">
-</picture>
 
 ## Ask an AI to do it
 
@@ -234,12 +249,12 @@ The AI never sees the passwords. It can switch phones off, but not delete them.
 | | Status | |
 | --- | --- | --- |
 | **Install on a Mac** | ✅&nbsp;Works | Installed and opened on a 2021 MacBook Pro. |
-| **iPhones** | ✅&nbsp;Works | Five run together on that Mac, each new one ready in 18 seconds. With all five in use at the same moment, the picture follows a finger in 79 ms, at 45 pictures a second. That took 64% of the processor, and 53% of the memory stayed free. |
+| **iPhones** | ✅&nbsp;Works | Five run together on that Mac, each new one ready in 18 seconds. With all five in use at the same moment, the picture follows a finger in 79 ms, at 45 pictures a second. That took 64% of the processor, and 53% of the memory stayed free. Measured with version 1.0.2. |
 | **Browser phones** | ✅&nbsp;Works | 30 at the same time on a cloud computer with 4 cores and 16 GB of memory: started in 21 seconds, all signed in within 5 seconds after that. 10 ran together on the MacBook Pro, with 53% of its memory free. |
 | **One phone moves them all** | 🟡&nbsp;Partly | Browser phones: 11 of five different roles followed a twelfth through a made-up staff app, and were with it a third of a second after most taps, on a cloud computer with 4 cores. Not confirmed on real iPhones since it was rebuilt in version 1.1.0. |
 | **Checks, recording, results, map** | 🟡&nbsp;Partly | Work on 12 browser phones with that app. Not tried on real iPhones or Android phones yet. |
 | **Staying signed in** | 🟡&nbsp;Partly | Browser phones: 30 were still signed in after being switched off and on. iPhones and Android phones keep their storage too, but this is not confirmed on a Mac yet. |
-| **Android** | 🟡&nbsp;Not&nbsp;yet | On that Mac, Google's emulator 37.1.11 freezes while starting. Google lists a fix for freezes at the start in 37.3.10, which has not been tried there yet. |
+| **Android on a Mac** | 🟡&nbsp;Not&nbsp;yet | On that Mac, Google's emulator 37.1.11 freezes while starting. Google lists a fix for freezes at the start in 37.3.10, which has not been tried there yet. |
 | **10 to 15 phones** | 🟡&nbsp;Not&nbsp;yet | Never more than 5 real iPhones at once, and none with Android. |
 | **Linux** | 🟡&nbsp;Partly | Browser phones work on a cloud computer. A real Android 14 phone works there too: Phonecrew fetched Google's tools, prepared the phone, started it, and installed and opened an app, without Android Studio. That computer can't run virtual machines, so it took half an hour, needed longer time limits, and says nothing about the speed. |
 | **Windows** | 🟡&nbsp;Not&nbsp;yet | The program starts and shows its page in Wine, a stand-in for Windows. Nobody has tried it on a real Windows computer yet. |
@@ -397,8 +412,10 @@ program, and keeps everything, your setup too, inside that folder.
 <summary><b>Tests</b></summary>
 <br>
 
-- `go test -race ./...` checks the program's logic in about two minutes, with
+- `go test -race ./...` checks the program's logic in a few minutes, with
   stand-ins for the phone tools. It runs on every push.
+- `node demo/record.js` makes the films of this page again, with the made-up staff app in
+  `demo/app`.
 - `e2e/check.sh iphone`, `emulator` or `containers` runs the whole cycle on real
   simulated phones, with a small app and backend made for it. GitHub can do this
   too: open **Actions**, choose **Real phones**, then **Run workflow**. It uses
