@@ -46,7 +46,7 @@ Every claim comes from the [main README](../README.md) or from
 [docs/proven.md](../docs/proven.md). Two places say how far the version has been tested, each with a
 comment next to it in `index.html`: the answer **What has version 1.5 been tested on?** and the line
 over the downloads. Change both after a test on a real Windows computer or on a Mac. The numbers under
-**Measured, with the conditions** name the computer and, where it was an older one, the version.
+**What we measured, and where** name the computer and, where it was an older one, the version.
 
 The terminal output is a real run of 1.5.0 with `demo/fleet.yaml`, with long lines broken and
 the lines before the summary left out.
