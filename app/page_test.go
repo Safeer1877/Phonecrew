@@ -6,12 +6,13 @@ import (
 	"time"
 )
 
-// opened opens the page itself in a real browser. It borrows the one of a phone.
-func (m *mouse) opened(phone string) (run func(script string, out any), until func(what, script string)) {
+const startButton = `[...document.querySelectorAll('#desk button')].find(b => b.textContent.startsWith('Start'))`
+
+// opened opens the page of a team in a real browser. It borrows the one of a phone.
+func (m *mouse) opened(phone string, team *desk) (run func(script string, out any), until func(what, script string)) {
 	tab, err := m.fleetTab(phone)
 	m.must(err)
-	go m.s.watch() // as when the program runs
-	m.must(tab.open(m.ctx, m.web.URL+"/?key="+m.s.key))
+	m.must(tab.open(m.ctx, team.web.URL+"/?key="+team.s.key))
 	run = func(script string, out any) {
 		m.t.Helper()
 		m.must(tab.run(m.ctx, script, out))
@@ -34,7 +35,8 @@ func (m *mouse) opened(phone string) (run func(script string, out any), until fu
 // lost, no picture goes black, and the phones that copy another one go on.
 func TestTeamGrowsOnThePage(t *testing.T) {
 	m := newMouseFor(t, "{name: shops, platform: web, count: 2}, {name: stores, platform: web, count: 1}, {name: page, platform: web, count: 1}", shopSite(t))
-	run, until := m.opened("page-1")
+	go m.s.watch() // as when the program runs
+	run, until := m.opened("page-1", m.desk)
 	run(`localStorage.setItem('toured', 1); document.querySelector('#tour')?.remove();
 		window.more = group => document.querySelector('[aria-label="More phones in ' + group + '"]').click();
 		window.seen = new Set(); window.black = [];
@@ -58,12 +60,28 @@ func TestTeamGrowsOnThePage(t *testing.T) {
 		t.Errorf("who does the same after the team grew: %+v", crews)
 	}
 
-	const start = `[...document.querySelectorAll('#desk button')].find(b => b.textContent.startsWith('Start'))`
-	until("a button that starts them", `!`+start+`.disabled`)
-	run(`more('stores'); `+start+`.click()`, nil)
+	until("a button that starts them", `!`+startButton+`.disabled`)
+	run(`more('stores'); `+startButton+`.click()`, nil)
 	until("8 phones that are on", `document.querySelector('#howmany').textContent.startsWith('8 of 8 on') && document.querySelectorAll('.phone').length === 8`)
 	var black []string
 	if run(`black`, &black); len(black) > 0 {
 		t.Errorf("pictures went black: %v", black)
 	}
+}
+
+// The page opens together with the program, so it is there before anybody has
+// looked which phones are on.
+func TestPageOpensBeforeThePhonesAreKnown(t *testing.T) {
+	m, team := newMouse(t, 1, shopSite(t)), newDesk(t, smallTeam)
+	run, until := m.opened(m.on[0], team)
+	until("the phones", `document.querySelectorAll('.phone').length === 3 && !!document.querySelector('#desk button')`)
+	var early bool
+	if run(startButton+`.disabled`, &early); !early {
+		t.Error("Start can be pressed before anybody knows which phones are off")
+	}
+	team.s.refresh()
+	until("phones that are off", `document.querySelectorAll('.phone.off .face svg').length === 3`)
+	until("a Start button that works", `!`+startButton+`.disabled`)
+	run(startButton+`.click()`, nil)
+	until("all phones on", `document.querySelector('#howmany').textContent.startsWith('3 of 3 on')`)
 }
