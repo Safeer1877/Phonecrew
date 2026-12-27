@@ -370,7 +370,7 @@ async function computers() {
 
 async function main() {
   fs.mkdirSync(out, { recursive: true });
-  execFileSync('go', ['build', '-o', path.join(work, 'phonecrew'), '.'], { cwd: root });
+  execFileSync('go', ['build', '-o', path.join(work, 'phonecrew'), './app'], { cwd: root });
   execFileSync('go', ['build', '-o', path.join(work, 'app'), './demo/app'], { cwd: root });
   fs.copyFileSync(path.join(__dirname, 'fleet.yaml'), path.join(work, 'fleet.yaml'));
   run(path.join(work, 'app'), [], work);

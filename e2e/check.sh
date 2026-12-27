@@ -7,7 +7,7 @@ cd "$(dirname "$0")/.."
 fleet=e2e/$1.yaml
 export RELAY_KEY=e2e-only-key
 mkdir -p e2e/build
-go build -o e2e/build/phonecrew .
+go build -o e2e/build/phonecrew ./app
 go build -o e2e/build/backend ./e2e/backend
 go build -o e2e/build/byhand ./e2e/byhand
 crew() { word=$1; shift; echo "== phonecrew $word $*"; e2e/build/phonecrew "$word" -f "$fleet" "$@"; }

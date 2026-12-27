@@ -15,7 +15,7 @@ agent_device_version=v0.15.2 # only for its license; maestro-runner has code of 
 ds_store_version=1.3.4 # places the icons in the window
 macos=15.0             # idb needs it
 
-version="$(sed -nE 's/^(const|var)? *version *= "(.*)"$/\2/p' main.go)"
+version="$(sed -nE 's/^(const|var)? *version *= "(.*)"$/\2/p' app/main.go)"
 work="$(mktemp -d)"
 trap 'chmod -R u+w "$work"; rm -rf "$work"' EXIT
 mkdir -p dist "$work/get"
@@ -52,7 +52,7 @@ bundle="$work/disk/Phonecrew.app"
 inside="$bundle/Contents"
 mkdir -p "$inside/MacOS" "$inside/Resources/licenses"
 export CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 GOFLAGS=-trimpath
-go build -ldflags="-s -w" -o "$inside/MacOS/phonecrew" .
+go build -ldflags="-s -w" -o "$inside/MacOS/phonecrew" ./app
 modules="$(go env GOMODCACHE)"
 GOBIN= GOPATH="$work/go" GOMODCACHE="$modules" go install "github.com/mobai-app/simslim/cmd/simslim@v$simslim_version"
 install -m 755 "$work/go/bin/darwin_arm64/simslim" "$tools/simslim"

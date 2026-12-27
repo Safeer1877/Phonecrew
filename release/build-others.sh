@@ -12,10 +12,10 @@ winres_version=0.3.3 # puts the icon and the version into a Windows program
 eval "$(grep -E '^runner_version=[0-9.]+$' "Start Phonecrew.command")"
 eval "$(grep -oE '^agent_device_version=v[0-9.]+' release/build.sh)"
 
-version="$(sed -nE 's/^(const|var)? *version *= "(.*)"$/\2/p' main.go)"
+version="$(sed -nE 's/^(const|var)? *version *= "(.*)"$/\2/p' app/main.go)"
 work="$(mktemp -d)"
-trap 'chmod -R u+w "$work"; rm -rf "$work" rsrc_windows_amd64.syso dist/tools.tar.gz dist/tools.id' EXIT
-mkdir -p dist "$work/Phonecrew"
+trap 'chmod -R u+w "$work"; rm -rf "$work" app/rsrc_windows_amd64.syso app/dist' EXIT
+mkdir -p dist app/dist "$work/Phonecrew"
 
 # The script player. Its maker has no program for Windows, but it is made to be
 # built there too. The helper apps that it puts on Android phones travel with it,
@@ -35,15 +35,15 @@ program() {
 	chmod -R u+w "$work/tools-$1-$2"
 	# The same tools always give the same file, so an update unpacks them again
 	# only when they changed.
-	tar -C "$work/tools-$1-$2" --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --mode=u+rwX,go+rX -cf - maestro-runner | gzip -9n > dist/tools.tar.gz
-	sha256sum dist/tools.tar.gz | cut -c1-16 | tr -d '\n' > dist/tools.id
+	tar -C "$work/tools-$1-$2" --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --mode=u+rwX,go+rX -cf - maestro-runner | gzip -9n > app/dist/tools.tar.gz
+	sha256sum app/dist/tools.tar.gz | cut -c1-16 | tr -d '\n' > app/dist/tools.id
 	local flags="-s -w"
 	# Without windowsgui, a black window would stay open beside the browser.
 	[ "$1" != windows ] || flags="$flags -H windowsgui"
-	GOOS=$1 GOARCH=$2 go build -tags tools -ldflags="$flags" -o "$3" .
+	GOOS=$1 GOARCH=$2 go build -tags tools -ldflags="$flags" -o "$3" ./app
 }
 
-go run "github.com/tc-hib/go-winres@v$winres_version" simply --arch amd64 --manifest gui --icon docs/images/logo.png \
+go run "github.com/tc-hib/go-winres@v$winres_version" simply --out app/rsrc --arch amd64 --manifest gui --icon docs/images/logo.png \
 	--product-name Phonecrew --file-description Phonecrew --original-filename Phonecrew.exe \
 	--copyright "afridi (https://github.com/Safeer1877)" --product-version "$version.0" --file-version "$version.0"
 export CGO_ENABLED=0 GOFLAGS=-trimpath

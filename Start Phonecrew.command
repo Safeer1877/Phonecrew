@@ -38,7 +38,7 @@ get() {
 
 # Everything that decides what gets installed. When it changes, for example
 # after an update of this folder, the setup runs again.
-stamp="$(cat "$self" go.sum ./*.go web/* | shasum -a 256 | cut -d' ' -f1)"
+stamp="$(cat "$self" go.sum app/*.go app/web/* | shasum -a 256 | cut -d' ' -f1)"
 if [ "$(cat "$tools/stamp" 2>/dev/null)" != "$stamp" ]; then
 	echo "Setting up Phonecrew. This takes a few minutes, and only happens the first time and after updates."
 	mkdir -p "$tools"
@@ -70,7 +70,7 @@ if [ "$(cat "$tools/stamp" 2>/dev/null)" != "$stamp" ]; then
 	fi
 	export GOTOOLCHAIN=local GOFLAGS=-trimpath
 	if [ "$go" != go ]; then export GOPATH="$work/gopath" GOCACHE="$work/gocache"; fi
-	"$go" build -ldflags="-s -w" -o "$tools/phonecrew.new" .
+	"$go" build -ldflags="-s -w" -o "$tools/phonecrew.new" ./app
 	mv "$tools/phonecrew.new" "$tools/phonecrew"
 	if [ "$(cat "$tools/simslim.version" 2>/dev/null)" != "$simslim_version" ]; then
 		GOBIN="$tools" "$go" install "github.com/mobai-app/simslim/cmd/simslim@v$simslim_version"
