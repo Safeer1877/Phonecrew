@@ -384,7 +384,7 @@ func (d *emulatorDevice) abortStart(name string, n note, exited <-chan struct{})
 func (d *emulatorDevice) openCopy(ctx context.Context, p *Phone) (n note, err error) {
 	name := d.c.deviceName(p)
 	var w way
-	if err := d.master(ctx, p.Slot, func(i int) error { w = d.ways()[i]; return nil }); err != nil {
+	if err := d.master(ctx, p.Slot, func(chosen way) error { w = chosen; return nil }); err != nil {
 		return note{}, err
 	}
 	n, exited, err := d.start(name, masterAVD, p.Slot, w, "-read-only")
@@ -461,7 +461,7 @@ func (d *emulatorDevice) setClock(ctx context.Context, name, serial string) erro
 
 // booted waits until Android has started.
 func (d *emulatorDevice) booted(ctx context.Context, name string, port int, exited <-chan struct{}) error {
-	return waitFor(ctx, "starting Android", bootLimit, func() (bool, error) {
+	err := waitFor(ctx, "starting Android", bootLimit, func() (bool, error) {
 		select {
 		case <-exited:
 			return false, &closedError{"the emulator", emulatorProblem(d.logFile(name)), d.logFile(name)}
@@ -469,7 +469,21 @@ func (d *emulatorDevice) booted(ctx context.Context, name string, port int, exit
 			return adbReady(ctx, emulatorSerial(port)), nil
 		}
 	})
+	var closed *closedError
+	if err != nil && !errors.As(err, &closed) && ctx.Err() == nil {
+		return &bootTimeoutError{err: err, log: d.logFile(name)}
+	}
+	return err
 }
+
+// bootTimeoutError tells that an emulator stayed running without finishing boot.
+type bootTimeoutError struct {
+	err error
+	log string
+}
+
+func (e *bootTimeoutError) Error() string { return e.err.Error() }
+func (e *bootTimeoutError) Unwrap() error { return e.err }
 
 // closedError tells that an emulator or a browser closed while its phone started.
 type closedError struct{ who, problem, log string }
@@ -516,11 +530,29 @@ var emulatorFeatures = []string{"-feature", "-WiFiPacketStream", "-feature", "-B
 // A way is one of the ways to start the emulator. The master and its copies must
 // use the same one.
 type way struct {
+	name   string   // stable name saved on disk and in the master stamp
 	args   []string // which chip draws, and where the memory is kept
 	costs  string   // compared to the first way, for people
 	stock  bool     // leave Google's network services as they are
 	memory int      // at least this much, in MB
 	plain  bool     // like Android Studio does it, with a window and the original's settings
+}
+
+// resolveWay maps a saved strategy name (or legacy positional index) to a way.
+func resolveWay(ways []way, saved string) (int, bool) {
+	saved = strings.TrimSpace(saved)
+	if saved == "" || len(ways) == 0 {
+		return 0, false
+	}
+	for i, w := range ways {
+		if w.name == saved {
+			return i, true
+		}
+	}
+	if idx, err := strconv.Atoi(saved); err == nil && idx >= 0 && idx < len(ways) {
+		return idx, true
+	}
+	return 0, false
 }
 
 // ways lists them, lightest first. Which ones work depends on the version of the
@@ -545,21 +577,21 @@ func (d *emulatorDevice) ways() []way {
 	// Each way gives up one more thing that Phonecrew does differently from
 	// Android Studio. The last one gives up all of them.
 	ways := []way{
-		{args: alone},
-		{args: alone, stock: true, costs: "the emulator's own network services run too"},
-		{args: slices.Concat(alone, []string{"-feature", "-Vulkan"}), stock: true, costs: noVulkan},
-		{args: alone, stock: true, memory: enough, costs: "every Android phone takes about twice the memory, so fewer fit"},
-		{args: []string{"-gpu", processor, "-feature", "-" + sharedMemory}, costs: draws},
-		{args: []string{"-gpu", chip}, stock: true, memory: enough, plain: true, costs: "as Android Studio does it, with a window for every phone and twice the memory, so fewer fit"},
+		{name: "default", args: alone},
+		{name: "stock", args: alone, stock: true, costs: "the emulator's own network services run too"},
+		{name: "no-vulkan", args: slices.Concat(alone, []string{"-feature", "-Vulkan"}), stock: true, costs: noVulkan},
+		{name: "more-memory", args: alone, stock: true, memory: enough, costs: "every Android phone takes about twice the memory, so fewer fit"},
+		{name: "software-gpu", args: []string{"-gpu", processor, "-feature", "-" + sharedMemory}, costs: draws},
+		{name: "plain", args: []string{"-gpu", chip}, stock: true, memory: enough, plain: true, costs: "as Android Studio does it, with a window for every phone and twice the memory, so fewer fit"},
 	}
 	if !d.keeps() {
 		// Copies can share the memory of the saved master, and use more only for
 		// what they change. Google switches that off with the words "stability issues".
 		ways = []way{
-			{args: []string{"-gpu", chip, "-feature", sharedMemory}},
-			{args: []string{"-gpu", processor, "-feature", sharedMemory}, costs: draws},
-			{args: alone, costs: own},
-			{args: []string{"-gpu", processor, "-feature", "-" + sharedMemory}, costs: draws + ", and " + own},
+			{name: "shared", args: []string{"-gpu", chip, "-feature", sharedMemory}},
+			{name: "shared-software-gpu", args: []string{"-gpu", processor, "-feature", sharedMemory}, costs: draws},
+			{name: "own-memory", args: alone, costs: own},
+			{name: "own-memory-software-gpu", args: []string{"-gpu", processor, "-feature", "-" + sharedMemory}, costs: draws + ", and " + own},
 		}
 	}
 	// The setup may have chosen already.

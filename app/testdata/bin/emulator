@@ -11,6 +11,10 @@ if [ -f "$FAKE/freezes" ] && echo "$*" | grep -qE -f "$FAKE/freezes"; then
 	echo "ERROR        | detected a hanging thread 'QEMU2 main loop'. No response for 15013 ms"
 	exit 134
 fi
+if [ -f "$FAKE/hangs" ] && echo "$*" | grep -qE -f "$FAKE/hangs"; then
+	echo "INFO         | Android emulator version 36.1.9.0 (build_id 1)"
+	exec sleep 30
+fi
 while [ $# -gt 0 ]; do
 	case $1 in -port) port=$2 ;; -avd) avd=$2 ;; -read-only) copy=1 ;; esac
 	shift

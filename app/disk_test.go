@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -362,7 +363,7 @@ func TestEmulatorStartupCleansUpOnCancelAndError(t *testing.T) {
 			t.Fatal(err)
 		}
 		// Build a real fake master using testdata/bin so openCopy skips making one.
-		r.must(d.master(context.Background(), p.Slot, func(int) error { return nil }))
+		r.must(d.master(context.Background(), p.Slot, func(way) error { return nil }))
 		t.Cleanup(func() {
 			if n, ok := d.note(name); ok {
 				endNow(n.pid)
@@ -476,7 +477,7 @@ func TestEmulatorUpSerializedAndWakeExclusive(t *testing.T) {
 		d.c.Android.Fresh = true
 		p := r.c.phones[0]
 		name := d.c.deviceName(p)
-		r.must(d.master(context.Background(), p.Slot, func(int) error { return nil }))
+		r.must(d.master(context.Background(), p.Slot, func(way) error { return nil }))
 
 		bin := t.TempDir()
 		startsLog := filepath.Join(bin, "starts.log")
@@ -602,6 +603,110 @@ exit 0
 		}
 		if lines := strings.Count(string(data), "resume\n"); lines != 1 {
 			t.Fatalf("avd resume called %d times across 5 concurrent Use calls, want 1", lines)
+		}
+	})
+}
+
+func TestAndroidLadderBootTimeoutAndPlainRestore(t *testing.T) {
+	origBoot, origClose := bootLimit, closeLimit
+	bootLimit, closeLimit = 200*time.Millisecond, 500*time.Millisecond
+	t.Cleanup(func() { bootLimit, closeLimit = origBoot, origClose })
+
+	gpuChip := "auto"
+	if runtime.GOOS == "darwin" {
+		gpuChip = "host"
+	}
+	ctx := context.Background()
+
+	t.Run("remake advances on boot timeout and persists strategy name", func(t *testing.T) {
+		r, d := androids(t, "")
+		r.must(os.WriteFile(filepath.Join(r.state, "hangs"), []byte("-gpu "+gpuChip+"\n"), 0o600))
+		r.must(r.Up(ctx, r.c.phones[:1], false))
+		if out := r.out.String(); !strings.Contains(out, "timed out while starting") {
+			t.Errorf("expected timeout fallback message in output, got:\n%s", out)
+		}
+		ready, err := os.ReadFile(filepath.Join(d.avdHome(), masterAVD+".avd", "ready"))
+		r.must(err)
+		fields := strings.Fields(string(ready))
+		if len(fields) != 2 || fields[1] != "software-gpu" {
+			t.Fatalf("master ready = %q, want '<stamp> software-gpu'", strings.TrimSpace(string(ready)))
+		}
+		k, ok, err := d.disk(r.c.deviceName(r.c.phones[0]))
+		r.must(err)
+		if !ok {
+			t.Fatal("expected phone disk")
+		}
+		rawWay, err := os.ReadFile(filepath.Join(k.dir, wayFile))
+		r.must(err)
+		if got := strings.TrimSpace(string(rawWay)); got != "software-gpu" {
+			t.Fatalf("wayFile = %q, want %q", got, "software-gpu")
+		}
+	})
+
+	t.Run("startOwn advances on boot timeout and uses originalConfig on plain", func(t *testing.T) {
+		r, d := androids(t, "")
+		p := r.c.phones[0]
+		name := d.c.deviceName(p)
+		r.must(r.Up(ctx, r.c.phones[:1], false))
+		r.must(r.Down(ctx, r.c.phones[:1], false))
+
+		r.must(os.WriteFile(filepath.Join(r.state, "hangs"), []byte("-no-window\n"), 0o600))
+		r.must(r.Up(ctx, r.c.phones[:1], false))
+		k, ok, err := d.disk(name)
+		r.must(err)
+		if !ok {
+			t.Fatal("expected phone disk")
+		}
+		rawWay, err := os.ReadFile(filepath.Join(k.dir, wayFile))
+		r.must(err)
+		if got := strings.TrimSpace(string(rawWay)); got != "plain" {
+			t.Fatalf("wayFile = %q, want %q", got, "plain")
+		}
+		cfg, err := os.ReadFile(filepath.Join(k.dir, "config.ini"))
+		r.must(err)
+		if strings.Contains(string(cfg), "hw.lcd.vsync=30") {
+			t.Errorf("plain config kept light hw.lcd.vsync=30:\n%s", cfg)
+		}
+		if !strings.Contains(string(cfg), "AvdId="+name+"\n") || !strings.Contains(string(cfg), "hw.ramSize=4096\n") {
+			t.Errorf("plain config missing originalConfigFor values:\n%s", cfg)
+		}
+
+		// Leaving plain restores the saved light config.ini.
+		r.must(r.Down(ctx, r.c.phones[:1], false))
+		lightCfg := "AvdId=" + name + "\nhw.lcd.vsync=30\nhw.cpu.ncore=2\nhw.ramSize=1152\n"
+		r.must(os.WriteFile(filepath.Join(k.dir, "config.ini"), []byte(lightCfg), 0o644))
+		r.must(os.WriteFile(filepath.Join(r.state, "hangs"), []byte("-memory 2560\n"), 0o600))
+		r.must(r.Up(ctx, r.c.phones[:1], false))
+		restored, err := os.ReadFile(filepath.Join(k.dir, "config.ini"))
+		r.must(err)
+		if !strings.Contains(string(restored), "hw.lcd.vsync=30\n") {
+			t.Errorf("config.ini was not restored after falling back from plain:\n%s", restored)
+		}
+	})
+
+	t.Run("wayFile keeps backwards compatibility with legacy integer index", func(t *testing.T) {
+		r, d := androids(t, "")
+		p := r.c.phones[0]
+		name := d.c.deviceName(p)
+		r.must(r.Up(ctx, r.c.phones[:1], false))
+		r.must(r.Down(ctx, r.c.phones[:1], false))
+
+		k, ok, err := d.disk(name)
+		r.must(err)
+		if !ok {
+			t.Fatal("expected phone disk")
+		}
+		r.must(os.WriteFile(filepath.Join(k.dir, wayFile), []byte("4"), 0o644))
+		r.must(os.WriteFile(filepath.Join(r.state, "hangs"), []byte("-gpu "+gpuChip+"\n"), 0o600))
+		before := r.count("-gpu " + gpuChip)
+		r.must(r.Up(ctx, r.c.phones[:1], false))
+		if r.count("-gpu "+gpuChip) != before {
+			t.Errorf("legacy index 4 did not start at software-gpu:\n%s", r.calls())
+		}
+		rawWay, err := os.ReadFile(filepath.Join(k.dir, wayFile))
+		r.must(err)
+		if got := strings.TrimSpace(string(rawWay)); got != "software-gpu" {
+			t.Fatalf("wayFile after boot = %q, want %q", got, "software-gpu")
 		}
 	})
 }
