@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -584,7 +585,7 @@ func TestHelperParkHeaderLimits(t *testing.T) {
 			end:     cancel,
 			ctx:     ctx,
 			open:    map[net.Conn]bool{},
-			ports:   map[int]bool{},
+			ports:   map[int]time.Time{},
 			here:    true,
 			last:    &pulse{Link: lendVersion},
 			waiting: make(chan net.Conn, 1),
@@ -1096,4 +1097,89 @@ func TestRevokingLendingClosesHijackedConnections(t *testing.T) {
 		assertWSClosed(t, "/lend/live", liveWS)
 		assertWSClosed(t, "/lend/devtools", dtWS)
 	})
+}
+
+func TestHelperLeadsPortRestrictionsAndExpiry(t *testing.T) {
+	d := newDesk(t, crewOfThree)
+	d.s.port = 8700
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"link":1}`)
+	}))
+	defer srv.Close()
+
+	h := d.s.others.add(member{id: "helper-1", name: "Helper 1", reach: func(ctx context.Context) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "tcp", strings.TrimPrefix(srv.URL, "http://"))
+	}})
+	t.Cleanup(func() { h.end() })
+	d.s.others.mu.Lock()
+	d.s.others.all = append(d.s.others.all, h)
+	d.s.others.mu.Unlock()
+
+	ctx := context.Background()
+	p := &Phone{
+		Name:   "guards-1",
+		Engine: "web",
+		App:    Build{Web: "http://localhost:8700/api/state"},
+		Proxy:  mustParseURL(t, "http://127.0.0.1:8700"),
+	}
+	d.s.mu.Lock()
+	d.s.fleet.c.phones = append(d.s.fleet.c.phones, p)
+	_ = d.s.homes.set(p.Name, h.id)
+	d.s.mu.Unlock()
+
+	// Phonecrew's own server port must never be tunneled.
+	h.leads(ctx, p, "http://localhost:8700/api/state")
+	h.leads(ctx, p, "http://127.0.0.1:8700/")
+	if h.mayCall(8700) {
+		t.Error("mayCall allowed Phonecrew's own server port 8700")
+	}
+
+	// Non-http/https schemes must be ignored.
+	for _, bad := range []string{"ftp://localhost:9001/x", "file://localhost:9001/x", "ws://localhost:9001/x", "tcp://127.0.0.1:9001"} {
+		h.leads(ctx, p, bad)
+		if h.mayCall(9001) {
+			t.Errorf("mayCall allowed non-http(s) port from %s", bad)
+		}
+	}
+
+	// Valid http/https localhost ports are allowed.
+	h.leads(ctx, p, "http://localhost:9123/page")
+	h.leads(ctx, p, "https://127.0.0.1:9443/app")
+	if !h.mayCall(9123) || !h.mayCall(9443) {
+		t.Errorf("expected valid localhost http/https ports to be allowed (9123=%v, 9443=%v)", h.mayCall(9123), h.mayCall(9443))
+	}
+
+	// hangUp clears learned ports.
+	h.hangUp()
+	if h.mayCall(9123) || h.mayCall(9443) {
+		t.Errorf("expected hangUp to clear learned ports (9123=%v, 9443=%v)", h.mayCall(9123), h.mayCall(9443))
+	}
+
+	// tellAll clears learned ports.
+	h.leads(ctx, p, "http://localhost:9123/page")
+	if !h.mayCall(9123) {
+		t.Fatal("expected 9123 to be allowed after leads")
+	}
+	d.s.others.tellAll()
+	if h.mayCall(9123) {
+		t.Error("expected tellAll to clear learned ports")
+	}
+
+	// Entries older than leadPortTTL expire.
+	h.mu.Lock()
+	h.ports[9555] = time.Now().Add(-leadPortTTL - time.Minute)
+	h.mu.Unlock()
+	if h.mayCall(9555) {
+		t.Error("expected expired port 9555 to be denied")
+	}
+}
+
+func mustParseURL(t *testing.T, raw string) *url.URL {
+	t.Helper()
+	u, err := url.Parse(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return u
 }

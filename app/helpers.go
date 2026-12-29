@@ -60,9 +60,11 @@ type helper struct {
 	last    *pulse
 	told    time.Time
 	since   int
-	ports   map[int]bool // of websites on this computer that phones there open
+	ports   map[int]time.Time // of websites on this computer that phones there open
 	parked  bool
 }
+
+const leadPortTTL = 30 * time.Minute
 
 func newHelpers(s *Server, dir string) (*helpers, error) {
 	hs := &helpers{s: s, path: filepath.Join(dir, "helpers.json"), labels: map[string]string{}}
@@ -110,7 +112,7 @@ func (hs *helpers) add(m member) *helper {
 			hs.s.log.add(err.Error())
 		}
 	}
-	h := &helper{id: m.id, label: label, all: hs, reach: m.reach, poke: make(chan struct{}, 1), sums: map[string]string{}, added: time.Now(), waiting: make(chan net.Conn, 16), open: map[net.Conn]bool{}, ports: map[int]bool{}}
+	h := &helper{id: m.id, label: label, all: hs, reach: m.reach, poke: make(chan struct{}, 1), sums: map[string]string{}, added: time.Now(), waiting: make(chan net.Conn, 16), open: map[net.Conn]bool{}, ports: map[int]time.Time{}}
 	h.ctx, h.end = context.WithCancel(hs.s.base)
 	h.wire = &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) { return h.dial(ctx) }, MaxIdleConnsPerHost: 8, IdleConnTimeout: time.Minute, DisableCompression: true}
 	go h.keepUp()
@@ -260,6 +262,9 @@ func (hs *helpers) rooms(reserve int) []room {
 // tellAll lets them know at once that something about the setup changed.
 func (hs *helpers) tellAll() {
 	for _, h := range hs.list() {
+		h.mu.Lock()
+		clear(h.ports)
+		h.mu.Unlock()
 		select {
 		case h.poke <- struct{}{}:
 		default:
@@ -328,6 +333,7 @@ func (c *farConn) Close() error {
 func (h *helper) hangUp() {
 	h.mu.Lock()
 	open := slices.Collect(maps.Keys(h.open))
+	clear(h.ports)
 	h.mu.Unlock()
 	for _, c := range open {
 		c.Close()
@@ -367,8 +373,10 @@ func (h *helper) pulse() {
 	s.mu.Lock()
 	f := s.fleet
 	s.mu.Unlock()
+	ownPort := h.serverPort()
 	h.mu.Lock()
 	in.Since = h.since
+	h.prunePortsLocked(time.Now())
 	in.Ports = slices.Sorted(maps.Keys(h.ports))
 	h.mu.Unlock()
 	if f != nil {
@@ -377,7 +385,11 @@ func (h *helper) pulse() {
 		for _, p := range f.c.phones {
 			if f.home(p) == h.id {
 				in.Phones = append(in.Phones, onTheWire(p))
-				in.Ports = append(in.Ports, localPorts(p)...)
+				for _, port := range localPorts(p) {
+					if port != ownPort {
+						in.Ports = append(in.Ports, port)
+					}
+				}
 			}
 		}
 	}
@@ -643,20 +655,41 @@ func readParkHeader(conn net.Conn, maxBytes int, idleTimeout, lineTimeout time.D
 	}
 }
 
+func (h *helper) serverPort() int {
+	if h.all != nil && h.all.s != nil {
+		return h.all.s.port
+	}
+	return 0
+}
+
+func (h *helper) prunePortsLocked(now time.Time) {
+	ownPort := h.serverPort()
+	for port, at := range h.ports {
+		if port == ownPort || now.Sub(at) > leadPortTTL {
+			delete(h.ports, port)
+		}
+	}
+}
+
 // mayCall says which ports of this computer phones there may reach: their
 // relay's, and those of websites that the setup or a person sent them to.
 func (h *helper) mayCall(port int) bool {
+	ownPort := h.serverPort()
+	if port <= 0 || port == ownPort {
+		return false
+	}
 	h.mu.Lock()
-	if h.ports[port] {
-		h.mu.Unlock()
+	h.prunePortsLocked(time.Now())
+	_, ok := h.ports[port]
+	h.mu.Unlock()
+	if ok {
 		return true
 	}
-	h.mu.Unlock()
 	s := h.all.s
 	s.mu.Lock()
 	f := s.fleet
 	s.mu.Unlock()
-	return port > 0 && f != nil && slices.ContainsFunc(f.c.phones, func(p *Phone) bool {
+	return f != nil && slices.ContainsFunc(f.c.phones, func(p *Phone) bool {
 		return f.home(p) == h.id && (p.Port == port || slices.Contains(localPorts(p), port))
 	})
 }
@@ -667,21 +700,37 @@ func localPorts(p *Phone) (out []int) {
 	if p.Engine == "web" {
 		links = append(links, p.App.ID)
 	}
-	if p.Proxy != nil {
-		links = append(links, p.Proxy.String())
-	}
 	for _, link := range links {
 		if port := localPort(link); port != 0 {
 			out = append(out, port)
 		}
 	}
+	if p.Proxy != nil {
+		if host := strings.ToLower(p.Proxy.Hostname()); host == "localhost" || host == "127.0.0.1" {
+			port := portOf(p.Proxy)
+			if port == 0 {
+				port, _ = strconv.Atoi(p.Proxy.Port())
+			}
+			if port != 0 {
+				out = append(out, port)
+			}
+		}
+	}
 	return out
 }
 
-// localPort is the port of a link that leads to this computer, or 0.
+// localPort is the port of an http/https link that leads to this computer, or 0.
 func localPort(link string) int {
 	u, err := url.Parse(link)
-	if err != nil || u.Hostname() != "localhost" && u.Hostname() != "127.0.0.1" {
+	if err != nil {
+		return 0
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return 0
+	}
+	host := strings.ToLower(u.Hostname())
+	if host != "localhost" && host != "127.0.0.1" {
 		return 0
 	}
 	return portOf(u)
@@ -690,12 +739,14 @@ func localPort(link string) int {
 // leads makes sure that a link to a website on this computer works there too.
 func (h *helper) leads(ctx context.Context, p *Phone, link string) {
 	port := localPort(link)
-	if port == 0 || port == p.Port || slices.Contains(localPorts(p), port) {
+	if port == 0 || port == h.serverPort() || port == p.Port || slices.Contains(localPorts(p), port) {
 		return
 	}
+	now := time.Now()
 	h.mu.Lock()
-	known := h.ports[port]
-	h.ports[port] = true
+	h.prunePortsLocked(now)
+	_, known := h.ports[port]
+	h.ports[port] = now
 	h.mu.Unlock()
 	if !known {
 		h.pulse()
