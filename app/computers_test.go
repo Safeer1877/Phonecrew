@@ -1119,14 +1119,6 @@ func TestHelperLeadsPortRestrictionsAndExpiry(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	h := d.s.others.add(member{id: "helper-1", name: "Helper 1", reach: func(ctx context.Context) (net.Conn, error) {
-		return (&net.Dialer{}).DialContext(ctx, "tcp", strings.TrimPrefix(srv.URL, "http://"))
-	}})
-	t.Cleanup(func() { h.end() })
-	d.s.others.mu.Lock()
-	d.s.others.all = append(d.s.others.all, h)
-	d.s.others.mu.Unlock()
-
 	ctx := context.Background()
 	p := &Phone{
 		Name:   "guards-1",
@@ -1136,8 +1128,16 @@ func TestHelperLeadsPortRestrictionsAndExpiry(t *testing.T) {
 	}
 	d.s.mu.Lock()
 	d.s.fleet.c.phones = append(d.s.fleet.c.phones, p)
-	_ = d.s.homes.set(p.Name, h.id)
+	_ = d.s.homes.set(p.Name, "helper-1")
 	d.s.mu.Unlock()
+
+	d.s.others.mu.Lock()
+	h := d.s.others.add(member{id: "helper-1", name: "Helper 1", reach: func(ctx context.Context) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "tcp", strings.TrimPrefix(srv.URL, "http://"))
+	}})
+	d.s.others.all = append(d.s.others.all, h)
+	d.s.others.mu.Unlock()
+	t.Cleanup(func() { h.end() })
 
 	// Phonecrew's own server port must never be tunneled.
 	h.leads(ctx, p, "http://localhost:8700/api/state")
