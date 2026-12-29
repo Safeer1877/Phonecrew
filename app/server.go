@@ -80,6 +80,7 @@ type Server struct {
 	removed        int       // phones that exist but are no longer in the setup
 	fresh          time.Time // when states was read
 	watched        time.Time // when a page last asked for the state
+	sessions       map[string]time.Time
 	shutdownLimit  time.Duration
 	stopWokenLimit time.Duration
 }
@@ -96,7 +97,7 @@ func NewServer(ctx context.Context, file string, port int) (*Server, error) {
 	}
 	base, quit := context.WithCancel(ctx)
 	s := &Server{file: abs, key: key, port: port, base: base, quit: quit,
-		scripts: Scripts{filepath.Join(dir, scriptsDir)}, news: newNews(), look: make(chan struct{}, 1), states: map[string]State{}}
+		scripts: Scripts{filepath.Join(dir, scriptsDir)}, news: newNews(), look: make(chan struct{}, 1), states: map[string]State{}, sessions: map[string]time.Time{}}
 	s.log = &activity{changed: s.news.happened, notes: map[string]string{}}
 	s.screens = newScreens(s)
 	s.live = newLive(s)
@@ -598,6 +599,63 @@ func (s *Server) phones(files fs.FS) http.Handler {
 	return mux
 }
 
+const (
+	sessionTTL  = 12 * time.Hour
+	maxSessions = 128
+)
+
+func (s *Server) newSession() (string, error) {
+	var raw [32]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		return "", err
+	}
+	tok := hex.EncodeToString(raw[:])
+	now := time.Now()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.sessions == nil {
+		s.sessions = map[string]time.Time{}
+	}
+	for k, exp := range s.sessions {
+		if !now.Before(exp) {
+			delete(s.sessions, k)
+		}
+	}
+	for len(s.sessions) >= maxSessions {
+		var oldestKey string
+		var oldestExp time.Time
+		for k, exp := range s.sessions {
+			if oldestKey == "" || exp.Before(oldestExp) {
+				oldestKey, oldestExp = k, exp
+			}
+		}
+		if oldestKey == "" {
+			break
+		}
+		delete(s.sessions, oldestKey)
+	}
+	s.sessions[tok] = now.Add(sessionTTL)
+	return tok, nil
+}
+
+func (s *Server) validSession(tok string) bool {
+	if tok == "" {
+		return false
+	}
+	now := time.Now()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	exp, ok := s.sessions[tok]
+	if !ok {
+		return false
+	}
+	if !now.Before(exp) {
+		delete(s.sessions, tok)
+		return false
+	}
+	return true
+}
+
 // guard lets in only the person who opened the page, and apps they gave the
 // key to. Other websites and other programs' pages are turned away.
 func (s *Server) guard(next http.Handler) http.Handler {
@@ -614,20 +672,31 @@ func (s *Server) guard(next http.Handler) http.Handler {
 			http.Error(w, "phonecrew doesn't take requests from other websites", http.StatusForbidden)
 			return
 		}
+		if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" {
+			if !(site == "none" && (r.Method == http.MethodGet || r.Method == http.MethodHead)) {
+				http.Error(w, "phonecrew doesn't take requests from other websites", http.StatusForbidden)
+				return
+			}
+		}
 		h := w.Header()
 		h.Set("Cache-Control", "no-store")
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("Content-Security-Policy", "default-src 'none'; img-src 'self' data: blob:; media-src blob:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self'; frame-src 'self'; frame-ancestors 'self'")
-		if r.URL.Path == "/" && s.isKey(r.URL.Query().Get("key")) {
-			http.SetCookie(w, &http.Cookie{Name: "phonecrew", Value: s.key, Path: "/", HttpOnly: true,
-				SameSite: http.SameSiteStrictMode, MaxAge: 365 * 24 * 3600})
+		if r.URL.Path == "/" && (r.Method == http.MethodGet || r.Method == http.MethodHead) && s.isKey(r.URL.Query().Get("key")) {
+			tok, err := s.newSession()
+			if err != nil {
+				http.Error(w, "could not start a session", http.StatusInternalServerError)
+				return
+			}
+			http.SetCookie(w, &http.Cookie{Name: "phonecrew", Value: tok, Path: "/", HttpOnly: true,
+				SameSite: http.SameSiteStrictMode, MaxAge: int(sessionTTL / time.Second)})
 			http.Redirect(w, r, "/", http.StatusSeeOther) // drop the key from the address bar
 			return
 		}
 		cookie, _ := r.Cookie("phonecrew")
 		bearer, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-		if (cookie == nil || !s.isKey(cookie.Value)) && !s.isKey(bearer) {
+		if (cookie == nil || !s.validSession(cookie.Value)) && !s.isKey(bearer) {
 			http.Error(w, "Open Phonecrew again. It opens this page with the right key.", http.StatusUnauthorized)
 			return
 		}

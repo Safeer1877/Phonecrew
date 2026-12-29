@@ -176,6 +176,23 @@ groups:
 
 func TestOnlyTheOwnerGetsIn(t *testing.T) {
 	d := newDesk(t, crewOfThree)
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	req, _ := http.NewRequest("GET", d.web.URL+"/?key="+d.s.key, nil)
+	resp, err := client.Do(req)
+	d.must(err)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("the start link answered %d, want a redirect that drops the key", resp.StatusCode)
+	}
+	var sessionCookie *http.Cookie
+	for _, c := range resp.Cookies() {
+		if c.Name == "phonecrew" {
+			sessionCookie = c
+		}
+	}
+	if sessionCookie == nil {
+		t.Fatal("start link did not set phonecrew session cookie")
+	}
 	for name, tc := range map[string]struct {
 		change func(*http.Request)
 		want   int
@@ -185,10 +202,14 @@ func TestOnlyTheOwnerGetsIn(t *testing.T) {
 		"with a wrong key":   {func(r *http.Request) { r.Header.Set("Authorization", "Bearer x") }, 401},
 		"from another site":  {func(r *http.Request) { r.Header.Set("Origin", "https://evil.example") }, 403},
 		"under another name": {func(r *http.Request) { r.Host = "evil.example:8700" }, 403},
-		"with the page's key": {func(r *http.Request) {
+		"with the session cookie": {func(r *http.Request) {
+			r.Header.Del("Authorization")
+			r.AddCookie(&http.Cookie{Name: "phonecrew", Value: sessionCookie.Value})
+		}, 200},
+		"with raw master key in cookie": {func(r *http.Request) {
 			r.Header.Del("Authorization")
 			r.AddCookie(&http.Cookie{Name: "phonecrew", Value: d.s.key})
-		}, 200},
+		}, 401},
 	} {
 		for _, path := range []string{"/api/state", "/live/api/devices", "/"} {
 			if code, _ := d.call("GET", path, nil, tc.change); code != tc.want {
@@ -196,15 +217,80 @@ func TestOnlyTheOwnerGetsIn(t *testing.T) {
 			}
 		}
 	}
-	noKey := func(r *http.Request) { r.Header.Del("Authorization") }
-	if code, _ := d.call("GET", "/?key="+d.s.key, nil, noKey); code != 303 {
-		t.Errorf("the start link answered %d, want a redirect that drops the key", code)
-	}
 	if who := readers(t, filepath.Join(d.c.dir, ".phonecrew", "key")); who != "" {
 		t.Errorf("others can read the key: %s", who)
 	}
 	if _, out := d.call("GET", "/api/state", nil, nil); strings.Contains(out, "secret") {
 		t.Error("the page's state contains a password")
+	}
+}
+
+func TestSessionCookieNotMasterKeyAndSecFetchSite(t *testing.T) {
+	d := newDesk(t, crewOfThree)
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+
+	launchReq, _ := http.NewRequest("GET", d.web.URL+"/?key="+d.s.key, nil)
+	launchReq.Header.Set("Sec-Fetch-Site", "none")
+	resp, err := client.Do(launchReq)
+	d.must(err)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("GET /?key= with Sec-Fetch-Site: none = %d, want 303", resp.StatusCode)
+	}
+	var sessionCookie *http.Cookie
+	for _, c := range resp.Cookies() {
+		if c.Name == "phonecrew" {
+			sessionCookie = c
+		}
+	}
+	if sessionCookie == nil {
+		t.Fatal("missing phonecrew session cookie")
+	}
+	if sessionCookie.Value == "" || sessionCookie.Value == d.s.key {
+		t.Errorf("session cookie value must be random and distinct from master key")
+	}
+	if !sessionCookie.HttpOnly || sessionCookie.SameSite != http.SameSiteStrictMode {
+		t.Errorf("cookie flags: HttpOnly=%v SameSite=%v, want true and Strict", sessionCookie.HttpOnly, sessionCookie.SameSite)
+	}
+	if sessionCookie.MaxAge <= 0 || sessionCookie.MaxAge > 12*3600 {
+		t.Errorf("cookie MaxAge = %d, want (0, %d]", sessionCookie.MaxAge, 12*3600)
+	}
+
+	if code, _ := d.call("GET", "/api/state", nil, func(r *http.Request) {
+		r.Header.Del("Authorization")
+		r.AddCookie(&http.Cookie{Name: "phonecrew", Value: sessionCookie.Value})
+	}); code != http.StatusOK {
+		t.Errorf("GET /api/state with session cookie = %d, want 200", code)
+	}
+
+	if code, _ := d.call("GET", "/api/state", nil, func(r *http.Request) {
+		r.Header.Del("Authorization")
+		r.AddCookie(&http.Cookie{Name: "phonecrew", Value: d.s.key})
+	}); code != http.StatusUnauthorized {
+		t.Errorf("GET /api/state with raw master key cookie = %d, want 401", code)
+	}
+
+	for _, tc := range []struct {
+		name   string
+		method string
+		path   string
+		site   string
+		want   int
+	}{
+		{"cross-site POST", "POST", "/api/jobs", "cross-site", http.StatusForbidden},
+		{"cross-site GET", "GET", "/api/state", "cross-site", http.StatusForbidden},
+		{"same-site POST", "POST", "/api/jobs", "same-site", http.StatusForbidden},
+		{"same-site GET", "GET", "/api/state", "same-site", http.StatusForbidden},
+		{"none POST", "POST", "/api/jobs", "none", http.StatusForbidden},
+		{"same-origin GET", "GET", "/api/state", "same-origin", http.StatusOK},
+	} {
+		if code, _ := d.call(tc.method, tc.path, map[string]any{}, func(r *http.Request) {
+			r.Header.Del("Authorization")
+			r.AddCookie(&http.Cookie{Name: "phonecrew", Value: sessionCookie.Value})
+			r.Header.Set("Sec-Fetch-Site", tc.site)
+		}); code != tc.want {
+			t.Errorf("%s: got %d, want %d", tc.name, code, tc.want)
+		}
 	}
 }
 

@@ -213,3 +213,125 @@ func TestPhoneWithItsOwnProxy(t *testing.T) {
 		t.Errorf("got %q", body)
 	}
 }
+
+func TestRelayRejectsCrossOriginCSRF(t *testing.T) {
+	run := func(t *testing.T, configure func(*Config, *Phone), cases []struct {
+		name   string
+		origin string
+		site   string
+		want   int
+	}) {
+		t.Helper()
+		var hit bool
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			hit = true
+			w.WriteHeader(http.StatusOK)
+		}))
+		defer srv.Close()
+		u, _ := url.Parse(srv.URL)
+		c := &Config{backend: u, Relay: RelayConfig{Headers: map[string]string{"X-Relay-Key": "k1"}}}
+		p := &Phone{Name: "guards-1", IP: netip.MustParseAddr("10.77.1.1"), Port: freePort(t)}
+		if configure != nil {
+			configure(c, p)
+		}
+		r, err := StartRelay(c, []*Phone{p})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer r.Close()
+		for _, tc := range cases {
+			hit = false
+			req, _ := http.NewRequest("GET", p.BackendURL()+"/api", nil)
+			if tc.origin != "" {
+				req.Header.Set("Origin", tc.origin)
+			}
+			if tc.site != "" {
+				req.Header.Set("Sec-Fetch-Site", tc.site)
+			}
+			res, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatalf("%s: %v", tc.name, err)
+			}
+			res.Body.Close()
+			if res.StatusCode != tc.want {
+				t.Errorf("%s: status = %d, want %d", tc.name, res.StatusCode, tc.want)
+			}
+			if tc.want == http.StatusForbidden && hit {
+				t.Errorf("%s: forbidden request reached backend", tc.name)
+			}
+		}
+	}
+
+	t.Run("default relay origins", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) { w.WriteHeader(http.StatusOK) }))
+		defer srv.Close()
+		u, _ := url.Parse(srv.URL)
+		c := &Config{backend: u, Relay: RelayConfig{Headers: map[string]string{"X-Relay-Key": "k1"}}}
+		p := &Phone{Name: "guards-1", IP: netip.MustParseAddr("10.77.1.1"), Port: freePort(t)}
+		r, err := StartRelay(c, []*Phone{p})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer r.Close()
+		for _, tc := range []struct {
+			name   string
+			origin string
+			site   string
+			want   int
+		}{
+			{"evil origin", "https://evil.example", "", http.StatusForbidden},
+			{"other localhost port", "http://localhost:9999", "", http.StatusForbidden},
+			{"null origin", "null", "", http.StatusForbidden},
+			{"no origin cross-site", "", "cross-site", http.StatusForbidden},
+			{"relay localhost", fmt.Sprintf("http://localhost:%d", p.Port), "", http.StatusOK},
+			{"relay 127.0.0.1", fmt.Sprintf("http://127.0.0.1:%d", p.Port), "", http.StatusOK},
+			{"relay 10.0.2.2", fmt.Sprintf("http://10.0.2.2:%d", p.Port), "", http.StatusOK},
+			{"no origin no site", "", "", http.StatusOK},
+		} {
+			req, _ := http.NewRequest("GET", p.BackendURL()+"/api", nil)
+			if tc.origin != "" {
+				req.Header.Set("Origin", tc.origin)
+			}
+			if tc.site != "" {
+				req.Header.Set("Sec-Fetch-Site", tc.site)
+			}
+			res, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatalf("%s: %v", tc.name, err)
+			}
+			res.Body.Close()
+			if res.StatusCode != tc.want {
+				t.Errorf("%s: status = %d, want %d", tc.name, res.StatusCode, tc.want)
+			}
+		}
+	})
+
+	t.Run("configured app web origin", func(t *testing.T) {
+		run(t, func(_ *Config, p *Phone) {
+			p.App.Web = "https://app.example.test/login"
+		}, []struct {
+			name   string
+			origin string
+			site   string
+			want   int
+		}{
+			{"configured app web cross-site", "https://app.example.test", "cross-site", http.StatusOK},
+			{"evil origin", "https://evil.example", "", http.StatusForbidden},
+		})
+	})
+
+	t.Run("web engine app id origin", func(t *testing.T) {
+		run(t, func(_ *Config, p *Phone) {
+			p.Engine = "web"
+			p.App.ID = "https://webid.example.test/home"
+		}, []struct {
+			name   string
+			origin string
+			site   string
+			want   int
+		}{
+			{"configured web app id cross-site", "https://webid.example.test", "cross-site", http.StatusOK},
+			{"evil origin", "https://evil.example", "", http.StatusForbidden},
+		})
+	})
+}
