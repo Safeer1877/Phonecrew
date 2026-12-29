@@ -40,8 +40,9 @@ The programs for Windows and Linux contain only the projects that are marked wit
 | [BoringSSL](https://github.com/google/boringssl), in idb | Encryption | Apache 2.0 |
 | [Zstandard](https://github.com/facebook/zstd), in idb | Compression | BSD 3-Clause |
 | [SimSlim](https://github.com/MobAI-App/simslim) | Making iPhones lighter | MIT |
-| • [zoes-device](https://github.com/usezoes/zoes-device) | Live screens and input | MIT |
+| • [zoes-device](https://github.com/mingo023/zoes-device) | Live screens and input | MIT |
 | • [scrcpy server](https://github.com/Genymobile/scrcpy), in zoes-device | Live Android screens | Apache 2.0 |
+| • Android screen reader (`android/reader/reader.jar`), in zoes-device | Live Android UI reading (compiled from `Reader.java`, uiautomator dump format) | MIT (with Apache 2.0 notice for AOSP format) |
 | • [sim-ax-settings](https://github.com/EvanBacon/serve-sim), in zoes-device | iPhone settings | Apache 2.0 |
 | • [MCP Go SDK](https://github.com/modelcontextprotocol/go-sdk) | Connecting AI apps | Apache 2.0 and MIT |
 | • [gRPC for Go](https://github.com/grpc/grpc-go) | Talking to idb | Apache 2.0 |

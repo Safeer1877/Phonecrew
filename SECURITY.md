@@ -29,18 +29,29 @@ joined computers too.
 
 These are the limits that Phonecrew sets. A way around one of them is a security problem:
 
-- The page answers only on your own computer, and only with a secret key.
+- The page answers only on `localhost`/`127.0.0.1` and requires the secret key. Opening `GET /?key=...` exchanges it
+  for a random 12-hour `HttpOnly`, `SameSite=Strict` session cookie (raw master key cookies are rejected), CLI and
+  MCP clients authenticate with `Authorization: Bearer`, and `Origin` / `Sec-Fetch-Site` checks reject cross-site
+  browser requests. The local relay enforces `Host`, `Origin`, and `Sec-Fetch-Site` checks against cross-origin CSRF.
 - Another computer gets in only with a code that works once and after a person pressed **Allow**. Everything between
   two computers is encrypted. [Is it safe?](docs/computers.md#is-it-safe) has the details.
-- An AI app that you connect never gets the passwords and can't delete phones.
+- Connected MCP tool text responses never return passwords (`read_screen` redacts secure elements and `${PASSWORD}`
+  is not expanded outside dedicated password steps), password typing requires a focused web password input or an
+  enabled native password field, and connected clients cannot delete phones. Screenshots (`see_screen`, run pictures,
+  and reports) show whatever pixels an app draws on screen.
+- Link opening restricts schemes (`http`/`https` on web, rejecting `file:`, `javascript:`, `data:`, `chrome:`, and
+  similar schemes) and blocks Phonecrew's own server port. Browser phones deny clipboard permissions and downloads.
+  Remote browser debugging (`/lend/devtools`) allows only an explicit list of CDP methods and `http`/`https`/
+  `about:blank` navigation. Helper port tunnels are restricted to `http`/`https`, expire automatically, and close
+  when lending is revoked.
 
 These are known, and no mistake:
 
 - Logins are stored in `fleet.yaml` as plain text that only your user can read. Use test accounts.
 - Results and pictures can show what was typed, passwords included.
 - A computer that you let in to control your phones sees the setup with its logins. One that runs phones for
-  another does what that one says, and a browser phone there could also read files that its user can read. Join
-  only computers that you trust.
+  another executes the apps and scripts that computer asks for and sees their screens and traffic. Join only
+  computers that you trust.
 - The downloads are not signed with paid certificates. Compare them with their
   [checksums](https://github.com/Safeer1877/Phonecrew/tree/downloads#check-the-files).
 

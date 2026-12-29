@@ -106,8 +106,8 @@ say that too: that is fine, as long as it is known. `e2e/check.sh iphone`, `emul
   dependencies need a good reason and a license that lets others sell the result.
 - **Plain words.** Texts on the page and in the guides are short and clear for people who are not
   developers and whose first language is not English.
-- **Safe.** Logins never go into logs, errors or to an AI, and nothing deletes a person's phones or data
-  without asking.
+- **Safe.** Logins never go into logs, errors, or tool text responses (screenshots show whatever an app renders on
+  screen), and nothing deletes a person's phones or data without asking.
 - **Fair.** Phonecrew doesn't get around bot checks, sign-in protection or the terms of Apple and Google.
 
 ## How we treat each other

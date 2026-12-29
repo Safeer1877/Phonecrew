@@ -18,7 +18,7 @@ nothing about the others.
 | iPhones: following the phone in your hand | Fell behind in 1.0.2, not tried since | | Works |
 | iPhones: questions are answered, in about 30 languages | Not tried | | Works |
 | iPhones: app and accounts stay after switching off | Not tried | | Works |
-| Android: start | **Fails** with emulator 37.1.11, newer ones not tried | | Works |
+| Android: start | **Fails** with emulator 37.1.11, newer ones not tried | | Works (6-way ladder handles boot-hang timeouts, `originalConfigFor` fallback, and named strategies) |
 | Android: everything else | Not tried | | Works |
 | Google sign-in and push messages | Not tried | | Not tried |
 | Browser phones: start and use | Works, 10 at once | Works, 30 at once. 42 were on for a film, their speed was not measured | |
@@ -44,6 +44,7 @@ nothing about the others.
 | ChatGPT through a tunnel | Not tried | Not tried | |
 | Android tools fetched by Phonecrew, without Android Studio | Not tried | A real Android 14 with emulator 37.3.10 in the cloud: fetched, prepared, started | Works |
 | A browser fetched by Phonecrew | Not tried | Works | Works |
+| Session cookies, `Sec-Fetch-Site` / relay `Origin` checks, CDP allowlist, clipboard/download denial, link scheme/port filtering, password-field verification, secure-field redaction | Not tried | Works (web checks with real Chrome) | Works |
 
 ## On Windows and Linux
 
