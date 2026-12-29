@@ -770,6 +770,74 @@ const webTyping = `(() => {
 	return !!e && (e.isContentEditable || /^(INPUT|TEXTAREA|IFRAME)$/.test(e.tagName));
 })()`
 
+// webPasswordFocused reports whether the currently focused element is an editable password input.
+const webPasswordFocused = `(() => {
+	let e = document.activeElement;
+	while (e) {
+		if (e.shadowRoot?.activeElement) { e = e.shadowRoot.activeElement; continue; }
+		if (e.tagName === 'IFRAME') {
+			try {
+				const inner = e.contentDocument?.activeElement;
+				if (!inner) return 'no';
+				e = inner;
+				continue;
+			} catch {
+				return 'cross-frame';
+			}
+		}
+		break;
+	}
+	return e && e.tagName === 'INPUT' && e.type === 'password' && !e.disabled && !e.readOnly ? 'yes' : 'no';
+})()`
+
+func (w *webSession) passwordFieldFocused(ctx context.Context) error {
+	until := time.Now().Add(400 * time.Millisecond)
+	for {
+		var status string
+		if err := w.run(ctx, webPasswordFocused, &status); err == nil {
+			if status == "yes" {
+				return nil
+			}
+			if status == "cross-frame" && w.framedPasswordFocused(ctx) {
+				return nil
+			}
+		}
+		if time.Now().After(until) {
+			return errors.New("refused to type password: the selected field is not a password field")
+		}
+		if err := pause(ctx, 50*time.Millisecond); err != nil {
+			return err
+		}
+	}
+}
+
+func (w *webSession) framedPasswordFocused(ctx context.Context) bool {
+	type frame struct {
+		Frame       struct{ ID string }
+		ChildFrames []frame
+	}
+	var tree struct{ FrameTree frame }
+	if w.page(ctx, "Page.getFrameTree", nil, &tree) != nil {
+		return false
+	}
+	todo := tree.FrameTree.ChildFrames
+	w.mu.Lock()
+	session := w.session
+	w.mu.Unlock()
+	for i := 0; i < len(todo) && i < 12; i++ {
+		todo = append(todo, todo[i].ChildFrames...)
+		var world struct{ ExecutionContextID int }
+		if w.page(ctx, "Page.createIsolatedWorld", fields{"frameId": todo[i].Frame.ID, "worldName": "phonecrew-frames"}, &world) != nil {
+			continue
+		}
+		var status string
+		if w.evaluate(ctx, session, fields{"expression": webPasswordFocused, "returnByValue": true, "contextId": world.ExecutionContextID}, &status) == nil && status == "yes" {
+			return true
+		}
+	}
+	return false
+}
+
 // Type waits for the field that was just pressed, because a busy Mac takes a
 // moment to get there, and what is typed before that is lost.
 func (w *webSession) Type(ctx context.Context, text string) error {

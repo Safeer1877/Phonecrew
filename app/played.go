@@ -118,5 +118,13 @@ func stepToPlay(item any) (Step, error) {
 	default:
 		s.Text = ""
 	}
+	if s.Do == "type" {
+		switch s.Text {
+		case "${PASSWORD}":
+			s = Step{Do: "password"}
+		case "${USERNAME}":
+			s = Step{Do: "username"}
+		}
+	}
 	return s, nil
 }

@@ -459,3 +459,46 @@ func TestWebDeviceUpCleansUpOnCancel(t *testing.T) {
 		t.Fatalf("browser process %d still running after cancel: %q", pid, line)
 	}
 }
+
+func TestTypeLoginRefusesNonPasswordFieldWeb(t *testing.T) {
+	needBrowser(t)
+	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = fmt.Fprint(w, `<!doctype html><input id="u" type="text"><input id="p" type="password">`)
+	}))
+	defer site.Close()
+
+	cfg := "\ngroups:\n  - {name: guards, platform: web, count: 1, app: crew, accounts: [{username: g1, password: secretpw}]}\n"
+	d := newDesk(t, cfg)
+	file := filepath.Join(d.c.dir, "fleet.yaml")
+	raw, err := os.ReadFile(file)
+	d.must(err)
+	d.must(os.WriteFile(file, []byte(strings.Replace(string(raw), "backend: "+d.c.Backend, "backend: "+site.URL, 1)), 0o600))
+	d.s.reload()
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+	defer cancel()
+	d.must(d.finish(request{Action: "start", Only: []string{"guards-1"}}))
+	wd := d.s.fleet.devices["web"].(*webDevice)
+	tab, err := wd.tab(ctx, d.s.config().phones[0])
+	d.must(err)
+
+	d.must(tab.run(ctx, "document.getElementById('u').focus()", nil))
+	if err := d.s.live.typeLogin(ctx, "guards-1", "password"); err == nil {
+		t.Error("typeLogin typed password into non-password text field")
+	}
+	var userVal string
+	d.must(tab.run(ctx, "document.getElementById('u').value", &userVal))
+	if userVal != "" {
+		t.Errorf("text field received %q, want empty", userVal)
+	}
+
+	d.must(tab.run(ctx, "document.getElementById('p').focus()", nil))
+	if err := d.s.live.typeLogin(ctx, "guards-1", "password"); err != nil {
+		t.Fatalf("typeLogin refused valid password field: %v", err)
+	}
+	var passVal string
+	d.must(tab.run(ctx, "document.getElementById('p').value", &passVal))
+	if passVal != "secretpw" {
+		t.Errorf("password field received %q, want %q", passVal, "secretpw")
+	}
+}

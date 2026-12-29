@@ -1185,3 +1185,103 @@ func TestOpenLinkBlocksDangerousSchemesAndServerPort(t *testing.T) {
 type stubOpenURLDevice struct{ noDevice }
 
 func (stubOpenURLDevice) OpenURL(context.Context, *Phone, string) error { return nil }
+
+type nonSecureHandset struct {
+	*handset
+}
+
+func (h *nonSecureHandset) UI(context.Context) ([]device.Element, error) {
+	return []device.Element{
+		{Type: "android.widget.EditText", Label: "Search", Enabled: true, Secure: false},
+	}, nil
+}
+
+type nonSecureShelf struct {
+	platform device.Platform
+	inputs   *notes
+}
+
+func (s nonSecureShelf) Platform() device.Platform       { return s.platform }
+func (s nonSecureShelf) Available(context.Context) error { return nil }
+func (s nonSecureShelf) List(context.Context) ([]device.Info, error) {
+	return nil, errors.New("not used")
+}
+func (s nonSecureShelf) Open(_ context.Context, id string) (device.Session, error) {
+	return &nonSecureHandset{handset: &handset{id: id, inputs: s.inputs}}, nil
+}
+
+func TestTypeLoginRefusesNonSecureNativeScreen(t *testing.T) {
+	d := newDesk(t, crewOfThree)
+	real := libraries
+	libraries = func(string) []device.Backend {
+		return []device.Backend{nonSecureShelf{platform: device.Android, inputs: d.inputs}}
+	}
+	d.s.live = newLive(d.s)
+	libraries = real
+	d.must(d.finish(request{Action: "start", Only: []string{"bosses-1"}}))
+	if err := d.s.live.typeLogin(context.Background(), "bosses-1", "password"); err == nil {
+		t.Error("typeLogin typed password on screen with no secure field")
+	}
+	if strings.Contains(strings.Join(d.inputs.lines, "\n"), "secret3") {
+		t.Errorf("password leaked to device input: %v", d.inputs.lines)
+	}
+}
+
+type recordingOpenURLDevice struct {
+	noDevice
+	opened []string
+}
+
+func (d *recordingOpenURLDevice) OpenURL(_ context.Context, _ *Phone, link string) error {
+	d.opened = append(d.opened, link)
+	return nil
+}
+
+func TestStepsDoNotExpandPasswordOutsidePasswordStep(t *testing.T) {
+	got, err := StepsToPlay(scriptHead + "- inputText: ${USERNAME}\n- inputText: ${PASSWORD}\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Step{{Do: "username"}, {Do: "password"}}
+	if !slices.Equal(got, want) {
+		t.Fatalf("StepsToPlay = %+v, want %+v", got, want)
+	}
+
+	inputs := &notes{}
+	rec := &recordingOpenURLDevice{}
+	p := &Phone{Name: "web-1", Engine: "web", Account: Account{Username: "u1", Password: "super-secret-password"}}
+	f := &Fleet{
+		c:       &Config{},
+		homes:   &homes{},
+		devices: map[string]Device{"web": rec},
+	}
+	h := &tester{f: f, p: p, sess: &handset{id: "web-1", inputs: inputs}}
+	err = h.steps(context.Background(), []Step{
+		{Do: "type", Text: "leak=${PASSWORD}"},
+		{Do: "link", Text: "https://example.test/?p=${PASSWORD}"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(strings.Join(inputs.lines, "\n"), "super-secret-password") {
+		t.Errorf("password expanded into type step: %v", inputs.lines)
+	}
+	if strings.Contains(strings.Join(rec.opened, "\n"), "super-secret-password") {
+		t.Errorf("password expanded into link step: %v", rec.opened)
+	}
+}
+
+func TestDescribeScreenRedactsSecureLabelAndValue(t *testing.T) {
+	out := describeScreen([]device.Element{
+		{Type: "android.widget.EditText", Label: "s3cr3t-label", Value: "s3cr3t-val", ID: "pin", Secure: true, Enabled: true, Frame: device.Rect{X: .1, Y: .2, W: .4, H: .1}},
+		{Type: "android.widget.EditText", Label: "s3cr3t-only", Secure: true, Enabled: true, Frame: device.Rect{X: .1, Y: .4, W: .4, H: .1}},
+	})
+	for _, secret := range []string{"s3cr3t-label", "s3cr3t-val", "s3cr3t-only"} {
+		if strings.Contains(out, secret) {
+			t.Errorf("describeScreen leaked %q in:\n%s", secret, out)
+		}
+	}
+	if !strings.Contains(out, "at 0.30, 0.25") || !strings.Contains(out, "at 0.30, 0.45") {
+		t.Errorf("expected secure fields to stay listed with coordinates, got:\n%s", out)
+	}
+}

@@ -193,6 +193,7 @@ func spotText(x, y float64) string {
 // steps plays a script made with the builder.
 func (h *tester) steps(ctx context.Context, steps []Step) error {
 	env := flowEnv(h.p)
+	delete(env, "PASSWORD")
 	for _, s := range steps {
 		s.Text = varRE.ReplaceAllStringFunc(s.Text, func(m string) string {
 			if v, ok := env[m[2:len(m)-1]]; ok {
@@ -280,6 +281,11 @@ func (h *tester) step(ctx context.Context, s Step, spot func(x, y float64)) erro
 		if s.Do != "type" {
 			if text = map[string]string{"username": h.p.Account.Username, "password": h.p.Account.Password}[s.Do]; text == "" {
 				return fmt.Errorf("this phone has no %s in the setup", s.Do)
+			}
+		}
+		if s.Do == "password" {
+			if err := verifyPasswordField(ctx, h.sess); err != nil {
+				return err
 			}
 		}
 		return h.sess.Type(ctx, text)
