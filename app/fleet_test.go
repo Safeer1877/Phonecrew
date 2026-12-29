@@ -16,6 +16,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -827,4 +828,87 @@ func TestFleetEachCancellationDoesNotLeakBootSlots(t *testing.T) {
 	upCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	r.must(r.Up(upCtx, r.c.phones[:1], false))
+}
+
+type gateBootDevice struct {
+	noDevice
+	entered chan struct{}
+	release chan struct{}
+	started atomic.Int32
+}
+
+func (g *gateBootDevice) State(context.Context, *Phone) (State, error) { return Off, nil }
+func (g *gateBootDevice) Use(context.Context, *Phone) (func(), error)  { return func() {}, nil }
+func (g *gateBootDevice) Up(ctx context.Context, _ *Phone) error {
+	g.started.Add(1)
+	g.entered <- struct{}{}
+	select {
+	case <-g.release:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+func (g *gateBootDevice) Connect(context.Context, *Phone) error { return nil }
+func (g *gateBootDevice) Install(context.Context, *Phone) error { return nil }
+
+func TestConcurrentBootAdmissionReservations(t *testing.T) {
+	runCase := func(t *testing.T, freeMem int, totalMem int, freeDisk int, wantErr error) {
+		t.Helper()
+		r := newRig(t, "limits: {boot_together: 4, min_free_percent: 15}\ngroups: [{name: guards, platform: ios, count: 3, app: crew}]")
+		gate := &gateBootDevice{
+			entered: make(chan struct{}, 3),
+			release: make(chan struct{}),
+		}
+		r.devices["ios"] = gate
+		r.memory = func(context.Context) (Memory, error) { return Memory{FreePercent: freeMem}, nil }
+		r.totalMem = func() int { return totalMem }
+		r.disk = func(string) (int, error) { return freeDisk, nil }
+
+		errs := make([]error, 3)
+		var wg sync.WaitGroup
+		for i, p := range r.c.phones {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				errs[i] = r.bring(context.Background(), p)
+			}()
+		}
+
+		select {
+		case <-gate.entered:
+		case <-time.After(2 * time.Second):
+			close(gate.release)
+			wg.Wait()
+			t.Fatal("no boot entered Up")
+		}
+
+		// Give concurrent callers time to hit admission.
+		time.Sleep(150 * time.Millisecond)
+		close(gate.release)
+		wg.Wait()
+
+		if got := gate.started.Load(); got != 1 {
+			t.Fatalf("concurrent boots admitted = %d, want 1 (errs=%v)", got, errs)
+		}
+		if wantErr != nil {
+			for i, err := range errs {
+				if err != nil && !errors.Is(err, wantErr) {
+					t.Fatalf("errs[%d] = %v, want %v", i, err, wantErr)
+				}
+			}
+		}
+		// Once released, the reservation is freed and another phone can start.
+		if err := r.bring(context.Background(), r.c.phones[0]); err != nil {
+			t.Fatalf("subsequent boot after release failed: %v", err)
+		}
+	}
+
+	t.Run("pending disk", func(t *testing.T) {
+		runCase(t, 80, 10000, minDiskMB+512, nil)
+	})
+
+	t.Run("pending memory", func(t *testing.T) {
+		runCase(t, 20, 10000, minDiskMB+10240, errLowMemory)
+	})
 }

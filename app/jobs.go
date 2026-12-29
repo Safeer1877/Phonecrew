@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -324,7 +325,9 @@ func (s *Server) play(ctx context.Context, f *Fleet, j *job, in request, name st
 	err = errors.Join(err, s.runs.end(f.rec, err))
 	if in.Stop && len(woken) > 0 {
 		s.live.forget(woken)
-		err = errors.Join(err, f.Down(context.WithoutCancel(ctx), woken, false))
+		downCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cmp.Or(s.stopWokenLimit, 30*time.Second))
+		defer cancel()
+		err = errors.Join(err, f.Down(downCtx, woken, false))
 	}
 	return err
 }

@@ -25,13 +25,34 @@ type emulatorDevice struct {
 	c                *Config
 	tell             func(string)
 	opening          sync.Mutex
+	upMu             sync.Mutex
+	upLocks          map[string]chan struct{}
 	clockCallTimeout time.Duration
 }
 
 func newEmulator(c *Config, tell func(string)) *emulatorDevice {
-	d := &emulatorDevice{c: c, tell: tell}
+	d := &emulatorDevice{c: c, tell: tell, upLocks: map[string]chan struct{}{}}
 	d.androidDevice = androidDevice{serial: d.running, reach: d.answer}
 	return d
+}
+
+func (d *emulatorDevice) lockUp(ctx context.Context, name string) (func(), error) {
+	d.upMu.Lock()
+	if d.upLocks == nil {
+		d.upLocks = map[string]chan struct{}{}
+	}
+	ch := d.upLocks[name]
+	if ch == nil {
+		ch = make(chan struct{}, 1)
+		d.upLocks[name] = ch
+	}
+	d.upMu.Unlock()
+	select {
+	case ch <- struct{}{}:
+		return sync.OnceFunc(func() { <-ch }), nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }
 
 func emulatorSerial(port int) string { return fmt.Sprintf("emulator-%d", port) }
@@ -140,6 +161,10 @@ func (d *emulatorDevice) State(_ context.Context, p *Phone) (State, error) {
 
 // hold keeps an emulator from falling asleep until the file is closed.
 func (d *emulatorDevice) hold(ctx context.Context, name string) (*os.File, error) {
+	return d.holdLock(ctx, name, false)
+}
+
+func (d *emulatorDevice) holdLock(ctx context.Context, name string, alone bool) (*os.File, error) {
 	f, err := os.Open(d.noteFile(name))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, errNotRunning
@@ -148,8 +173,8 @@ func (d *emulatorDevice) hold(ctx context.Context, name string) (*os.File, error
 		return nil, err
 	}
 	for {
-		err := lockFile(f, false)
-		if err == errLocked { // it is just falling asleep
+		err := lockFile(f, alone)
+		if err == errLocked { // it is just falling asleep or waking up
 			err = pause(ctx, 20*time.Millisecond)
 			if err == nil {
 				continue
@@ -165,23 +190,43 @@ func (d *emulatorDevice) hold(ctx context.Context, name string) (*os.File, error
 
 func (d *emulatorDevice) Use(ctx context.Context, p *Phone) (func(), error) {
 	name := d.c.deviceName(p)
-	held, err := d.hold(ctx, name)
-	if err != nil {
-		return nil, err
-	}
-	if err := d.wake(ctx, p); err != nil {
+	for {
+		held, err := d.hold(ctx, name)
+		if err != nil {
+			return nil, err
+		}
+		n, ok := d.note(name)
+		if !ok {
+			held.Close()
+			return nil, errNotRunning
+		}
+		if n.status != noteAsleep {
+			return sync.OnceFunc(func() {
+				now := time.Now()
+				os.Chtimes(d.noteFile(name), now, now)
+				held.Close()
+			}), nil
+		}
+		// Release shared lock before taking exclusive lock in wake to avoid upgrade deadlock.
 		held.Close()
-		return nil, err
+		if err := d.wake(ctx, p); err != nil {
+			return nil, err
+		}
 	}
-	return sync.OnceFunc(func() {
-		now := time.Now()
-		os.Chtimes(d.noteFile(name), now, now)
-		held.Close()
-	}), nil
 }
 
 func (d *emulatorDevice) wake(ctx context.Context, p *Phone) error {
 	name := d.c.deviceName(p)
+	if n, ok := d.note(name); !ok {
+		return errNotRunning
+	} else if n.status != noteAsleep {
+		return nil
+	}
+	excl, err := d.holdLock(ctx, name, true)
+	if err != nil {
+		return err
+	}
+	defer excl.Close()
 	n, ok := d.note(name)
 	if !ok {
 		return errNotRunning
@@ -268,6 +313,11 @@ func (d *emulatorDevice) Capture(ctx context.Context, p *Phone) ([]byte, error) 
 
 func (d *emulatorDevice) Up(ctx context.Context, p *Phone) error {
 	name := d.c.deviceName(p)
+	unlock, err := d.lockUp(ctx, name)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	n, on := d.note(name)
 	if on && n.status != noteBusy {
 		done, err := d.Use(ctx, p)
@@ -277,7 +327,6 @@ func (d *emulatorDevice) Up(ctx context.Context, p *Phone) error {
 		defer done()
 		return d.Connect(ctx, p)
 	}
-	var err error
 	switch {
 	case on: // somebody else is starting it
 		err = d.booted(ctx, name, n.port, nil)

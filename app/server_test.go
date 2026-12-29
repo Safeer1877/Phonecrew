@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"image"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -15,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1067,6 +1069,75 @@ func TestOffRemovedClashAndLiveForget(t *testing.T) {
 		d.s.live.mu.Unlock()
 		if still {
 			t.Fatal("stopRemoved did not call s.live.forget on removed phone")
+		}
+	})
+}
+
+type blockingDownDevice struct {
+	noDevice
+	hadDeadline atomic.Bool
+}
+
+func (b *blockingDownDevice) State(context.Context, *Phone) (State, error) { return Off, nil }
+func (b *blockingDownDevice) Up(context.Context, *Phone) error             { return nil }
+func (b *blockingDownDevice) Connect(context.Context, *Phone) error        { return nil }
+func (b *blockingDownDevice) Install(context.Context, *Phone) error        { return nil }
+func (b *blockingDownDevice) Down(ctx context.Context, _ *Phone, _ bool) error {
+	if _, ok := ctx.Deadline(); ok {
+		b.hadDeadline.Store(true)
+	}
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(3 * time.Second):
+		return nil
+	}
+}
+
+func TestShutdownBoundsStuckJobsAndPlayDown(t *testing.T) {
+	t.Run("Serve shutdown wait is bounded", func(t *testing.T) {
+		d := newDesk(t, crewOfThree)
+		d.s.shutdownLimit = 200 * time.Millisecond
+		d.s.mu.Lock()
+		d.s.jobs = []*job{{ID: 1, Name: "stuck", done: make(chan struct{})}}
+		d.s.mu.Unlock()
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan error, 1)
+		go func() {
+			done <- d.s.Serve(ln)
+		}()
+		time.Sleep(50 * time.Millisecond)
+		d.s.quit()
+		select {
+		case <-done:
+		case <-time.After(1500 * time.Millisecond):
+			t.Fatal("Server.Serve hung waiting on stuck job")
+		}
+	})
+
+	t.Run("play Down has deadline", func(t *testing.T) {
+		d := newDesk(t, crewOfThree)
+		d.s.stopWokenLimit = 200 * time.Millisecond
+		orig := d.s.fleet.devices["ios"]
+		bd := &blockingDownDevice{}
+		d.s.fleet.devices["ios"] = bd
+		defer func() { d.s.fleet.devices["ios"] = orig }()
+		phones := d.c.phones[:1]
+		j := &job{phones: phones}
+		errCh := make(chan error, 1)
+		go func() {
+			errCh <- d.s.play(context.Background(), d.s.fleet.reportingTo(func(*Phone, string) {}), j, request{Action: "run", Start: true, Stop: true}, "test", phones, "", "")
+		}()
+		select {
+		case <-errCh:
+		case <-time.After(1500 * time.Millisecond):
+			t.Fatal("Server.play hung waiting on unbounded f.Down")
+		}
+		if !bd.hadDeadline.Load() {
+			t.Fatal("Server.play called f.Down without a deadline")
 		}
 	})
 }

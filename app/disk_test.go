@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -465,6 +466,142 @@ exit 0
 		}
 		if n, ok := d.note(name); ok {
 			t.Fatalf("note still present after Up post-start failure: %+v", n)
+		}
+	})
+}
+
+func TestEmulatorUpSerializedAndWakeExclusive(t *testing.T) {
+	t.Run("Up serialized per phone", func(t *testing.T) {
+		r, d := androids(t, "")
+		d.c.Android.Fresh = true
+		p := r.c.phones[0]
+		name := d.c.deviceName(p)
+		r.must(d.master(context.Background(), p.Slot, func(int) error { return nil }))
+
+		bin := t.TempDir()
+		startsLog := filepath.Join(bin, "starts.log")
+		emu := "#!/bin/sh\necho start >> \"" + startsLog + "\"\nexec python3 -c \"import time; time.sleep(30)\" \"$@\"\n"
+		adbScript := `#!/bin/sh
+if [ "$3" = "shell" ] && [ "$4" = "getprop" ] && [ "$5" = "sys.boot_completed" ]; then
+  sleep 0.2
+  echo "1"
+  exit 0
+fi
+if [ "$3" = "shell" ] && [ "$4" = "date" ]; then
+  date +%s
+  exit 0
+fi
+exit 0
+`
+		if err := os.WriteFile(filepath.Join(bin, "emulator"), []byte(emu), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(bin, "adb"), []byte(adbScript), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+		t.Cleanup(func() {
+			if n, ok := d.note(name); ok {
+				endNow(n.pid)
+				os.Remove(d.noteFile(name))
+			}
+		})
+
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		var wg sync.WaitGroup
+		errs := make([]error, 2)
+		for i := range 2 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				errs[i] = d.Up(ctx, p)
+			}()
+		}
+		wg.Wait()
+		if errs[0] != nil || errs[1] != nil {
+			t.Fatalf("concurrent Up errors: %v", errs)
+		}
+		data, err := os.ReadFile(startsLog)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if lines := strings.Count(string(data), "start\n"); lines != 1 {
+			t.Fatalf("emulator started %d times for concurrent Up on same phone, want 1", lines)
+		}
+	})
+
+	t.Run("wake exclusive across concurrent Use", func(t *testing.T) {
+		r, d := androids(t, "")
+		p := r.c.phones[0]
+		name := d.c.deviceName(p)
+		if err := os.MkdirAll(d.runDir(), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command("python3", "-c", "import time; time.sleep(30)", "-port", "5568")
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			cmd.Process.Kill()
+			cmd.Wait()
+			os.Remove(d.noteFile(name))
+		})
+		if err := d.write(name, note{pid: cmd.Process.Pid, port: 5568, status: noteAsleep}); err != nil {
+			t.Fatal(err)
+		}
+
+		bin := t.TempDir()
+		resumeLog := filepath.Join(bin, "resume.log")
+		adbScript := `#!/bin/sh
+if [ "$3" = "emu" ] && [ "$4" = "avd" ] && [ "$5" = "resume" ]; then
+  echo resume >> "` + resumeLog + `"
+  sleep 0.2
+  echo "OK"
+  exit 0
+fi
+if [ "$3" = "shell" ] && [ "$4" = "getprop" ] && [ "$5" = "sys.boot_completed" ]; then
+  echo "1"
+  exit 0
+fi
+if [ "$3" = "shell" ] && [ "$4" = "date" ]; then
+  date +%s
+  exit 0
+fi
+exit 0
+`
+		if err := os.WriteFile(filepath.Join(bin, "adb"), []byte(adbScript), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		var wg sync.WaitGroup
+		errs := make([]error, 5)
+		for i := range 5 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				done, err := d.Use(ctx, p)
+				if done != nil {
+					done()
+				}
+				errs[i] = err
+			}()
+		}
+		wg.Wait()
+		for i, err := range errs {
+			if err != nil {
+				t.Fatalf("Use[%d] err = %v", i, err)
+			}
+		}
+		data, err := os.ReadFile(resumeLog)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if lines := strings.Count(string(data), "resume\n"); lines != 1 {
+			t.Fatalf("avd resume called %d times across 5 concurrent Use calls, want 1", lines)
 		}
 	})
 }

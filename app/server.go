@@ -60,26 +60,28 @@ type Server struct {
 	refreshing sync.Mutex // so an older answer never replaces a newer one
 	resizing   sync.Mutex
 
-	mu        sync.Mutex
-	c         *Config // nil until the setup is complete
-	fleet     *Fleet
-	relay     *Relay
-	changing  bool      // another setup is being put in place
-	problem   string    // why there is no usable setup, or no relay
-	brokenAt  time.Time // the setup that was last tried in vain
-	noRelay   bool      // another program has its ports, maybe an older version that is still closing
-	trouble   string    // why the phones' states can't be read
-	jobs      []*job    // going on now
-	last      *job      // the one that ended last
-	past      []pastJob // ended, newest first
-	lastID    int
-	speed     []SpeedRow // of the latest speed test
-	speedNote string
-	states    map[string]State
-	free      int       // percent of memory
-	removed   int       // phones that exist but are no longer in the setup
-	fresh     time.Time // when states was read
-	watched   time.Time // when a page last asked for the state
+	mu             sync.Mutex
+	c              *Config // nil until the setup is complete
+	fleet          *Fleet
+	relay          *Relay
+	changing       bool      // another setup is being put in place
+	problem        string    // why there is no usable setup, or no relay
+	brokenAt       time.Time // the setup that was last tried in vain
+	noRelay        bool      // another program has its ports, maybe an older version that is still closing
+	trouble        string    // why the phones' states can't be read
+	jobs           []*job    // going on now
+	last           *job      // the one that ended last
+	past           []pastJob // ended, newest first
+	lastID         int
+	speed          []SpeedRow // of the latest speed test
+	speedNote      string
+	states         map[string]State
+	free           int       // percent of memory
+	removed        int       // phones that exist but are no longer in the setup
+	fresh          time.Time // when states was read
+	watched        time.Time // when a page last asked for the state
+	shutdownLimit  time.Duration
+	stopWokenLimit time.Duration
 }
 
 func NewServer(ctx context.Context, file string, port int) (*Server, error) {
@@ -351,8 +353,15 @@ func (s *Server) Serve(ln net.Listener) error {
 	s.mu.Lock()
 	jobs := slices.Clone(s.jobs)
 	s.mu.Unlock()
+	timer := time.NewTimer(cmp.Or(s.shutdownLimit, 10*time.Second))
+	defer timer.Stop()
+waitJobs:
 	for _, j := range jobs {
-		<-j.done // let it finish cleaning up
+		select {
+		case <-j.done: // let it finish cleaning up
+		case <-timer.C:
+			break waitJobs
+		}
 	}
 	s.close()
 	if errors.Is(err, http.ErrServerClosed) {
