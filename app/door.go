@@ -507,6 +507,10 @@ func (d *door) handler() http.Handler {
 		d.remove(id) // which hangs up, so after the answer
 	}))
 	mux.HandleFunc("POST /link/take", guests(func(w http.ResponseWriter, _ *http.Request, id string) {
+		if !d.isFor(id, forControl) {
+			http.Error(w, "it was not allowed to do that", http.StatusForbidden)
+			return
+		}
 		d.take(id)
 		reply(w, nil, nil)
 	}))
