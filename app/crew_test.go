@@ -652,3 +652,128 @@ func TestLiveLookRespectsCancellation(t *testing.T) {
 		t.Fatalf("len(l.looks) = %d, want %d", got, cap(l.looks))
 	}
 }
+
+type clearingShelf struct {
+	platform device.Platform
+	inputs   *notes
+	clear    func()
+}
+
+func (s clearingShelf) Platform() device.Platform       { return s.platform }
+func (s clearingShelf) Available(context.Context) error { return nil }
+func (s clearingShelf) List(context.Context) ([]device.Info, error) {
+	return nil, errors.New("not used")
+}
+func (s clearingShelf) Open(_ context.Context, id string) (device.Session, error) {
+	s.clear()
+	return &handset{id: id, inputs: s.inputs}, nil
+}
+
+func TestNilConfigAndNilPicGuards(t *testing.T) {
+	t.Run("crew.stood with nil pics", func(t *testing.T) {
+		c1 := &crew{now: &view{after: 1, pic: nil}}
+		s1 := &step{number: 1, seen: &sight{view: &view{pic: &picture{w: 1, h: 1}}}}
+		if c1.stood(context.Background(), s1) {
+			t.Error("expected false when now.pic is nil")
+		}
+		c2 := &crew{now: &view{after: 1, pic: &picture{w: 1, h: 1}}}
+		s2 := &step{number: 1, seen: &sight{view: &view{pic: nil}}}
+		if c2.stood(context.Background(), s2) {
+			t.Error("expected false when s.seen.view.pic is nil")
+		}
+		s3 := &step{number: 1, seen: nil}
+		if c2.stood(context.Background(), s3) {
+			t.Error("expected false when s.seen is nil")
+		}
+	})
+
+	t.Run("nil server config across live, follower, record, webpage, and jobs", func(t *testing.T) {
+		d := newDesk(t, crewOfThree)
+		savedCfg, savedFleet := d.s.c, d.s.fleet
+		t.Cleanup(func() {
+			d.s.mu.Lock()
+			d.s.c = savedCfg
+			d.s.mu.Unlock()
+		})
+		d.s.mu.Lock()
+		d.s.c = nil
+		d.s.mu.Unlock()
+
+		if d.s.live.isWeb("guards-1") {
+			t.Error("isWeb returned true with nil config")
+		}
+		if err := d.s.live.record("guards-1"); err == nil {
+			t.Error("record succeeded with nil config")
+		}
+		c := &crew{live: d.s.live, name: "guards-1", stop: func() {}, tape: &tape{steps: []*step{{is: Step{Do: "type"}, text: "hi"}}}}
+		d.s.live.mu.Lock()
+		d.s.live.crews["guards-1"] = c
+		d.s.live.mu.Unlock()
+		if steps, err := d.s.live.recorded("guards-1"); err != nil || len(steps) != 1 || steps[0].Text != "hi" {
+			t.Errorf("recorded with nil config = %+v, %v", steps, err)
+		}
+
+		inputs := &notes{}
+		f := &follower{crew: c, name: "guards-2", sess: &handset{id: "guards-2", inputs: inputs}}
+		if f.settledOwn(&step{number: 1}, &view{}, &view{}, &view{}) {
+			t.Error("settledOwn returned true with nil config")
+		}
+		f.lost(context.Background(), "behind")
+		if err := write(context.Background(), f, &step{text: "hi"}); err != nil {
+			t.Errorf("write failed with nil config: %v", err)
+		}
+		if !inputs.has("guards-2 type hi") {
+			t.Errorf("write did not type text with nil config: %v", inputs.lines)
+		}
+
+		// Jobs fresh callback after config becomes nil.
+		d.s.mu.Lock()
+		d.s.c = savedCfg
+		d.s.mu.Unlock()
+		d.must(d.finish(request{Action: "start", Only: []string{"bosses-1"}}))
+		p := savedFleet.c.phone("bosses-1")
+		j, err := d.s.plan(request{Action: "launch", Only: []string{p.Name}}, []*Phone{p})
+		d.must(err)
+		d.must(j.work(context.Background(), savedFleet))
+		d.s.mu.Lock()
+		d.s.c = nil
+		d.s.mu.Unlock()
+		d.s.live.mu.Lock()
+		story := d.s.live.stories[p.Name]
+		d.s.live.mu.Unlock()
+		if len(story) == 0 {
+			t.Fatal("expected fresh story step after launch")
+		}
+		if err := story[0].act(context.Background(), &follower{name: p.Name}, nil); !errors.Is(err, errNotRunning) {
+			t.Errorf("fresh callback with nil config = %v, want errNotRunning", err)
+		}
+	})
+
+	t.Run("typeLogin when config becomes nil after open", func(t *testing.T) {
+		d := newDesk(t, crewOfThree)
+		savedCfg := d.s.c
+		t.Cleanup(func() {
+			d.s.mu.Lock()
+			d.s.c = savedCfg
+			d.s.mu.Unlock()
+		})
+		d.must(d.finish(request{Action: "start", Only: []string{"bosses-1"}}))
+		real := libraries
+		libraries = func(string) []device.Backend {
+			return []device.Backend{clearingShelf{
+				platform: device.Android,
+				inputs:   d.inputs,
+				clear: func() {
+					d.s.mu.Lock()
+					d.s.c = nil
+					d.s.mu.Unlock()
+				},
+			}}
+		}
+		d.s.live = newLive(d.s)
+		libraries = real
+		if err := d.s.live.typeLogin(context.Background(), "bosses-1", "username"); err == nil {
+			t.Error("expected error when config becomes nil during typeLogin")
+		}
+	})
+}

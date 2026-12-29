@@ -192,7 +192,11 @@ func (l *Live) typeLogin(ctx context.Context, phone, field string) error {
 	}
 	defer release()
 	enter := func(ctx context.Context, name string, sess device.Session) error {
-		p := l.s.config().phone(name)
+		c := l.s.config()
+		if c == nil {
+			return errors.New("the setup has changed, open the phone again")
+		}
+		p := c.phone(name)
 		if p == nil {
 			return errors.New("the setup has changed, open the phone again")
 		}

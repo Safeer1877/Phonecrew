@@ -250,8 +250,10 @@ func (s *Server) plan(in request, phones []*Phone) (*job, error) {
 					is = Step{Do: "link", Text: words[1]}
 				}
 				s.live.fresh(phones, j.Name, is, func(ctx context.Context, phone string) error {
-					if p := s.config().phone(phone); p != nil {
-						return do(ctx, f, []*Phone{p}, words)
+					if c := s.config(); c != nil {
+						if p := c.phone(phone); p != nil {
+							return do(ctx, f, []*Phone{p}, words)
+						}
 					}
 					return errNotRunning
 				})
