@@ -496,16 +496,22 @@ func TestNoComputerForIt(t *testing.T) {
 	main.setup(strings.ReplaceAll(farCrew, `computer: "%s", `, ""))
 	path := os.Getenv("PATH")
 	tools := t.TempDir() // all but Apple's
-	for _, dir := range filepath.SplitList(path) {
-		if files, _ := os.ReadDir(dir); strings.Contains(dir, "testdata") {
-			for _, f := range files {
-				if f.Name() != "xcrun" {
-					main.must(os.Symlink(filepath.Join(dir, f.Name()), filepath.Join(tools, f.Name())))
-				}
-			}
-			t.Setenv("PATH", tools+string(filepath.ListSeparator)+strings.Replace(path, dir+string(filepath.ListSeparator), "", 1))
+	for _, name := range fakeTools {
+		if name != "xcrun" {
+			installFakeTool(t, tools, name)
 		}
 	}
+	filtered := []string{tools}
+	for _, dir := range filepath.SplitList(path) {
+		if dir == "" || dir == fakeBinDir {
+			continue
+		}
+		if fakeFileExists(filepath.Join(dir, "xcrun")) || fakeFileExists(filepath.Join(dir, "xcrun.exe")) {
+			continue
+		}
+		filtered = append(filtered, dir)
+	}
+	t.Setenv("PATH", strings.Join(filtered, string(os.PathListSeparator)))
 	if err := main.finish(request{Action: "start"}); err == nil {
 		t.Error("iPhones without a Mac")
 	}

@@ -93,7 +93,7 @@ say that too: that is fine, as long as it is known. `e2e/check.sh iphone`, `emul
 | `app/checks.go`, `play.go`, `player.go`, `runs.go` | Checks, scripts and their results |
 | `app/computers.go`, `helpers.go`, `lend.go`, `door.go` | Several computers |
 | `app/web` | The page |
-| `app/testdata/bin` | The stand-ins for Apple's and Google's tools |
+| `app/testdata/fakebin` | The Go stand-ins for Apple's, Google's and Docker's tools |
 | `e2e`, `demo` | The tests on real phones, and the example team and the films |
 | `docs`, `website` | The guides with an example of the setup file, and [phonecrew.vercel.app](https://phonecrew.vercel.app) with a [guide of its own](website/README.md) |
 | `release` | Makes the downloads |

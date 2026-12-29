@@ -95,6 +95,7 @@ func TestStartText(t *testing.T) {
 }
 
 func TestOpensByItself(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	d := newDesk(t, "groups: [{name: a, platform: ios, count: 1}]")
 	for _, on := range []bool{true, false} {

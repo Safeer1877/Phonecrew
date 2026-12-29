@@ -1,7 +1,0 @@
-#!/bin/sh
-# Stand-in for the tool that changes the settings files of macOS and iOS.
-echo "plutil $*" >> "$FAKE/calls"
-case $1 in
--create) : > "$3" ;;
--extract) case "$2" in iconLists) echo '[[{"iconType":"custom"},"com.apple.mobilecal"]]' ;; today) echo '[{"iconType":"custom"},{"iconType":"custom"}]' ;; *) exit 1 ;; esac ;;
-esac

@@ -38,7 +38,15 @@ func TestMain(m *testing.M) {
 		time.Sleep(time.Minute)
 		return
 	}
-	os.Exit(m.Run())
+	dir, exe, err := initFakeBinDir()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	fakeBinDir, fakeBinExe = dir, exe
+	code := m.Run()
+	os.RemoveAll(dir)
+	os.Exit(code)
 }
 
 // notOnWindows leaves out what never happens there.

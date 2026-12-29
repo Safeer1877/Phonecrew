@@ -408,11 +408,7 @@ func TestWebSocketWritesUseBoundedTimeout(t *testing.T) {
 }
 
 func TestWebDeviceUpCleansUpOnCancel(t *testing.T) {
-	bin := t.TempDir()
-	fakeBrowser := filepath.Join(bin, "fake-browser")
-	if err := os.WriteFile(fakeBrowser, []byte("#!/bin/sh\nexec sleep 30\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	fakeBrowser := installFakeTool(t, t.TempDir(), "fake-browser")
 	t.Setenv("PHONECREW_BROWSER", fakeBrowser)
 
 	d := newWeb(&Config{dir: t.TempDir(), Fleet: "test"})
@@ -507,6 +503,7 @@ func TestWebDeviceUpDeniesClipboardAndDownloads(t *testing.T) {
 	needBrowser(t)
 	tmpHome := t.TempDir()
 	t.Setenv("HOME", tmpHome)
+	t.Setenv("USERPROFILE", tmpHome)
 	downloads := filepath.Join(tmpHome, "Downloads")
 	if err := os.MkdirAll(downloads, 0o700); err != nil {
 		t.Fatal(err)

@@ -124,14 +124,18 @@ func TestPhonesWithDisksTryOtherWays(t *testing.T) {
 	freeze := func(args string) {
 		r.must(os.WriteFile(filepath.Join(r.state, "freezes"), []byte(args), 0o600))
 	}
+	gpuChip := "auto"
+	if runtime.GOOS == "darwin" {
+		gpuChip = "host"
+	}
 	r.must(r.Up(ctx, r.c.phones[:1], false))
 	r.must(r.Down(ctx, r.c.phones, false))
-	freeze("-gpu auto") // for example after an update of the emulator
+	freeze("-gpu " + gpuChip) // for example after an update of the emulator
 	r.must(r.Up(ctx, r.c.phones[:1], false))
 	r.must(r.Down(ctx, r.c.phones, false))
-	before := r.count("-gpu auto")
+	before := r.count("-gpu " + gpuChip)
 	r.must(r.Up(ctx, r.c.phones[:1], false))
-	if r.count("-gpu auto") != before {
+	if r.count("-gpu "+gpuChip) != before {
 		t.Error("the phone did not remember which way works")
 	}
 	r.must(r.Down(ctx, r.c.phones, false))
@@ -219,14 +223,10 @@ func TestDiskImagesMove(t *testing.T) {
 }
 
 func TestSetClockTimeoutAndRetry(t *testing.T) {
-	setupFakeADB := func(t *testing.T, script string) (string, *emulatorDevice, string) {
+	setupFakeADB := func(t *testing.T, mode string) (*emulatorDevice, string) {
 		t.Helper()
-		bin := t.TempDir()
-		adbPath := filepath.Join(bin, "adb")
-		if err := os.WriteFile(adbPath, []byte("#!/bin/sh\n"+script+"\n"), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+		t.Setenv("PATH", fakeBinDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+		t.Setenv("PHONECREW_FAKE_ADB_MODE", mode)
 		dir := t.TempDir()
 		d := newEmulator(&Config{dir: dir, Fleet: "test"}, func(string) {})
 		name := "phonecrew.test.p1"
@@ -234,7 +234,8 @@ func TestSetClockTimeoutAndRetry(t *testing.T) {
 			t.Fatal(err)
 		}
 		// Keep a dummy process alive whose argv contains -port 5554 so d.note succeeds.
-		cmd := exec.Command("sh", "-c", "sleep 30", "sh", "-port", "5554")
+		cmd := exec.Command(fakeBinExe, "-port", "5554")
+		cmd.Env = append(os.Environ(), "PHONECREW_FAKE_SLEEP=1")
 		if err := cmd.Start(); err != nil {
 			t.Fatal(err)
 		}
@@ -245,35 +246,19 @@ func TestSetClockTimeoutAndRetry(t *testing.T) {
 		if err := d.write(name, note{pid: cmd.Process.Pid, port: 5554, status: noteReady}); err != nil {
 			t.Fatal(err)
 		}
-		return bin, d, name
+		return d, name
 	}
 
 	t.Run("retries on adbLostRE", func(t *testing.T) {
-		bin, d, name := setupFakeADB(t, `
-countFile="$0.count"
-if [ "$3" = "shell" ] && [ "$4" = "getprop" ] && [ "$5" = "sys.boot_completed" ]; then
-  echo "1"
-  exit 0
-fi
-if [ "$3" = "shell" ] && [ "$4" = "date" ]; then
-  n=$(cat "$countFile" 2>/dev/null || echo 0)
-  n=$((n + 1))
-  echo "$n" > "$countFile"
-  if [ "$n" -eq 1 ]; then
-    echo "error: device 'emulator-5554' not found" >&2
-    exit 1
-  fi
-  date +%s
-  exit 0
-fi
-exit 0
-`)
+		countFile := filepath.Join(t.TempDir(), "adb.count")
+		t.Setenv("PHONECREW_FAKE_ADB_COUNT", countFile)
+		d, name := setupFakeADB(t, "retry-date")
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
 		if err := d.setClock(ctx, name, "emulator-5554"); err != nil {
 			t.Fatalf("setClock failed instead of retrying after adbLostRE: %v", err)
 		}
-		raw, err := os.ReadFile(filepath.Join(bin, "adb.count"))
+		raw, err := os.ReadFile(countFile)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -284,9 +269,7 @@ exit 0
 	})
 
 	t.Run("per-call timeout", func(t *testing.T) {
-		_, d, name := setupFakeADB(t, `
-exec sleep 5
-`)
+		d, name := setupFakeADB(t, "sleep")
 		d.clockCallTimeout = 200 * time.Millisecond
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
@@ -329,19 +312,6 @@ func TestEmulatorStartupCleansUpOnCancelAndError(t *testing.T) {
 		return note{}
 	}
 
-	writeFakeBin := func(t *testing.T, adbScript string) string {
-		t.Helper()
-		bin := t.TempDir()
-		emu := "#!/bin/sh\nexec python3 -c \"import time; time.sleep(30)\" \"$@\"\n"
-		if err := os.WriteFile(filepath.Join(bin, "emulator"), []byte(emu), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(bin, "adb"), []byte("#!/bin/sh\n"+adbScript+"\n"), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		return bin
-	}
-
 	setupDisk := func(t *testing.T, ownIDs, fresh bool) (*emulatorDevice, *Phone, string) {
 		t.Helper()
 		r, d := androids(t, "")
@@ -362,7 +332,7 @@ func TestEmulatorStartupCleansUpOnCancelAndError(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(kDir, startedFile), nil, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		// Build a real fake master using testdata/bin so openCopy skips making one.
+		// Build a real fake master using fakeBinDir so openCopy skips making one.
 		r.must(d.master(context.Background(), p.Slot, func(way) error { return nil }))
 		t.Cleanup(func() {
 			if n, ok := d.note(name); ok {
@@ -375,8 +345,8 @@ func TestEmulatorStartupCleansUpOnCancelAndError(t *testing.T) {
 
 	t.Run("openCopy cancelled during booted", func(t *testing.T) {
 		d, p, name := setupDisk(t, false, false)
-		bin := writeFakeBin(t, `exit 1`)
-		t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+		t.Setenv("PHONECREW_FAKE_EMU_MODE", "sleep")
+		t.Setenv("PHONECREW_FAKE_ADB_MODE", "fail")
 		ctx, cancel := context.WithCancel(context.Background())
 		done := make(chan struct{})
 		var err error
@@ -399,8 +369,8 @@ func TestEmulatorStartupCleansUpOnCancelAndError(t *testing.T) {
 
 	t.Run("openOwn cancelled during booted keeps existing disk", func(t *testing.T) {
 		d, p, name := setupDisk(t, false, false)
-		bin := writeFakeBin(t, `exit 1`)
-		t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+		t.Setenv("PHONECREW_FAKE_EMU_MODE", "sleep")
+		t.Setenv("PHONECREW_FAKE_ADB_MODE", "fail")
 		ctx, cancel := context.WithCancel(context.Background())
 		done := make(chan struct{})
 		var err error
@@ -426,18 +396,8 @@ func TestEmulatorStartupCleansUpOnCancelAndError(t *testing.T) {
 
 	t.Run("openCopy fails in first when ownID fails", func(t *testing.T) {
 		d, p, name := setupDisk(t, true, false)
-		bin := writeFakeBin(t, `
-if [ "$3" = "shell" ] && [ "$4" = "getprop" ] && [ "$5" = "sys.boot_completed" ]; then
-  echo "1"
-  exit 0
-fi
-if [ "$3" = "root" ]; then
-  echo "error: root failed" >&2
-  exit 1
-fi
-exit 0
-`)
-		t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+		t.Setenv("PHONECREW_FAKE_EMU_MODE", "sleep")
+		t.Setenv("PHONECREW_FAKE_ADB_MODE", "root-fail")
 		_, err := d.openCopy(context.Background(), p)
 		if err == nil {
 			t.Fatal("expected openCopy to fail when ownID fails")
@@ -449,18 +409,8 @@ exit 0
 
 	t.Run("Up fails in setClock after openCopy starts", func(t *testing.T) {
 		d, p, name := setupDisk(t, false, true)
-		bin := writeFakeBin(t, `
-if [ "$3" = "shell" ] && [ "$4" = "getprop" ] && [ "$5" = "sys.boot_completed" ]; then
-  echo "1"
-  exit 0
-fi
-if [ "$3" = "shell" ] && [ "$4" = "date" ]; then
-  echo "bad date" >&2
-  exit 1
-fi
-exit 0
-`)
-		t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+		t.Setenv("PHONECREW_FAKE_EMU_MODE", "sleep")
+		t.Setenv("PHONECREW_FAKE_ADB_MODE", "date-fail")
 		err := d.Up(context.Background(), p)
 		if err == nil {
 			t.Fatal("expected Up to fail when setClock fails")
@@ -479,28 +429,10 @@ func TestEmulatorUpSerializedAndWakeExclusive(t *testing.T) {
 		name := d.c.deviceName(p)
 		r.must(d.master(context.Background(), p.Slot, func(way) error { return nil }))
 
-		bin := t.TempDir()
-		startsLog := filepath.Join(bin, "starts.log")
-		emu := "#!/bin/sh\necho start >> \"" + startsLog + "\"\nexec python3 -c \"import time; time.sleep(30)\" \"$@\"\n"
-		adbScript := `#!/bin/sh
-if [ "$3" = "shell" ] && [ "$4" = "getprop" ] && [ "$5" = "sys.boot_completed" ]; then
-  sleep 0.2
-  echo "1"
-  exit 0
-fi
-if [ "$3" = "shell" ] && [ "$4" = "date" ]; then
-  date +%s
-  exit 0
-fi
-exit 0
-`
-		if err := os.WriteFile(filepath.Join(bin, "emulator"), []byte(emu), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(bin, "adb"), []byte(adbScript), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+		startsLog := filepath.Join(t.TempDir(), "starts.log")
+		t.Setenv("PHONECREW_FAKE_EMU_MODE", "sleep")
+		t.Setenv("PHONECREW_FAKE_EMU_LOG", startsLog)
+		t.Setenv("PHONECREW_FAKE_ADB_MODE", "slow-boot")
 		t.Cleanup(func() {
 			if n, ok := d.note(name); ok {
 				endNow(n.pid)
@@ -539,7 +471,8 @@ exit 0
 		if err := os.MkdirAll(d.runDir(), 0o700); err != nil {
 			t.Fatal(err)
 		}
-		cmd := exec.Command("python3", "-c", "import time; time.sleep(30)", "-port", "5568")
+		cmd := exec.Command(fakeBinExe, "-port", "5568")
+		cmd.Env = append(os.Environ(), "PHONECREW_FAKE_SLEEP=1")
 		if err := cmd.Start(); err != nil {
 			t.Fatal(err)
 		}
@@ -552,29 +485,9 @@ exit 0
 			t.Fatal(err)
 		}
 
-		bin := t.TempDir()
-		resumeLog := filepath.Join(bin, "resume.log")
-		adbScript := `#!/bin/sh
-if [ "$3" = "emu" ] && [ "$4" = "avd" ] && [ "$5" = "resume" ]; then
-  echo resume >> "` + resumeLog + `"
-  sleep 0.2
-  echo "OK"
-  exit 0
-fi
-if [ "$3" = "shell" ] && [ "$4" = "getprop" ] && [ "$5" = "sys.boot_completed" ]; then
-  echo "1"
-  exit 0
-fi
-if [ "$3" = "shell" ] && [ "$4" = "date" ]; then
-  date +%s
-  exit 0
-fi
-exit 0
-`
-		if err := os.WriteFile(filepath.Join(bin, "adb"), []byte(adbScript), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+		resumeLog := filepath.Join(t.TempDir(), "resume.log")
+		t.Setenv("PHONECREW_FAKE_ADB_MODE", "slow-resume")
+		t.Setenv("PHONECREW_FAKE_ADB_LOG", resumeLog)
 
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
