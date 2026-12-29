@@ -177,11 +177,6 @@ func (v *view) shifted(on *view) (by float64, ok bool) {
 // same tells whether another phone shows the same screen, possibly scrolled, and
 // with its own data.
 func (v *view) same(on *view) bool {
-	if v.pic != nil && on.pic != nil {
-		if _, share := v.pic.compare(on.pic); share >= samePlace {
-			return true
-		}
-	}
 	names, found := 0, 0
 	for i := range v.things {
 		e := &v.things[i]
@@ -193,7 +188,15 @@ func (v *view) same(on *view) bool {
 			found++
 		}
 	}
-	return names >= 4 && found*2 >= names
+	if names >= 4 && found*2 >= names {
+		return true
+	}
+	if v.pic != nil && on.pic != nil {
+		if _, share := v.pic.compare(on.pic); share >= samePlace {
+			return true
+		}
+	}
+	return false
 }
 
 // describe says what was tapped, for people.

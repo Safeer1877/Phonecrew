@@ -582,6 +582,9 @@ func (v *view) rests(before *view) bool {
 	if v.pic == nil || before.pic == nil {
 		return false
 	}
+	if ok, exact := before.pic.still(v.pic, .95); exact {
+		return ok
+	}
 	moved, share := before.pic.compare(v.pic)
 	return moved == 0 && share > .95
 }

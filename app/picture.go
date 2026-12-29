@@ -94,6 +94,31 @@ func (p *picture) likeness(r image.Rectangle, q *picture, dx, dy int) float64 {
 	return (float64(ab) - float64(a)*float64(b)/n) / math.Sqrt(va*vb)
 }
 
+// still reports whether more than minShare of non-empty rows match at dy == 0,
+// without searching scroll offsets. When exact is true, ok matches
+// compare(q) returning moved == 0 && share > minShare.
+func (p *picture) still(q *picture, minShare float64) (ok, exact bool) {
+	rows, same := 0, 0
+	for y := 0; y+tileHeight <= p.h; y += tileHeight {
+		r := image.Rect(0, y, p.w, y+tileHeight)
+		here := p.likeness(r, q, 0, 0)
+		if here == -1 {
+			continue
+		}
+		rows++
+		if here > alike {
+			same++
+		}
+	}
+	if rows == 0 {
+		return true, true
+	}
+	if float64(same)/float64(rows) <= minShare {
+		return false, true
+	}
+	return true, rows-same < 2
+}
+
 // compare says how far q is scrolled from p, as a part of the screen's height,
 // and how much of p is on q, from 0 to 1. Bars at the top and the bottom that
 // stay where they are don't count as proof of the same place.
@@ -101,6 +126,28 @@ func (p *picture) compare(q *picture) (moved, share float64) {
 	votes, best := map[int]int{}, 0
 	var rows []int   // where the rows are that aren't empty
 	var still []bool // and whether q has them at the same place
+	n := float64(p.w * tileHeight)
+	// Prefix sums over rows of q give each candidate window's b and bb in O(1).
+	qSum := make([]int, q.h+1)
+	qSq := make([]int, q.h+1)
+	if q.w == p.w {
+		for y := range q.h {
+			s, sq := 0, 0
+			for _, v := range q.edges[y*q.w : (y+1)*q.w] {
+				if v != 0 {
+					iv := int(v)
+					s += iv
+					sq += iv * iv
+				}
+			}
+			qSum[y+1] = qSum[y] + s
+			qSq[y+1] = qSq[y] + sq
+		}
+	}
+	type edgePx struct {
+		idx int
+		val int
+	}
 	for y := 0; y+tileHeight <= p.h; y += tileHeight {
 		r := image.Rect(0, y, p.w, y+tileHeight)
 		here := p.likeness(r, q, 0, 0)
@@ -115,9 +162,46 @@ func (p *picture) compare(q *picture) (moved, share float64) {
 		}
 		still = append(still, false)
 		at, score := 0, alike
-		for dy := -y; dy <= q.h-y-tileHeight; dy++ {
-			if s := p.likeness(r, q, 0, dy); s > score {
-				at, score = dy, s
+		if q.w != p.w {
+			for dy := -y; dy <= q.h-y-tileHeight; dy++ {
+				if s := p.likeness(r, q, 0, dy); s > score {
+					at, score = dy, s
+				}
+			}
+		} else {
+			var a, aa int
+			var nz []edgePx
+			for ry := range tileHeight {
+				line := p.edges[(y+ry)*p.w : (y+ry+1)*p.w]
+				base := ry * p.w
+				for rx, v := range line {
+					if v != 0 {
+						iv := int(v)
+						a += iv
+						aa += iv * iv
+						nz = append(nz, edgePx{base + rx, iv})
+					}
+				}
+			}
+			va := float64(aa) - float64(a)*float64(a)/n
+			sqrtVA := math.Sqrt(va)
+			fa := float64(a) / n
+			for dy := -y; dy <= q.h-y-tileHeight; dy++ {
+				y0 := y + dy
+				b := qSum[y0+tileHeight] - qSum[y0]
+				bb := qSq[y0+tileHeight] - qSq[y0]
+				vb := float64(bb) - float64(b)*float64(b)/n
+				if vb < plain*n {
+					continue
+				}
+				other := q.edges[y0*q.w:]
+				ab := 0
+				for _, px := range nz {
+					ab += px.val * int(other[px.idx])
+				}
+				if s := (float64(ab) - fa*float64(b)) / (sqrtVA * math.Sqrt(vb)); s > score {
+					at, score = dy, s
+				}
 			}
 		}
 		if score > alike {
