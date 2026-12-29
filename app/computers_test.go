@@ -1,11 +1,13 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +15,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -523,4 +526,87 @@ func TestNoComputerForIt(t *testing.T) {
 	if at := main.s.fleet.home(main.s.fleet.c.phones[0]); at != c.ID {
 		t.Errorf("the iPhone lives on %q", at)
 	}
+}
+
+func TestHelperParkHeaderLimits(t *testing.T) {
+	runCase := func(t *testing.T, wait time.Duration, send func(net.Conn)) {
+		t.Helper()
+		d := newLaptop(t)
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { ln.Close() })
+
+		var first atomic.Bool
+		closed := make(chan error, 1)
+		go func() {
+			for {
+				conn, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				if !first.CompareAndSwap(false, true) {
+					conn.Close()
+					continue
+				}
+				go func() {
+					defer conn.Close()
+					br := bufio.NewReader(conn)
+					if _, err := http.ReadRequest(br); err != nil {
+						closed <- err
+						return
+					}
+					if _, err := io.WriteString(conn, switched); err != nil {
+						closed <- err
+						return
+					}
+					send(conn)
+					conn.SetReadDeadline(time.Now().Add(wait))
+					_, err := conn.Read(make([]byte, 16))
+					closed <- err
+				}()
+			}
+		}()
+
+		ctx, cancel := context.WithCancel(d.s.base)
+		defer cancel()
+		h := &helper{
+			id:    "peer",
+			label: "Peer",
+			all:   d.s.others,
+			reach: func(ctx context.Context) (net.Conn, error) {
+				return (&net.Dialer{}).DialContext(ctx, "tcp", ln.Addr().String())
+			},
+			end:     cancel,
+			ctx:     ctx,
+			open:    map[net.Conn]bool{},
+			ports:   map[int]bool{},
+			here:    true,
+			last:    &pulse{Link: lendVersion},
+			waiting: make(chan net.Conn, 1),
+		}
+		go h.park()
+
+		err = <-closed
+		if err == nil {
+			t.Fatal("expected peer to close connection")
+		}
+		var ne net.Error
+		if errors.As(err, &ne) && ne.Timeout() {
+			t.Fatalf("helper.park kept connection open until test timeout: %v", err)
+		}
+	}
+
+	t.Run("oversized header", func(t *testing.T) {
+		runCase(t, time.Second, func(conn net.Conn) {
+			go conn.Write(bytes.Repeat([]byte("9"), 100<<10))
+		})
+	})
+
+	t.Run("stalled partial header", func(t *testing.T) {
+		runCase(t, dialLimit+2*time.Second, func(conn net.Conn) {
+			io.WriteString(conn, "80")
+		})
+	})
 }

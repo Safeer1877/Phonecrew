@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -552,7 +551,12 @@ func (h *helper) post(ctx context.Context, path string, in, out any) error {
 /* ---------- The way of phones there to this computer ---------- */
 
 // parkedWays wait at the other computer until a phone calls.
-const parkedWays = 8
+const (
+	parkedWays         = 8
+	parkMaxHeaderBytes = 32
+)
+
+var parkIdleLimit = 5 * time.Minute
 
 // park keeps ways ready on which phones there reach their relay and websites on
 // this computer.
@@ -582,7 +586,7 @@ func (h *helper) park() {
 				return
 			}
 			defer conn.Close()
-			line, err := bufio.NewReaderSize(oneByOne{conn}, 16).ReadString('\n')
+			line, err := readParkHeader(conn, parkMaxHeaderBytes, parkIdleLimit, dialLimit)
 			free() // this way is taken now
 			if err != nil {
 				return
@@ -606,11 +610,38 @@ func (h *helper) park() {
 	}
 }
 
-// oneByOne never reads more than was asked for: what follows the first line
-// belongs to the phone's call.
-type oneByOne struct{ io.Reader }
-
-func (r oneByOne) Read(p []byte) (int, error) { return r.Reader.Read(p[:min(1, len(p))]) }
+// readParkHeader reads one byte at a time so nothing past the first newline is
+// buffered, while bounding both idle wait, partial-line duration, and length.
+func readParkHeader(conn net.Conn, maxBytes int, idleTimeout, lineTimeout time.Duration) (string, error) {
+	if err := conn.SetReadDeadline(time.Now().Add(idleTimeout)); err != nil {
+		return "", err
+	}
+	buf := make([]byte, 0, maxBytes)
+	var one [1]byte
+	for {
+		n, err := conn.Read(one[:])
+		if n > 0 {
+			buf = append(buf, one[0])
+			if one[0] == '\n' {
+				if err := conn.SetReadDeadline(time.Time{}); err != nil {
+					return "", err
+				}
+				return string(buf), nil
+			}
+			if len(buf) >= maxBytes {
+				return "", errors.New("header line too long")
+			}
+			if len(buf) == 1 {
+				if err := conn.SetReadDeadline(time.Now().Add(lineTimeout)); err != nil {
+					return "", err
+				}
+			}
+		}
+		if err != nil {
+			return "", err
+		}
+	}
+}
 
 // mayCall says which ports of this computer phones there may reach: their
 // relay's, and those of websites that the setup or a person sent them to.
