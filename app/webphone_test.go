@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -404,4 +405,57 @@ func TestWebSocketWritesUseBoundedTimeout(t *testing.T) {
 			t.Fatalf("farSession.tell took %s, expected bounded write timeout", elapsed)
 		}
 	})
+}
+
+func TestWebDeviceUpCleansUpOnCancel(t *testing.T) {
+	bin := t.TempDir()
+	fakeBrowser := filepath.Join(bin, "fake-browser")
+	if err := os.WriteFile(fakeBrowser, []byte("#!/bin/sh\nexec sleep 30\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PHONECREW_BROWSER", fakeBrowser)
+
+	d := newWeb(&Config{dir: t.TempDir(), Fleet: "test"})
+	p := &Phone{Name: "w1", Platform: "web", Engine: "web"}
+	name := d.c.deviceName(p)
+	pidFile := filepath.Join(d.dir(name), "phonecrew.pid")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- d.Up(ctx, p)
+	}()
+
+	var pid int
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if data, err := os.ReadFile(pidFile); err == nil {
+			pid, _ = strconv.Atoi(strings.TrimSpace(string(data)))
+			if pid > 1 {
+				break
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if pid <= 1 {
+		cancel()
+		<-done
+		t.Fatal("phonecrew.pid was not created")
+	}
+	t.Cleanup(func() {
+		endNow(pid)
+		os.Remove(pidFile)
+	})
+
+	cancel()
+	err := <-done
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("webDevice.Up err = %v, want context.Canceled", err)
+	}
+	if _, statErr := os.Stat(pidFile); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("phonecrew.pid still exists after cancel: %v", statErr)
+	}
+	if line := commandLine(pid); line != "" {
+		t.Fatalf("browser process %d still running after cancel: %q", pid, line)
+	}
 }

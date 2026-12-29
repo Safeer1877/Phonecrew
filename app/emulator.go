@@ -290,13 +290,44 @@ func (d *emulatorDevice) Up(ctx context.Context, p *Phone) error {
 		return err
 	}
 	if err := d.setClock(ctx, name, emulatorSerial(n.port)); err != nil {
+		if !on {
+			d.abortStart(name, n, nil)
+		}
 		return err
 	}
 	n.status = noteReady
 	if err := d.write(name, n); err != nil {
+		if !on {
+			d.abortStart(name, n, nil)
+		}
 		return err
 	}
-	return d.Connect(ctx, p)
+	if err := d.Connect(ctx, p); err != nil {
+		if !on {
+			d.abortStart(name, n, nil)
+		}
+		return err
+	}
+	return nil
+}
+
+// abortStart stops an emulator started by this call and removes its note even if
+// the caller's context was cancelled.
+func (d *emulatorDevice) abortStart(name string, n note, exited <-chan struct{}) {
+	if n.pid > 1 {
+		_ = endNow(n.pid)
+	}
+	if exited != nil {
+		select {
+		case <-exited:
+		case <-time.After(2 * time.Second):
+		}
+	} else {
+		cleanCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		_ = d.gone(cleanCtx, name)
+		cancel()
+	}
+	_ = os.Remove(d.noteFile(name))
 }
 
 // openCopy starts a phone that forgets everything when it closes: a second look
@@ -312,9 +343,14 @@ func (d *emulatorDevice) openCopy(ctx context.Context, p *Phone) (n note, err er
 		return note{}, err
 	}
 	if err := d.booted(ctx, name, n.port, exited); err != nil {
+		d.abortStart(name, n, exited)
 		return note{}, err
 	}
-	return n, d.first(ctx, name, n)
+	if err := d.first(ctx, name, n); err != nil {
+		d.abortStart(name, n, exited)
+		return note{}, err
+	}
+	return n, nil
 }
 
 const defaultClockCallLimit = 10 * time.Second

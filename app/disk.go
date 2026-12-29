@@ -208,20 +208,30 @@ func (d *emulatorDevice) openOwn(ctx context.Context, p *Phone) (note, error) {
 	n, way, err := d.startOwn(ctx, name, p.Slot, k)
 	if err != nil {
 		if k.new && ctx.Err() == nil { // nothing is on it yet, and the copy may be what is wrong
-			err = errors.Join(err, d.stop(ctx, name), d.eraseDisk(name))
+			cleanCtx, cancel := context.WithTimeout(context.Background(), closeLimit)
+			err = errors.Join(err, d.stop(cleanCtx, name), d.eraseDisk(name))
+			cancel()
 		}
 		return note{}, err
 	}
 	if way != k.way {
 		if err := os.WriteFile(filepath.Join(k.dir, wayFile), []byte(strconv.Itoa(way)), 0o644); err != nil {
+			d.abortStart(name, n, nil)
 			return note{}, err
 		}
 	}
 	if k.new {
 		if err := d.first(ctx, name, n); err != nil {
+			d.abortStart(name, n, nil)
+			if ctx.Err() == nil {
+				err = errors.Join(err, d.eraseDisk(name))
+			}
 			return note{}, err
 		}
-		return n, os.WriteFile(filepath.Join(k.dir, startedFile), nil, 0o644)
+		if err := os.WriteFile(filepath.Join(k.dir, startedFile), nil, 0o644); err != nil {
+			d.abortStart(name, n, nil)
+			return note{}, err
+		}
 	}
 	return n, nil
 }
@@ -241,13 +251,15 @@ func (d *emulatorDevice) startOwn(ctx context.Context, name string, slot int, k 
 			return n, way, nil
 		}
 		var closed *closedError
-		if !errors.As(err, &closed) {
+		if !errors.As(err, &closed) || ctx.Err() != nil {
+			d.abortStart(name, n, exited)
 			return note{}, 0, err
 		}
 		if first == nil {
 			first = err
 		}
 		if err := d.stop(ctx, name); err != nil {
+			d.abortStart(name, n, exited)
 			return note{}, 0, err
 		}
 	}

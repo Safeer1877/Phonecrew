@@ -194,11 +194,25 @@ func (d *webDevice) Up(ctx context.Context, p *Phone) error {
 		cmd.Wait()
 		close(gone)
 	}()
-	if err := os.WriteFile(filepath.Join(dir, "phonecrew.pid"), []byte(strconv.Itoa(cmd.Process.Pid)), 0o600); err != nil {
-		cmd.Process.Kill()
+	var t *tab
+	ok := false
+	pidFile := filepath.Join(dir, "phonecrew.pid")
+	defer func() {
+		if !ok {
+			_ = endNow(cmd.Process.Pid)
+			select {
+			case <-gone:
+			case <-time.After(2 * time.Second):
+			}
+			if t != nil {
+				closeTab(dir)
+			}
+			_ = os.Remove(pidFile)
+		}
+	}()
+	if err := os.WriteFile(pidFile, []byte(strconv.Itoa(cmd.Process.Pid)), 0o600); err != nil {
 		return err
 	}
-	var t *tab
 	err = waitFor(ctx, "starting the browser", 40*time.Second, func() (bool, error) {
 		select {
 		case <-gone:
@@ -221,7 +235,11 @@ func (d *webDevice) Up(ctx context.Context, p *Phone) error {
 			return err
 		}
 	}
-	return t.single(ctx) // a page of last time may have come late
+	if err := t.single(ctx); err != nil { // a page of last time may have come late
+		return err
+	}
+	ok = true
+	return nil
 }
 
 const (

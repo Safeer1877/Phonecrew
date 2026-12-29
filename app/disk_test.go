@@ -298,3 +298,173 @@ exec sleep 5
 		}
 	})
 }
+
+func TestEmulatorStartupCleansUpOnCancelAndError(t *testing.T) {
+	waitGone := func(t *testing.T, pid int, noteFile string) {
+		t.Helper()
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			_, err := os.Stat(noteFile)
+			if errors.Is(err, os.ErrNotExist) && commandLine(pid) == "" {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		_, err := os.Stat(noteFile)
+		t.Fatalf("orphan left behind: noteErr=%v cmdline=%q pid=%d", err, commandLine(pid), pid)
+	}
+
+	waitNote := func(t *testing.T, d *emulatorDevice, name string) note {
+		t.Helper()
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			if n, ok := d.note(name); ok {
+				return n
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatalf("note file for %s did not appear", name)
+		return note{}
+	}
+
+	writeFakeBin := func(t *testing.T, adbScript string) string {
+		t.Helper()
+		bin := t.TempDir()
+		emu := "#!/bin/sh\nexec python3 -c \"import time; time.sleep(30)\" \"$@\"\n"
+		if err := os.WriteFile(filepath.Join(bin, "emulator"), []byte(emu), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(bin, "adb"), []byte("#!/bin/sh\n"+adbScript+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return bin
+	}
+
+	setupDisk := func(t *testing.T, ownIDs, fresh bool) (*emulatorDevice, *Phone, string) {
+		t.Helper()
+		r, d := androids(t, "")
+		d.c.Android.OwnIDs = ownIDs
+		d.c.Android.Fresh = fresh
+		p := r.c.phones[0]
+		name := d.c.deviceName(p)
+		kDir := filepath.Join(d.avdHome(), name+".avd")
+		if err := os.MkdirAll(kDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(d.iniFile(name), []byte("path="+kDir+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(kDir, "config.ini"), []byte("AvdId="+name+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(kDir, startedFile), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		// Build a real fake master using testdata/bin so openCopy skips making one.
+		r.must(d.master(context.Background(), p.Slot, func(int) error { return nil }))
+		t.Cleanup(func() {
+			if n, ok := d.note(name); ok {
+				endNow(n.pid)
+				os.Remove(d.noteFile(name))
+			}
+		})
+		return d, p, name
+	}
+
+	t.Run("openCopy cancelled during booted", func(t *testing.T) {
+		d, p, name := setupDisk(t, false, false)
+		bin := writeFakeBin(t, `exit 1`)
+		t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		var err error
+		go func() {
+			defer close(done)
+			_, err = d.openCopy(ctx, p)
+		}()
+		defer func() {
+			cancel()
+			<-done
+		}()
+		n := waitNote(t, d, name)
+		cancel()
+		<-done
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("openCopy err = %v, want context.Canceled", err)
+		}
+		waitGone(t, n.pid, d.noteFile(name))
+	})
+
+	t.Run("openOwn cancelled during booted keeps existing disk", func(t *testing.T) {
+		d, p, name := setupDisk(t, false, false)
+		bin := writeFakeBin(t, `exit 1`)
+		t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		var err error
+		go func() {
+			defer close(done)
+			_, err = d.openOwn(ctx, p)
+		}()
+		defer func() {
+			cancel()
+			<-done
+		}()
+		n := waitNote(t, d, name)
+		cancel()
+		<-done
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("openOwn err = %v, want context.Canceled", err)
+		}
+		waitGone(t, n.pid, d.noteFile(name))
+		if _, ok, err := d.disk(name); err != nil || !ok {
+			t.Fatalf("existing disk should be preserved on cancel: ok=%v err=%v", ok, err)
+		}
+	})
+
+	t.Run("openCopy fails in first when ownID fails", func(t *testing.T) {
+		d, p, name := setupDisk(t, true, false)
+		bin := writeFakeBin(t, `
+if [ "$3" = "shell" ] && [ "$4" = "getprop" ] && [ "$5" = "sys.boot_completed" ]; then
+  echo "1"
+  exit 0
+fi
+if [ "$3" = "root" ]; then
+  echo "error: root failed" >&2
+  exit 1
+fi
+exit 0
+`)
+		t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+		_, err := d.openCopy(context.Background(), p)
+		if err == nil {
+			t.Fatal("expected openCopy to fail when ownID fails")
+		}
+		if n, ok := d.note(name); ok {
+			t.Fatalf("note still present after openCopy failure: %+v", n)
+		}
+	})
+
+	t.Run("Up fails in setClock after openCopy starts", func(t *testing.T) {
+		d, p, name := setupDisk(t, false, true)
+		bin := writeFakeBin(t, `
+if [ "$3" = "shell" ] && [ "$4" = "getprop" ] && [ "$5" = "sys.boot_completed" ]; then
+  echo "1"
+  exit 0
+fi
+if [ "$3" = "shell" ] && [ "$4" = "date" ]; then
+  echo "bad date" >&2
+  exit 1
+fi
+exit 0
+`)
+		t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+		err := d.Up(context.Background(), p)
+		if err == nil {
+			t.Fatal("expected Up to fail when setClock fails")
+		}
+		if n, ok := d.note(name); ok {
+			t.Fatalf("note still present after Up post-start failure: %+v", n)
+		}
+	})
+}
