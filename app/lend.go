@@ -153,23 +153,24 @@ type workshop struct {
 	mux  *http.ServeMux
 	gage *gauger
 
-	mu      sync.Mutex
-	main    string // the fingerprint of the main computer, "" without one
-	name    string
-	saved   lentFile
-	setup   string // of f, as it came
-	f       *Fleet
-	phones  map[string]lentPhone // by name, those that the main computer has here
-	gates   map[int]*gate        // by the port that phones call
-	on      int                  // phones that are on
-	calls   chan net.Conn        // ways to the main computer that wait for a phone's call
-	seen    time.Time
-	news    []string
-	last    int                       // number of the last line in news
-	lives   map[string]device.Session // phones whose screens the main computer has open
-	screens []device.Backend          // what opens them
-	lastID  int
-	keeping sync.Mutex // while app files come in
+	mu       sync.Mutex
+	main     string // the fingerprint of the main computer, "" without one
+	name     string
+	saved    lentFile
+	setup    string // of f, as it came
+	f        *Fleet
+	phones   map[string]lentPhone // by name, those that the main computer has here
+	gates    map[int]*gate        // by the port that phones call
+	on       int                  // phones that are on
+	calls    chan net.Conn        // ways to the main computer that wait for a phone's call
+	callsGen uint64
+	seen     time.Time
+	news     []string
+	last     int                       // number of the last line in news
+	lives    map[string]device.Session // phones whose screens the main computer has open
+	screens  []device.Backend          // what opens them
+	lastID   int
+	keeping  sync.Mutex // while app files come in
 }
 
 type lentPhone struct {
@@ -213,12 +214,22 @@ func newWorkshop(s *Server, dir string) (*workshop, error) {
 	post(mux, "/lend/get/stop", func(context.Context, struct{}) (any, error) { s.getter.cancel(); return nil, nil })
 	post(mux, "/lend/pause", func(_ context.Context, in struct{ On bool }) (any, error) { return nil, w.pause(in.On) })
 	mux.HandleFunc("POST /lend/calls", func(rw http.ResponseWriter, _ *http.Request) {
+		w.mu.Lock()
+		gen := w.callsGen
+		w.mu.Unlock()
 		if conn, err := handOver(rw); err == nil {
+			w.mu.Lock()
+			if w.callsGen != gen {
+				w.mu.Unlock()
+				conn.Close()
+				return
+			}
 			select {
 			case w.calls <- conn:
 			default:
 				conn.Close()
 			}
+			w.mu.Unlock()
 		}
 	})
 	w.mux = mux
@@ -231,6 +242,18 @@ type getAsk struct {
 }
 
 func (w *workshop) ServeHTTP(rw http.ResponseWriter, r *http.Request) { w.mux.ServeHTTP(rw, r) }
+
+// drainCalls closes every pooled tunnel connection waiting in w.calls.
+func (w *workshop) drainCalls() {
+	for {
+		select {
+		case conn := <-w.calls:
+			conn.Close()
+		default:
+			return
+		}
+	}
+}
 
 // host is the main computer, or "".
 func (w *workshop) host() string {
@@ -248,6 +271,8 @@ func (w *workshop) serve(id, name string) {
 		w.mu.Unlock()
 		return
 	}
+	w.callsGen++
+	w.drainCalls()
 	other := id != "" && w.saved.Main != "" && w.saved.Main != id
 	if id != "" {
 		w.saved.Main, w.saved.Name = id, name
@@ -262,6 +287,9 @@ func (w *workshop) serve(id, name string) {
 		}
 	}
 	w.mu.Lock()
+	if w.main == "" {
+		w.drainCalls()
+	}
 	for _, g := range w.gates {
 		g.close()
 	}

@@ -610,3 +610,64 @@ func TestHelperParkHeaderLimits(t *testing.T) {
 		})
 	})
 }
+
+func TestWorkshopServeDrainsStaleCalls(t *testing.T) {
+	parkCall := func(t *testing.T, w *workshop) net.Conn {
+		t.Helper()
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer ln.Close()
+		srv := &http.Server{Handler: w}
+		go srv.Serve(ln)
+		t.Cleanup(func() { srv.Close() })
+
+		conn, err := (&net.Dialer{}).DialContext(context.Background(), "tcp", ln.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { conn.Close() })
+		conn, err = takeOver(context.Background(), conn, "/lend/calls")
+		if err != nil {
+			t.Fatal(err)
+		}
+		deadline := time.Now().Add(time.Second)
+		for len(w.calls) == 0 && time.Now().Before(deadline) {
+			time.Sleep(5 * time.Millisecond)
+		}
+		return conn
+	}
+
+	assertClosed := func(t *testing.T, w *workshop, conn net.Conn) {
+		t.Helper()
+		if got := len(w.calls); got != 0 {
+			t.Fatalf("len(w.calls) = %d, want 0", got)
+		}
+		conn.SetReadDeadline(time.Now().Add(500 * time.Millisecond))
+		_, err := conn.Read(make([]byte, 1))
+		if err == nil {
+			t.Fatal("expected stale call connection to be closed")
+		}
+		var ne net.Error
+		if errors.As(err, &ne) && ne.Timeout() {
+			t.Fatalf("stale call connection remained open: %v", err)
+		}
+	}
+
+	t.Run("disconnect", func(t *testing.T) {
+		d := newLaptop(t)
+		d.s.lent.serve("hostA", "Host A")
+		peer := parkCall(t, d.s.lent)
+		d.s.lent.serve("", "")
+		assertClosed(t, d.s.lent, peer)
+	})
+
+	t.Run("host switch", func(t *testing.T) {
+		d := newLaptop(t)
+		d.s.lent.serve("hostA", "Host A")
+		peer := parkCall(t, d.s.lent)
+		d.s.lent.serve("hostB", "Host B")
+		assertClosed(t, d.s.lent, peer)
+	})
+}
