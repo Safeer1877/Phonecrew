@@ -153,24 +153,26 @@ type workshop struct {
 	mux  *http.ServeMux
 	gage *gauger
 
-	mu       sync.Mutex
-	main     string // the fingerprint of the main computer, "" without one
-	name     string
-	saved    lentFile
-	setup    string // of f, as it came
-	f        *Fleet
-	phones   map[string]lentPhone // by name, those that the main computer has here
-	gates    map[int]*gate        // by the port that phones call
-	on       int                  // phones that are on
-	calls    chan net.Conn        // ways to the main computer that wait for a phone's call
-	callsGen uint64
-	seen     time.Time
-	news     []string
-	last     int                       // number of the last line in news
-	lives    map[string]device.Session // phones whose screens the main computer has open
-	screens  []device.Backend          // what opens them
-	lastID   int
-	keeping  sync.Mutex // while app files come in
+	mu         sync.Mutex
+	main       string // the fingerprint of the main computer, "" without one
+	name       string
+	hostCtx    context.Context
+	hostCancel context.CancelFunc
+	saved      lentFile
+	setup      string // of f, as it came
+	f          *Fleet
+	phones     map[string]lentPhone // by name, those that the main computer has here
+	gates      map[int]*gate        // by the port that phones call
+	on         int                  // phones that are on
+	calls      chan net.Conn        // ways to the main computer that wait for a phone's call
+	callsGen   uint64
+	seen       time.Time
+	news       []string
+	last       int                       // number of the last line in news
+	lives      map[string]device.Session // phones whose screens the main computer has open
+	screens    []device.Backend          // what opens them
+	lastID     int
+	keeping    sync.Mutex // while app files come in
 }
 
 type lentPhone struct {
@@ -185,7 +187,8 @@ type lentFile struct {
 }
 
 func newWorkshop(s *Server, dir string) (*workshop, error) {
-	w := &workshop{s: s, dir: filepath.Join(dir, "lent"), phones: map[string]lentPhone{}, gates: map[int]*gate{}, calls: make(chan net.Conn, 32), lives: map[string]device.Session{}}
+	hostCtx, hostCancel := context.WithCancel(s.base)
+	w := &workshop{s: s, dir: filepath.Join(dir, "lent"), hostCtx: hostCtx, hostCancel: hostCancel, phones: map[string]lentPhone{}, gates: map[int]*gate{}, calls: make(chan net.Conn, 32), lives: map[string]device.Session{}}
 	w.gage = newGauger(s)
 	w.screens = libraries(filepath.Join(dir, "run"))
 	mux := http.NewServeMux()
@@ -262,6 +265,16 @@ func (w *workshop) host() string {
 	return w.main
 }
 
+// serveCtx returns a context cancelled when the current main computer disconnects or changes.
+func (w *workshop) serveCtx() context.Context {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.hostCtx == nil {
+		return w.s.base
+	}
+	return w.hostCtx
+}
+
 // serve tells for whom this computer runs phones now. Those of an earlier main
 // computer are switched off.
 func (w *workshop) serve(id, name string) {
@@ -271,6 +284,10 @@ func (w *workshop) serve(id, name string) {
 		w.mu.Unlock()
 		return
 	}
+	if w.hostCancel != nil {
+		w.hostCancel()
+	}
+	w.hostCtx, w.hostCancel = context.WithCancel(w.s.base)
 	w.callsGen++
 	w.drainCalls()
 	other := id != "" && w.saved.Main != "" && w.saved.Main != id
@@ -919,16 +936,18 @@ func (w *workshop) keepOffering(ctx context.Context, open func(context.Context) 
 	room := slots(spares) // one place for each connection that waits
 	waiting := map[net.Conn]bool{}
 	var mu sync.Mutex
-	srv := &http.Server{Handler: w, ErrorLog: log.New(io.Discard, "", 0), ConnState: func(conn net.Conn, state http.ConnState) {
-		mu.Lock()
-		defer mu.Unlock()
-		if state == http.StateNew {
-			waiting[conn] = true
-		} else if waiting[conn] { // it is in use now, or gone
-			delete(waiting, conn)
-			<-room
-		}
-	}}
+	srv := &http.Server{Handler: w, ErrorLog: log.New(io.Discard, "", 0),
+		BaseContext: func(net.Listener) context.Context { return ctx },
+		ConnState: func(conn net.Conn, state http.ConnState) {
+			mu.Lock()
+			defer mu.Unlock()
+			if state == http.StateNew {
+				waiting[conn] = true
+			} else if waiting[conn] { // it is in use now, or gone
+				delete(waiting, conn)
+				<-room
+			}
+		}}
 	defer context.AfterFunc(ctx, func() { srv.Close() })()
 	go srv.Serve(ln)
 	defer srv.Close()

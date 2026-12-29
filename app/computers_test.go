@@ -671,3 +671,115 @@ func TestWorkshopServeDrainsStaleCalls(t *testing.T) {
 		assertClosed(t, d.s.lent, peer)
 	})
 }
+
+type wakeCountingDevice struct {
+	noDevice
+	holds atomic.Int32
+}
+
+func (d *wakeCountingDevice) Use(context.Context, *Phone) (func(), error) {
+	d.holds.Add(1)
+	return func() { d.holds.Add(-1) }, nil
+}
+
+func (d *wakeCountingDevice) ID(context.Context, *Phone) (string, error) {
+	return "fake-1", nil
+}
+
+func (d *wakeCountingDevice) State(context.Context, *Phone) (State, error) {
+	return On, nil
+}
+
+func (d *wakeCountingDevice) Down(context.Context, *Phone, bool) error {
+	return nil
+}
+
+func TestWorkshopLiveReleasesWakeLockOnDisconnect(t *testing.T) {
+	runCase := func(t *testing.T, trigger func(w *workshop, cancelBase context.CancelFunc)) {
+		t.Helper()
+		d := newLaptop(t)
+		w := d.s.lent
+		fake := &wakeCountingDevice{}
+		p := &Phone{Name: "p1", Platform: "android", Engine: "emulator"}
+		w.screens = []device.Backend{shelf{platform: device.Android, inputs: &notes{}}}
+		w.serve("hostA", "Host A")
+		w.mu.Lock()
+		w.f = &Fleet{
+			c:     &Config{},
+			homes: &homes{},
+			tell:  func(*Phone, string) {},
+			devices: map[string]Device{
+				"ios":      noDevice{},
+				"emulator": fake,
+				"redroid":  noDevice{},
+				"web":      noDevice{},
+			},
+		}
+		w.phones = map[string]lentPhone{"p1": {Phone: p, said: time.Now()}}
+		w.mu.Unlock()
+
+		baseCtx, cancelBase := context.WithCancel(context.Background())
+		defer cancelBase()
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer ln.Close()
+		srv := &http.Server{
+			Handler:     w,
+			BaseContext: func(net.Listener) context.Context { return baseCtx },
+		}
+		go srv.Serve(ln)
+		defer srv.Close()
+
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		ws, _, err := websocket.Dial(ctx, "ws://"+ln.Addr().String()+"/lend/live?phone=p1", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer ws.CloseNow()
+		if _, _, err := ws.Read(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if got := fake.holds.Load(); got != 1 {
+			t.Fatalf("holds while connected = %d, want 1", got)
+		}
+		w.mu.Lock()
+		liveCount := len(w.lives)
+		w.mu.Unlock()
+		if liveCount != 1 {
+			t.Fatalf("len(w.lives) while connected = %d, want 1", liveCount)
+		}
+
+		// Keep client socket silently open while disconnecting the host or cancelling BaseContext.
+		trigger(w, cancelBase)
+
+		deadline := time.Now().Add(time.Second)
+		for time.Now().Before(deadline) {
+			w.mu.Lock()
+			n := len(w.lives)
+			w.mu.Unlock()
+			if fake.holds.Load() == 0 && n == 0 {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		w.mu.Lock()
+		n := len(w.lives)
+		w.mu.Unlock()
+		t.Fatalf("wake lock or session leaked after disconnect: holds=%d lives=%d", fake.holds.Load(), n)
+	}
+
+	t.Run("host disconnect", func(t *testing.T) {
+		runCase(t, func(w *workshop, _ context.CancelFunc) {
+			w.serve("", "")
+		})
+	})
+
+	t.Run("base context cancel", func(t *testing.T) {
+		runCase(t, func(_ *workshop, cancelBase context.CancelFunc) {
+			cancelBase()
+		})
+	})
+}

@@ -179,7 +179,8 @@ func (d *door) open() error {
 	d.why = ""
 	ctx, cancel := context.WithCancel(d.s.base)
 	srv := &http.Server{Handler: d.handler(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute, MaxHeaderBytes: 64 << 10,
-		ErrorLog: log.New(io.Discard, "", 0), // strangers' broken handshakes are no news
+		ErrorLog:    log.New(io.Discard, "", 0), // strangers' broken handshakes are no news
+		BaseContext: func(net.Listener) context.Context { return ctx },
 		ConnContext: func(ctx context.Context, c net.Conn) context.Context {
 			return context.WithValue(ctx, lineKey{}, c.(*tls.Conn).NetConn())
 		}}

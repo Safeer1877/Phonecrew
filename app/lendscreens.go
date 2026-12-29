@@ -73,8 +73,10 @@ func (w *workshop) live(rw http.ResponseWriter, r *http.Request) {
 	}
 	defer ws.CloseNow()
 	ws.SetReadLimit(1 << 20)
-	ctx, cancel := context.WithCancel(w.s.base)
+	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
+	defer context.AfterFunc(w.s.base, cancel)()
+	defer context.AfterFunc(w.serveCtx(), cancel)()
 
 	w.mu.Lock()
 	w.lastID++
