@@ -3,6 +3,7 @@ package main
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"image"
 	"image/color"
@@ -616,4 +617,38 @@ func TestWheelMovesOtherPhones(t *testing.T) {
 		_, at, _ := p.get()
 		return math.Abs(at-.6*toyH) < 4
 	}))
+}
+
+func TestLiveLookRespectsCancellation(t *testing.T) {
+	d := newDesk(t, crewOfThree)
+	l := d.s.live
+	for range cap(l.looks) {
+		l.looks <- struct{}{}
+	}
+	t.Cleanup(func() {
+		for len(l.looks) > 0 {
+			<-l.looks
+		}
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		_, err := l.look(ctx, "guards-2", false)
+		done <- err
+	}()
+	time.Sleep(20 * time.Millisecond)
+	cancel()
+
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("got %v, want context.Canceled", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("Live.look did not return after ctx cancellation while waiting on l.looks")
+	}
+	if got := len(l.looks); got != cap(l.looks) {
+		t.Fatalf("len(l.looks) = %d, want %d", got, cap(l.looks))
+	}
 }
