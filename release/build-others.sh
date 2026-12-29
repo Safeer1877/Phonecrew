@@ -24,6 +24,35 @@ runner="github.com/devicelab-dev/maestro-runner"
 runner_dir="$(go mod download -json "$runner@v$runner_version" | python3 -c 'import json, sys; print(json.load(sys.stdin)["Dir"])')"
 mkdir -p "$work/runner" && cp -R "$runner_dir/." "$work/runner" && chmod -R u+w "$work/runner"
 
+sha256_file() {
+	if command -v sha256sum >/dev/null 2>&1; then
+		sha256sum "$1" | awk '{print $1}'
+	else
+		shasum -a 256 "$1" | awk '{print $1}'
+	fi
+}
+
+tar_tools() {
+	local dir="$1" entry="$2" out="$3"
+	if tar --version 2>/dev/null | grep -q 'GNU tar'; then
+		tar -C "$dir" --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --mode=u+rwX,go+rX -cf - "$entry" | gzip -9n > "$out"
+	else
+		chmod -R u+rwX,go+rX "$dir/$entry"
+		TZ=UTC find "$dir/$entry" -exec touch -t 197001010000 {} +
+		COPYFILE_DISABLE=1 tar -C "$dir" --uid 0 --gid 0 --numeric-owner -cf - "$entry" | gzip -9n > "$out"
+	fi
+}
+
+tar_release() {
+	local dir="$1" out="$2"
+	shift 2
+	if tar --version 2>/dev/null | grep -q 'GNU tar'; then
+		tar -C "$dir" --owner=0 --group=0 --numeric-owner -czf "$out" "$@"
+	else
+		COPYFILE_DISABLE=1 tar -C "$dir" --uid 0 --gid 0 --numeric-owner -czf "$out" "$@"
+	fi
+}
+
 # program <system> <processor> <file>: builds Phonecrew with its tools inside.
 program() {
 	local tools="$work/tools-$1-$2/maestro-runner" end=
@@ -35,8 +64,8 @@ program() {
 	chmod -R u+w "$work/tools-$1-$2"
 	# The same tools always give the same file, so an update unpacks them again
 	# only when they changed.
-	tar -C "$work/tools-$1-$2" --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --mode=u+rwX,go+rX -cf - maestro-runner | gzip -9n > app/dist/tools.tar.gz
-	sha256sum app/dist/tools.tar.gz | cut -c1-16 | tr -d '\n' > app/dist/tools.id
+	tar_tools "$work/tools-$1-$2" maestro-runner app/dist/tools.tar.gz
+	sha256_file app/dist/tools.tar.gz | cut -c1-16 | tr -d '\n' > app/dist/tools.id
 	local flags="-s -w"
 	# Without windowsgui, a black window would stay open beside the browser.
 	[ "$1" != windows ] || flags="$flags -H windowsgui"
@@ -83,15 +112,15 @@ while text[at:].strip():
 		done
 } > "$work/Licenses.txt"
 
-sed 's/$/\r/' "$work/Licenses.txt" > "$work/Phonecrew/Licenses.txt"
-sed 's/$/\r/' "release/If Windows blocks it.txt" > "$work/Phonecrew/If Windows blocks it.txt"
+awk '{printf "%s\r\n", $0}' "$work/Licenses.txt" > "$work/Phonecrew/Licenses.txt"
+awk '{printf "%s\r\n", $0}' "release/If Windows blocks it.txt" > "$work/Phonecrew/If Windows blocks it.txt"
 rm -f "dist/Phonecrew-$version-windows.zip"
 (cd "$work" && zip -qr9 "$OLDPWD/dist/Phonecrew-$version-windows.zip" Phonecrew)
 for arch in amd64 arm64; do
 	name="Phonecrew-$version-linux"
 	[ $arch = amd64 ] || name="$name-$arch"
 	cp "$work/Licenses.txt" "$work/$arch/"
-	tar -C "$work/$arch" --owner=0 --group=0 --numeric-owner -czf "dist/$name.tar.gz" phonecrew Licenses.txt
+	tar_release "$work/$arch" "dist/$name.tar.gz" phonecrew Licenses.txt
 done
 
 ls -lh "dist/Phonecrew-$version-"*
