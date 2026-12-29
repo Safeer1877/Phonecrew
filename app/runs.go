@@ -506,13 +506,18 @@ func (r *recorder) player(p *Phone, flow, dir string) {
 	if r == nil {
 		return
 	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return
+	}
+	defer root.Close()
 	var index playerReport
 	var report playerFlow
 	read := func(name string, to any) bool {
-		data, err := os.ReadFile(filepath.Join(dir, name))
+		data, err := root.ReadFile(filepath.FromSlash(name))
 		return err == nil && json.Unmarshal(data, to) == nil
 	}
-	if !read("report.json", &index) || len(index.Flows) == 0 || !read(filepath.FromSlash(index.Flows[0].DataFile), &report) {
+	if !read("report.json", &index) || len(index.Flows) == 0 || !read(index.Flows[0].DataFile, &report) {
 		return
 	}
 	text, _ := os.ReadFile(flow)
@@ -521,7 +526,7 @@ func (r *recorder) player(p *Phone, flow, dir string) {
 		if name == "" {
 			return nil
 		}
-		data, _ := os.ReadFile(filepath.Join(dir, filepath.FromSlash(name)))
+		data, _ := root.ReadFile(filepath.FromSlash(name))
 		return data
 	}
 	script := strings.TrimSuffix(filepath.Base(flow), ".yaml")
