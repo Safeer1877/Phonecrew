@@ -53,7 +53,7 @@ func (j *job) clash(with *job) error {
 		return fmt.Errorf("%q is still going on: %w", j.Name, errBusy)
 	}
 	for _, p := range with.phones {
-		if slices.Contains(j.phones, p) {
+		if slices.ContainsFunc(j.phones, func(q *Phone) bool { return q.Name == p.Name }) {
 			return fmt.Errorf("%s is busy with %q: %w", p.Name, j.Name, errBusy)
 		}
 	}
@@ -284,6 +284,7 @@ func (s *Server) stopRemoved(ctx context.Context, f *Fleet, erase bool) error {
 	if err != nil {
 		return err
 	}
+	s.live.forget(phones)
 	return f.Down(ctx, phones, erase)
 }
 

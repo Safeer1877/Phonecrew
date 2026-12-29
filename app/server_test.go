@@ -1014,3 +1014,59 @@ func TestWordsInManyLanguages(t *testing.T) {
 		}
 	}
 }
+
+type leftoverDevice struct {
+	noDevice
+	names []string
+}
+
+func (l leftoverDevice) Names(context.Context) ([]string, error) { return l.names, nil }
+func (l leftoverDevice) State(context.Context, *Phone) (State, error) {
+	return On, nil
+}
+func (l leftoverDevice) Down(context.Context, *Phone, bool) error { return nil }
+
+func TestOffRemovedClashAndLiveForget(t *testing.T) {
+	t.Run("job.clash compares phone names across distinct pointers", func(t *testing.T) {
+		a := &job{Name: "active", phones: []*Phone{{Name: "gone-1"}}}
+		b := &job{Name: "removed", phones: []*Phone{{Name: "gone-1"}}}
+		if err := a.clash(b); err == nil {
+			t.Fatal("expected clash for distinct *Phone pointers sharing the same Name")
+		}
+	})
+
+	t.Run("offRemoved skips when conflicting job is active", func(t *testing.T) {
+		d := newDesk(t, crewOfThree)
+		d.s.fleet.devices["ios"] = leftoverDevice{names: []string{d.c.devicePrefix() + "gone-1"}}
+		d.s.mu.Lock()
+		d.s.jobs = []*job{{ID: 1, Name: "Speed test", alone: true, done: make(chan struct{})}}
+		d.s.mu.Unlock()
+		d.s.offRemoved()
+		d.s.mu.Lock()
+		n := len(d.s.jobs)
+		d.s.mu.Unlock()
+		if n != 1 {
+			t.Fatalf("offRemoved started a job despite active alone job: len(jobs)=%d, want 1", n)
+		}
+	})
+
+	t.Run("stopRemoved calls live.forget", func(t *testing.T) {
+		d := newDesk(t, crewOfThree)
+		d.s.fleet.devices["ios"] = leftoverDevice{names: []string{d.c.devicePrefix() + "gone-1"}}
+		ctx, stop := context.WithCancel(context.Background())
+		defer stop()
+		d.s.live.mu.Lock()
+		d.s.live.crews["gone-1"] = &crew{live: d.s.live, name: "gone-1", ctx: ctx, stop: stop, poke: make(chan struct{}, 1)}
+		d.s.live.mu.Unlock()
+
+		if err := d.s.stopRemoved(context.Background(), d.s.fleet, false); err != nil {
+			t.Fatal(err)
+		}
+		d.s.live.mu.Lock()
+		_, still := d.s.live.crews["gone-1"]
+		d.s.live.mu.Unlock()
+		if still {
+			t.Fatal("stopRemoved did not call s.live.forget on removed phone")
+		}
+	})
+}

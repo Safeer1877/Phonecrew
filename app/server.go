@@ -910,6 +910,9 @@ func (s *Server) offRemoved() {
 	s.mu.Lock()
 	f := s.fleet
 	s.mu.Unlock()
+	if f == nil {
+		return
+	}
 	phones, _ := f.leftovers(s.base)
 	if !slices.ContainsFunc(phones, func(p *Phone) bool {
 		state, err := f.device(p).State(s.base, p)
@@ -917,12 +920,19 @@ func (s *Server) offRemoved() {
 	}) {
 		return
 	}
+	j := &job{Name: "Switching off phones that are no longer in the setup", phones: phones,
+		work: func(ctx context.Context, f *Fleet) error { return s.stopRemoved(ctx, f, false) }}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.fleet == f && !s.changing {
-		s.begin(&job{Name: "Switching off phones that are no longer in the setup",
-			work: func(ctx context.Context, f *Fleet) error { return s.stopRemoved(ctx, f, false) }})
+	if s.fleet != f || s.changing {
+		return
 	}
+	for _, other := range s.jobs {
+		if other.clash(j) != nil {
+			return
+		}
+	}
+	s.begin(j)
 }
 
 // keepRenamed lets phones live on when their group gets another name. The old
