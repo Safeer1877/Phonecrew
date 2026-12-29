@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -13,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/coder/websocket"
 	"github.com/mingo023/zoes-device/device"
 )
 
@@ -272,4 +275,133 @@ func TestWhereNoBrowserStarts(t *testing.T) {
 			t.Errorf("with %q: %q %s", program, why, link)
 		}
 	}
+}
+
+func TestWebSocketWritesUseBoundedTimeout(t *testing.T) {
+	dialStalledWS := func(t *testing.T) (*websocket.Conn, func()) {
+		t.Helper()
+		clientConn, serverConn := net.Pipe()
+		srv := &http.Server{
+			Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				ws, err := websocket.Accept(w, r, nil)
+				if err != nil {
+					return
+				}
+				defer ws.CloseNow()
+				// Never read from ws so client writes over the unbuffered pipe stall.
+				<-r.Context().Done()
+			}),
+		}
+		once := make(chan net.Conn, 1)
+		once <- serverConn
+		done := make(chan struct{})
+		ln := &ownListener{conns: once, done: done}
+		go srv.Serve(ln)
+
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		ws, _, err := websocket.Dial(ctx, "ws://stalled/", &websocket.DialOptions{
+			HTTPClient: &http.Client{
+				Transport: &http.Transport{
+					DialContext: func(context.Context, string, string) (net.Conn, error) {
+						return clientConn, nil
+					},
+				},
+			},
+		})
+		if err != nil {
+			close(done)
+			srv.Close()
+			clientConn.Close()
+			serverConn.Close()
+			t.Fatal(err)
+		}
+		var closeOnce sync.Once
+		cleanup := func() {
+			closeOnce.Do(func() {
+				close(done)
+				ws.CloseNow()
+				clientConn.Close()
+				serverConn.Close()
+				srv.Close()
+			})
+		}
+		return ws, cleanup
+	}
+
+	t.Run("tab.send cancelled ctx", func(t *testing.T) {
+		ws, cleanup := dialStalledWS(t)
+		defer cleanup()
+		tab := &tab{ws: ws, ended: make(chan struct{}), waiting: map[int]chan answer{}}
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		done := make(chan error, 1)
+		go func() {
+			done <- tab.send(ctx, "", "Browser.getVersion", nil, nil)
+		}()
+		select {
+		case err := <-done:
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("tab.send err = %v, want context.Canceled", err)
+			}
+		case <-time.After(300 * time.Millisecond):
+			cleanup()
+			<-done
+			t.Fatal("tab.send blocked on stalled peer despite cancelled context")
+		}
+	})
+
+	t.Run("farSession.tell cancelled ctx", func(t *testing.T) {
+		ws, cleanup := dialStalledWS(t)
+		defer cleanup()
+		s := &farSession{h: &helper{label: "Peer"}, ws: ws, gone: make(chan struct{}), waiting: map[int]chan liveSaid{}}
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		done := make(chan error, 1)
+		go func() {
+			done <- s.tell(ctx, liveAsk{Do: "tap"})
+		}()
+		select {
+		case err := <-done:
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("farSession.tell err = %v, want context.Canceled", err)
+			}
+		case <-time.After(300 * time.Millisecond):
+			cleanup()
+			<-done
+			t.Fatal("farSession.tell blocked on stalled peer despite cancelled context")
+		}
+	})
+
+	t.Run("tab.send stalled live ctx", func(t *testing.T) {
+		ws, cleanup := dialStalledWS(t)
+		defer cleanup()
+		tab := &tab{ws: ws, ended: make(chan struct{}), waiting: map[int]chan answer{}, writeTimeout: 150 * time.Millisecond}
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		began := time.Now()
+		err := tab.send(ctx, "", "Browser.getVersion", nil, nil)
+		if !errors.Is(err, errNotRunning) {
+			t.Fatalf("tab.send err = %v, want errNotRunning", err)
+		}
+		if elapsed := time.Since(began); elapsed > time.Second {
+			t.Fatalf("tab.send took %s, expected bounded write timeout", elapsed)
+		}
+	})
+
+	t.Run("farSession.tell stalled live ctx", func(t *testing.T) {
+		ws, cleanup := dialStalledWS(t)
+		defer cleanup()
+		s := &farSession{h: &helper{label: "Peer"}, ws: ws, gone: make(chan struct{}), waiting: map[int]chan liveSaid{}, writeTimeout: 150 * time.Millisecond}
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		began := time.Now()
+		err := s.tell(ctx, liveAsk{Do: "tap"})
+		if !errors.Is(err, errAway) {
+			t.Fatalf("farSession.tell err = %v, want errAway", err)
+		}
+		if elapsed := time.Since(began); elapsed > time.Second {
+			t.Fatalf("farSession.tell took %s, expected bounded write timeout", elapsed)
+		}
+	})
 }

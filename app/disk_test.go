@@ -6,8 +6,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 const twoAndroids = "android: {first_port: 5568%s}\ngroups: [{name: a, platform: android, count: 2, app: crew}]"
@@ -212,4 +214,87 @@ func TestDiskImagesMove(t *testing.T) {
 	if err := settleImage(filepath.Join(copied, "userdata-qemu.img")); err != nil {
 		t.Errorf("a plain file: %v", err)
 	}
+}
+
+func TestSetClockTimeoutAndRetry(t *testing.T) {
+	setupFakeADB := func(t *testing.T, script string) (string, *emulatorDevice, string) {
+		t.Helper()
+		bin := t.TempDir()
+		adbPath := filepath.Join(bin, "adb")
+		if err := os.WriteFile(adbPath, []byte("#!/bin/sh\n"+script+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+		dir := t.TempDir()
+		d := newEmulator(&Config{dir: dir, Fleet: "test"}, func(string) {})
+		name := "phonecrew.test.p1"
+		if err := os.MkdirAll(d.runDir(), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		// Keep a dummy process alive whose argv contains -port 5554 so d.note succeeds.
+		cmd := exec.Command("sh", "-c", "sleep 30", "sh", "-port", "5554")
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			cmd.Process.Kill()
+			cmd.Wait()
+		})
+		if err := d.write(name, note{pid: cmd.Process.Pid, port: 5554, status: noteReady}); err != nil {
+			t.Fatal(err)
+		}
+		return bin, d, name
+	}
+
+	t.Run("retries on adbLostRE", func(t *testing.T) {
+		bin, d, name := setupFakeADB(t, `
+countFile="$0.count"
+if [ "$3" = "shell" ] && [ "$4" = "getprop" ] && [ "$5" = "sys.boot_completed" ]; then
+  echo "1"
+  exit 0
+fi
+if [ "$3" = "shell" ] && [ "$4" = "date" ]; then
+  n=$(cat "$countFile" 2>/dev/null || echo 0)
+  n=$((n + 1))
+  echo "$n" > "$countFile"
+  if [ "$n" -eq 1 ]; then
+    echo "error: device 'emulator-5554' not found" >&2
+    exit 1
+  fi
+  date +%s
+  exit 0
+fi
+exit 0
+`)
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		if err := d.setClock(ctx, name, "emulator-5554"); err != nil {
+			t.Fatalf("setClock failed instead of retrying after adbLostRE: %v", err)
+		}
+		raw, err := os.ReadFile(filepath.Join(bin, "adb.count"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, _ := strconv.Atoi(strings.TrimSpace(string(raw)))
+		if got < 2 {
+			t.Fatalf("expected date check retry, got %d attempt(s)", got)
+		}
+	})
+
+	t.Run("per-call timeout", func(t *testing.T) {
+		_, d, name := setupFakeADB(t, `
+exec sleep 5
+`)
+		d.clockCallTimeout = 200 * time.Millisecond
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		began := time.Now()
+		err := d.setClock(ctx, name, "emulator-5554")
+		if err == nil {
+			t.Fatal("expected timeout error from stalled adb call")
+		}
+		if elapsed := time.Since(began); elapsed > 1500*time.Millisecond {
+			t.Fatalf("setClock took %s, expected per-call timeout around 200ms", elapsed)
+		}
+	})
 }

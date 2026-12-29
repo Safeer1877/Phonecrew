@@ -44,6 +44,17 @@ type tab struct {
 
 	login *url.Userinfo   // for the proxy, if it asks for one
 	asked map[string]bool // the requests for which it did already
+
+	writeTimeout time.Duration
+}
+
+const defaultWSWriteLimit = 10 * time.Second
+
+func (t *tab) writeLimit() time.Duration {
+	if t.writeTimeout > 0 {
+		return t.writeTimeout
+	}
+	return defaultWSWriteLimit
 }
 
 type answer struct {
@@ -163,8 +174,13 @@ func (t *tab) send(ctx context.Context, session, method string, params fields, o
 	if err != nil {
 		return err
 	}
-	// A write that is given up closes the whole connection, so it gets its own time.
-	if err := t.ws.Write(context.WithoutCancel(ctx), websocket.MessageText, data); err != nil {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	// A write that is given up closes the whole connection, so it gets its own bounded time.
+	wctx, wcancel := context.WithTimeout(context.WithoutCancel(ctx), t.writeLimit())
+	defer wcancel()
+	if err := t.ws.Write(wctx, websocket.MessageText, data); err != nil {
 		return errNotRunning
 	}
 	select {

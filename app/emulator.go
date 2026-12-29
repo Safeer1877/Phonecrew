@@ -22,9 +22,10 @@ import (
 // it, so a phone that waits is put to sleep and wakes when it is used.
 type emulatorDevice struct {
 	androidDevice
-	c       *Config
-	tell    func(string)
-	opening sync.Mutex
+	c                *Config
+	tell             func(string)
+	opening          sync.Mutex
+	clockCallTimeout time.Duration
 }
 
 func newEmulator(c *Config, tell func(string)) *emulatorDevice {
@@ -316,13 +317,45 @@ func (d *emulatorDevice) openCopy(ctx context.Context, p *Phone) (n note, err er
 	return n, d.first(ctx, name, n)
 }
 
+const defaultClockCallLimit = 10 * time.Second
+
 // setClock makes sure that a phone knows the time. It continues from the moment
 // it was saved or fell asleep. The emulator should correct the clock itself; if
 // it didn't, set it, or where phones are locked, ask Android to get the time
 // from the internet.
 func (d *emulatorDevice) setClock(ctx context.Context, name, serial string) error {
+	limit := d.clockCallTimeout
+	if limit <= 0 {
+		limit = defaultClockCallLimit
+	}
+	runADB := func(args ...string) (string, error) {
+		execOnce := func() (string, error) {
+			cctx, cancel := context.WithTimeout(ctx, limit)
+			defer cancel()
+			return adb(cctx, serial, args...)
+		}
+		out, err := execOnce()
+		if err != nil && ctx.Err() == nil && adbLostRE.MatchString(err.Error()) {
+			if _, ok := d.note(name); !ok {
+				return "", errNotRunning
+			}
+			if waitErr := waitFor(ctx, "the phone's answer", adbPatience, func() (bool, error) {
+				if adbReady(ctx, serial) {
+					return true, nil
+				}
+				if _, ok := d.note(name); !ok {
+					return false, errNotRunning
+				}
+				return false, nil
+			}); waitErr != nil {
+				return "", waitErr
+			}
+			return execOnce()
+		}
+		return out, err
+	}
 	right := func() (bool, error) {
-		out, err := adb(ctx, serial, "shell", "date", "+%s")
+		out, err := runADB("shell", "date", "+%s")
 		if err != nil {
 			return false, err
 		}
@@ -332,8 +365,8 @@ func (d *emulatorDevice) setClock(ctx context.Context, name, serial string) erro
 	if ok, err := right(); ok || err != nil {
 		return err
 	}
-	if _, err := adb(ctx, serial, "shell", "su", "0", "date", fmt.Sprintf("@%d", time.Now().Unix())); err != nil {
-		adb(ctx, serial, "shell", "cmd", "network_time_update_service", "force_refresh")
+	if _, err := runADB("shell", "su", "0", "date", fmt.Sprintf("@%d", time.Now().Unix())); err != nil {
+		runADB("shell", "cmd", "network_time_update_service", "force_refresh")
 	}
 	if waitFor(ctx, "setting the clock", clockLimit, right) != nil {
 		d.tell("Warning: the clock of " + name + " is wrong. Logins and times in your app may fail on it.")
