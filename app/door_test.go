@@ -352,9 +352,13 @@ func TestTheOtherComputerGoesAway(t *testing.T) {
 
 	var since int64
 	laptop.until("nothing is new", func() bool {
-		before := since
-		since = laptop.version()
+		if main.s.lent.gage.ready() == nil {
+			laptop.version()
+			return false
+		}
+		before := laptop.version()
 		time.Sleep(200 * time.Millisecond)
+		since = laptop.version()
 		return since == before
 	})
 	type answer struct {
