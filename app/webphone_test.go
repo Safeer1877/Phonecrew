@@ -502,3 +502,63 @@ func TestTypeLoginRefusesNonPasswordFieldWeb(t *testing.T) {
 		t.Errorf("password field received %q, want %q", passVal, "secretpw")
 	}
 }
+
+func TestWebDeviceUpDeniesClipboardAndDownloads(t *testing.T) {
+	needBrowser(t)
+	tmpHome := t.TempDir()
+	t.Setenv("HOME", tmpHome)
+	downloads := filepath.Join(tmpHome, "Downloads")
+	if err := os.MkdirAll(downloads, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/file" {
+			w.Header().Set("Content-Disposition", `attachment; filename="probe-deny.txt"`)
+			w.Header().Set("Content-Type", "application/octet-stream")
+			_, _ = fmt.Fprint(w, "probe-content")
+			return
+		}
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = fmt.Fprint(w, `<!doctype html><a id="dl" href="/file" download="probe-deny.txt">Download</a>`)
+	}))
+	defer site.Close()
+
+	cfg := "\ngroups:\n  - {name: guards, platform: web, count: 1, app: crew}\n"
+	d := newDesk(t, cfg)
+	file := filepath.Join(d.c.dir, "fleet.yaml")
+	raw, err := os.ReadFile(file)
+	d.must(err)
+	d.must(os.WriteFile(file, []byte(strings.Replace(string(raw), "backend: "+d.c.Backend, "backend: "+site.URL, 1)), 0o600))
+	d.s.reload()
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+	defer cancel()
+	d.must(d.finish(request{Action: "start", Only: []string{"guards-1"}}))
+	wd := d.s.fleet.devices["web"].(*webDevice)
+	p := d.s.config().phones[0]
+	tab, err := wd.tab(ctx, p)
+	d.must(err)
+
+	var clipState string
+	tab.mu.Lock()
+	session := tab.session
+	tab.mu.Unlock()
+	d.must(tab.evaluate(ctx, session, fields{
+		"expression":    `(async () => { try { return (await navigator.permissions.query({name: 'clipboard-read'})).state; } catch (e) { return 'error:' + e; } })()`,
+		"returnByValue": true,
+		"awaitPromise":  true,
+	}, &clipState))
+	if clipState == "granted" {
+		t.Errorf("clipboard-read permission is granted on browser phone, want not granted")
+	}
+
+	d.must(tab.run(ctx, `document.getElementById('dl').click()`, nil))
+	time.Sleep(400 * time.Millisecond)
+	for _, root := range []string{downloads, tmpHome, wd.dir(wd.c.deviceName(p))} {
+		_ = filepath.WalkDir(root, func(path string, entry os.DirEntry, walkErr error) error {
+			if walkErr == nil && !entry.IsDir() && strings.Contains(entry.Name(), "probe-deny.txt") {
+				t.Errorf("download was written to %s", path)
+			}
+			return nil
+		})
+	}
+}

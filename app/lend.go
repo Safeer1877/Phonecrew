@@ -12,7 +12,6 @@ import (
 	"maps"
 	"net"
 	"net/http"
-	"net/http/httputil"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -24,6 +23,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/coder/websocket"
 	"github.com/mingo023/zoes-device/device"
 )
 
@@ -854,6 +854,45 @@ func (w *workshop) use(rw http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// allowedDevToolsMethods lists the exact CDP commands the main computer uses
+// against a lent browser phone.
+var allowedDevToolsMethods = map[string]bool{
+	"Browser.getVersion":                 true,
+	"Target.setDiscoverTargets":          true,
+	"Target.getTargets":                  true,
+	"Target.closeTarget":                 true,
+	"Target.activateTarget":              true,
+	"Target.attachToTarget":              true,
+	"Page.enable":                        true,
+	"Page.getFrameTree":                  true,
+	"Page.createIsolatedWorld":           true,
+	"Page.startScreencast":               true,
+	"Page.stopScreencast":                true,
+	"Page.screencastFrameAck":            true,
+	"Page.handleJavaScriptDialog":        true,
+	"Page.navigate":                      true,
+	"Page.captureScreenshot":             true,
+	"Emulation.setDeviceMetricsOverride": true,
+	"Emulation.setTouchEmulationEnabled": true,
+	"Emulation.setUserAgentOverride":     true,
+	"Emulation.setScrollbarsHidden":      true,
+	"Emulation.setGeolocationOverride":   true,
+	"Fetch.enable":                       true,
+	"Fetch.continueRequest":              true,
+	"Fetch.continueWithAuth":             true,
+	"Runtime.addBinding":                 true,
+	"Runtime.evaluate":                   true,
+	"Input.dispatchTouchEvent":           true,
+	"Input.dispatchMouseEvent":           true,
+	"Input.dispatchKeyEvent":             true,
+	"Input.insertText":                   true,
+	"DOM.enable":                         true,
+	"DOM.getFrameOwner":                  true,
+	"DOM.getBoxModel":                    true,
+	"Storage.clearDataForOrigin":         true,
+	"Storage.clearCookies":               true,
+}
+
 // devTools lets the main computer talk to the browser of a phone.
 func (w *workshop) devTools(rw http.ResponseWriter, r *http.Request) {
 	w.mu.Lock()
@@ -877,27 +916,103 @@ func (w *workshop) devTools(rw http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	defer context.AfterFunc(w.s.base, cancel)()
 	defer context.AfterFunc(w.serveCtx(), cancel)()
-	tr := &http.Transport{
-		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-			conn, err := (&net.Dialer{Timeout: dialLimit}).DialContext(ctx, network, addr)
+
+	dialCtx, dialCancel := context.WithTimeout(ctx, dialLimit)
+	backend, _, err := websocket.Dial(dialCtx, "ws://127.0.0.1:"+port+path, nil)
+	dialCancel()
+	if err != nil {
+		fail(rw, errNotRunning)
+		return
+	}
+	defer backend.CloseNow()
+	backend.SetReadLimit(64 << 20)
+
+	client, err := websocket.Accept(rw, r, nil)
+	if err != nil {
+		return
+	}
+	defer client.CloseNow()
+	client.SetReadLimit(64 << 20)
+
+	defer context.AfterFunc(ctx, func() {
+		client.CloseNow()
+		backend.CloseNow()
+	})()
+
+	var writeMu sync.Mutex
+	writeClient := func(typ websocket.MessageType, data []byte) error {
+		writeMu.Lock()
+		defer writeMu.Unlock()
+		wctx, wcancel := context.WithTimeout(ctx, defaultWSWriteLimit)
+		defer wcancel()
+		return client.Write(wctx, typ, data)
+	}
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer cancel()
+		for {
+			typ, data, err := backend.Read(ctx)
 			if err != nil {
-				return nil, err
+				return
 			}
-			return w.trackConn(conn), nil
-		},
+			if err := writeClient(typ, data); err != nil {
+				return
+			}
+		}
+	}()
+
+	for {
+		typ, data, err := client.Read(ctx)
+		if err != nil {
+			break
+		}
+		var msg struct {
+			ID        json.RawMessage `json:"id"`
+			Method    string          `json:"method"`
+			Params    json.RawMessage `json:"params"`
+			SessionID string          `json:"sessionId,omitempty"`
+		}
+		allowed := typ == websocket.MessageText && json.Unmarshal(data, &msg) == nil && allowedDevToolsMethods[msg.Method]
+		if allowed && msg.Method == "Page.navigate" {
+			var nav struct {
+				URL string `json:"url"`
+			}
+			allowed = json.Unmarshal(msg.Params, &nav) == nil && webLinkAllowed(nav.URL) == nil
+		}
+		if !allowed {
+			if len(msg.ID) > 0 {
+				reply, err := json.Marshal(struct {
+					ID        json.RawMessage `json:"id"`
+					SessionID string          `json:"sessionId,omitempty"`
+					Error     struct {
+						Code    int    `json:"code"`
+						Message string `json:"message"`
+					} `json:"error"`
+				}{
+					ID:        msg.ID,
+					SessionID: msg.SessionID,
+					Error: struct {
+						Code    int    `json:"code"`
+						Message string `json:"message"`
+					}{Code: -32601, Message: "method not allowed"},
+				})
+				if err != nil || writeClient(websocket.MessageText, reply) != nil {
+					break
+				}
+			}
+			continue
+		}
+		wctx, wcancel := context.WithTimeout(ctx, defaultWSWriteLimit)
+		err = backend.Write(wctx, typ, data)
+		wcancel()
+		if err != nil {
+			break
+		}
 	}
-	defer tr.CloseIdleConnections()
-	proxy := &httputil.ReverseProxy{
-		Transport: tr,
-		ErrorLog:  log.New(io.Discard, "", 0),
-		Rewrite: func(r *httputil.ProxyRequest) {
-			r.Out.URL = &url.URL{Scheme: "http", Host: "127.0.0.1:" + port, Path: path}
-			r.Out.Host = r.Out.URL.Host
-			r.Out.Header.Del("Origin")
-		},
-		ErrorHandler: func(rw http.ResponseWriter, _ *http.Request, _ error) { fail(rw, errNotRunning) },
-	}
-	proxy.ServeHTTP(rw, r.WithContext(ctx))
+	cancel()
+	<-done
 }
 
 /* ---------- The way of phones to the main computer ---------- */

@@ -226,7 +226,8 @@ func (d *webDevice) Up(ctx context.Context, p *Phone) error {
 		return err
 	}
 	// What a tester would say yes to on a real phone.
-	t.browser(ctx, "Browser.grantPermissions", fields{"permissions": []string{"geolocation", "notifications", "clipboardReadWrite"}}, nil)
+	t.browser(ctx, "Browser.grantPermissions", fields{"permissions": []string{"geolocation", "notifications"}}, nil)
+	t.browser(ctx, "Browser.setDownloadBehavior", fields{"behavior": "deny"}, nil)
 	if err := t.single(ctx); err != nil {
 		return err
 	}

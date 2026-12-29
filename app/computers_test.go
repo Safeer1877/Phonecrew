@@ -810,7 +810,13 @@ func setupMockDevTools(t *testing.T, w *workshop, name string, handler func(*web
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command("python3", "-c", "import time; time.sleep(30)", "--user-data-dir="+dir)
+	readyLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer readyLn.Close()
+	cmd := exec.Command(os.Args[0], readyLn.Addr().String(), "--user-data-dir="+dir)
+	cmd.Env = append(os.Environ(), partVar+"=child")
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -818,6 +824,11 @@ func setupMockDevTools(t *testing.T, w *workshop, name string, handler func(*web
 		_ = cmd.Process.Kill()
 		_ = cmd.Wait()
 	})
+	readyConn, err := readyLn.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	readyConn.Close()
 	if err := os.WriteFile(filepath.Join(dir, "phonecrew.pid"), []byte(fmt.Sprint(cmd.Process.Pid)), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -1182,4 +1193,118 @@ func mustParseURL(t *testing.T, raw string) *url.URL {
 		t.Fatal(err)
 	}
 	return u
+}
+
+func TestWorkshopDevToolsBlocksDangerousCDPMethods(t *testing.T) {
+	d := newLaptop(t)
+	w := d.s.lent
+	w.serve("hostA", "Host A")
+
+	var mu sync.Mutex
+	var seen []string
+	setupMockDevTools(t, w, "web-1", func(ws *websocket.Conn) {
+		ctx := context.Background()
+		for {
+			_, data, err := ws.Read(ctx)
+			if err != nil {
+				return
+			}
+			var msg struct {
+				ID     json.RawMessage `json:"id"`
+				Method string          `json:"method"`
+			}
+			if json.Unmarshal(data, &msg) != nil {
+				continue
+			}
+			mu.Lock()
+			seen = append(seen, msg.Method)
+			mu.Unlock()
+			reply := fmt.Sprintf(`{"id":%s,"result":{"ok":true}}`, string(msg.ID))
+			if err := ws.Write(ctx, websocket.MessageText, []byte(reply)); err != nil {
+				return
+			}
+		}
+	})
+
+	srv := httptest.NewServer(w)
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	ws, _, err := websocket.Dial(ctx, strings.Replace(srv.URL, "http://", "ws://", 1)+"/lend/devtools/web-1", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ws.CloseNow()
+
+	sendAndRead := func(id int, payload string) struct {
+		ID     int `json:"id"`
+		Result *struct {
+			OK bool `json:"ok"`
+		} `json:"result"`
+		Error *struct {
+			Code    int    `json:"code"`
+			Message string `json:"message"`
+		} `json:"error"`
+	} {
+		t.Helper()
+		if err := ws.Write(ctx, websocket.MessageText, []byte(payload)); err != nil {
+			t.Fatalf("write %d: %v", id, err)
+		}
+		_, data, err := ws.Read(ctx)
+		if err != nil {
+			t.Fatalf("read %d: %v", id, err)
+		}
+		var resp struct {
+			ID     int `json:"id"`
+			Result *struct {
+				OK bool `json:"ok"`
+			} `json:"result"`
+			Error *struct {
+				Code    int    `json:"code"`
+				Message string `json:"message"`
+			} `json:"error"`
+		}
+		if err := json.Unmarshal(data, &resp); err != nil {
+			t.Fatalf("decode %d (%s): %v", id, string(data), err)
+		}
+		return resp
+	}
+
+	for i, msg := range []string{
+		`{"id":1,"method":"Browser.getVersion"}`,
+		`{"id":2,"method":"Page.navigate","params":{"url":"https://example.com"}}`,
+	} {
+		resp := sendAndRead(i+1, msg)
+		if resp.Error != nil || resp.Result == nil || !resp.Result.OK {
+			t.Errorf("allowed call %s failed: %+v", msg, resp)
+		}
+	}
+
+	blocked := []string{
+		`{"id":10,"method":"Browser.setDownloadBehavior","params":{"behavior":"allow"}}`,
+		`{"id":11,"method":"Page.setDownloadBehavior","params":{"behavior":"allow"}}`,
+		`{"id":12,"method":"DOM.setFileInputFiles","params":{"files":["/etc/passwd"]}}`,
+		`{"id":13,"method":"Browser.grantPermissions","params":{"permissions":["clipboardReadWrite"]}}`,
+		`{"id":14,"method":"Browser.close"}`,
+		`{"id":15,"method":"Target.createTarget","params":{"url":"https://example.com"}}`,
+		`{"id":16,"method":"IO.read","params":{"handle":"1"}}`,
+		`{"id":17,"method":"Page.navigate","params":{"url":"file:///etc/passwd"}}`,
+		`{"id":18,"method":"Page.navigate","params":{"url":"chrome://settings"}}`,
+		`{"id":19,"method":"Page.navigate","params":{"url":"javascript:alert(1)"}}`,
+		`{"id":20,"method":"Page.navigate","params":{"url":"data:text/html,hi"}}`,
+	}
+	for i, msg := range blocked {
+		resp := sendAndRead(10+i, msg)
+		if resp.Error == nil || resp.Error.Code != -32601 {
+			t.Errorf("blocked call %s = %+v, want error code -32601", msg, resp)
+		}
+	}
+
+	mu.Lock()
+	got := slices.Clone(seen)
+	mu.Unlock()
+	want := []string{"Browser.getVersion", "Page.navigate"}
+	if !slices.Equal(got, want) {
+		t.Errorf("backend received methods %v, want %v", got, want)
+	}
 }
