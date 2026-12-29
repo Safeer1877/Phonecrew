@@ -32,15 +32,14 @@ func appBundle(exe string) string {
 }
 
 // defaultFleetFile is where the setup lives when nobody says otherwise: in the
-// person's own Phonecrew folder. In a terminal, one in the current folder comes
-// first.
-func defaultFleetFile() string {
-	exe, err := program()
+// person's own Phonecrew folder. For CLI invocations (not a double-click GUI
+// launch), a fleet.yaml or .phonecrew in the current folder comes first.
+func defaultFleetFile(gui bool) string {
 	home, homeErr := os.UserHomeDir()
 	if homeErr != nil {
 		return "fleet.yaml"
 	}
-	if err != nil || !isApp(exe) {
+	if !gui {
 		for _, sign := range []string{"fleet.yaml", ".phonecrew"} {
 			if _, err := os.Stat(sign); err == nil {
 				return "fleet.yaml"

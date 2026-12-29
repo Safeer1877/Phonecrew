@@ -121,3 +121,42 @@ func TestCloseOther(t *testing.T) {
 		t.Errorf("asked the older page to close %d times", quits)
 	}
 }
+
+func TestDefaultFleetFile(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	homeFleet := filepath.Join(home, "Phonecrew", "fleet.yaml")
+
+	t.Run("empty cwd falls back to home", func(t *testing.T) {
+		t.Chdir(t.TempDir())
+		if got := defaultFleetFile(false); got != homeFleet {
+			t.Errorf("defaultFleetFile(false) = %q, want %q", got, homeFleet)
+		}
+	})
+
+	t.Run("cwd with fleet.yaml uses local file for CLI", func(t *testing.T) {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "fleet.yaml"), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		t.Chdir(dir)
+		if got := defaultFleetFile(false); got != "fleet.yaml" {
+			t.Errorf("defaultFleetFile(false) = %q, want %q", got, "fleet.yaml")
+		}
+		if got := defaultFleetFile(true); got != homeFleet {
+			t.Errorf("defaultFleetFile(true) = %q, want %q", got, homeFleet)
+		}
+	})
+
+	t.Run("cwd with .phonecrew uses local file for CLI", func(t *testing.T) {
+		dir := t.TempDir()
+		if err := os.Mkdir(filepath.Join(dir, ".phonecrew"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		t.Chdir(dir)
+		if got := defaultFleetFile(false); got != "fleet.yaml" {
+			t.Errorf("defaultFleetFile(false) = %q, want %q", got, "fleet.yaml")
+		}
+	})
+}
