@@ -84,6 +84,8 @@ func commandLine(pid int) string {
 func keepAwake(ctx context.Context) {
 	cmd := exec.CommandContext(ctx, "systemd-inhibit", "--what=sleep:idle", "--who=Phonecrew", "--why=Phones are busy", "tail", "-f", "/dev/null", fmt.Sprintf("--pid=%d", os.Getpid()))
 	cmd.SysProcAttr = ownGroup()
+	cmd.Cancel = func() error { return endNow(cmd.Process.Pid) }
+	cmd.WaitDelay = time.Second
 	if cmd.Start() == nil {
 		go cmd.Wait()
 	}

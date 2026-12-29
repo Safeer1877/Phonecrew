@@ -39,7 +39,15 @@ func askToEnd(pid int) error { return send(pid, syscall.SIGTERM) }
 func endNow(pid int) error   { return send(pid, syscall.SIGKILL) }
 
 func send(pid int, s syscall.Signal) error {
-	if err := syscall.Kill(pid, s); err != nil && !errors.Is(err, syscall.ESRCH) {
+	if pid <= 1 {
+		return nil
+	}
+	target := pid
+	pgid, err := syscall.Getpgid(pid)
+	if ((err == nil && pgid == pid) || errors.Is(err, syscall.ESRCH)) && pid != syscall.Getpgrp() {
+		target = -pid
+	}
+	if err := syscall.Kill(target, s); err != nil && !errors.Is(err, syscall.ESRCH) {
 		return err
 	}
 	return nil
@@ -54,7 +62,12 @@ func freeDiskMB(dir string) (int, error) {
 }
 
 // interrupt asks a program that Phonecrew started to stop, and to clean up first.
-func interrupt(p *os.Process) error { return p.Signal(syscall.SIGINT) }
+func interrupt(p *os.Process) error {
+	if p == nil {
+		return nil
+	}
+	return send(p.Pid, syscall.SIGINT)
+}
 
 // portTaken tells whether another program has the port.
 func portTaken(err error) bool { return errors.Is(err, syscall.EADDRINUSE) }
