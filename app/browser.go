@@ -454,6 +454,9 @@ func (t *tab) watch(ctx context.Context, level int) (pictures <-chan []byte, loo
 }
 
 func (t *tab) open(ctx context.Context, link string) error {
+	if err := webLinkAllowed(link); err != nil {
+		return err
+	}
 	var r struct{ ErrorText string }
 	if err := t.page(ctx, "Page.navigate", fields{"url": link}, &r); err != nil {
 		return err

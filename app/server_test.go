@@ -1141,3 +1141,47 @@ func TestShutdownBoundsStuckJobsAndPlayDown(t *testing.T) {
 		}
 	})
 }
+
+func TestOpenLinkBlocksDangerousSchemesAndServerPort(t *testing.T) {
+	d := newDesk(t, crewOfThree)
+	d.s.port = 8700
+	for _, bad := range []string{
+		"file:///etc/passwd",
+		"chrome://settings",
+		"data:text/html,<script>",
+		"javascript:alert(1)",
+		"http://localhost:8700/api/state",
+		"http://127.0.0.1:8700/",
+		"http://[::1]:8700/",
+		"http://0.0.0.0:8700/",
+		"http://10.0.2.2:8700/",
+		"http://sub.localhost:8700/",
+	} {
+		if _, err := d.s.plan(request{Action: "open", Only: []string{"bosses-1"}, Link: bad}, d.c.phones[:1]); err == nil {
+			t.Errorf("Server.plan open %q succeeded, want error", bad)
+		}
+	}
+
+	wh := &webHand{c: d.s.fleet.c, open: func(context.Context, *Phone) (*tab, error) {
+		return nil, errors.New("should not open browser")
+	}}
+	for _, bad := range []string{"file:///etc/passwd", "chrome://settings", "data:text/html,hi", "javascript:alert(1)", "myapp://home"} {
+		if err := wh.OpenURL(context.Background(), d.s.fleet.c.phones[0], bad); err == nil || strings.Contains(err.Error(), "should not open browser") {
+			t.Errorf("webHand.OpenURL(%q) = %v, want scheme rejection", bad, err)
+		}
+	}
+
+	orig := d.s.fleet.devices["web"]
+	d.s.fleet.devices["web"] = &stubOpenURLDevice{}
+	defer func() { d.s.fleet.devices["web"] = orig }()
+	th := &tester{f: d.s.fleet, p: &Phone{Name: "web-1", Engine: "web"}}
+	for _, bad := range []string{"http://localhost:8700/api/state", "file:///etc/passwd"} {
+		if err := th.step(context.Background(), Step{Do: "link", Text: bad}, func(float64, float64) {}); err == nil {
+			t.Errorf("tester.step link %q succeeded, want error", bad)
+		}
+	}
+}
+
+type stubOpenURLDevice struct{ noDevice }
+
+func (stubOpenURLDevice) OpenURL(context.Context, *Phone, string) error { return nil }

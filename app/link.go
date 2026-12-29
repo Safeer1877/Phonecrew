@@ -4,7 +4,9 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -14,6 +16,12 @@ var (
 	hostRE = regexp.MustCompile(`^([a-zA-Z0-9.-]+)(:\d+)?([/?#].*)?$`)
 	// schemeRE matches the start of a whole link, such as https:, mailto: or myapp:.
 	schemeRE = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9+.-]*:.`)
+
+	forbiddenSchemes = map[string]bool{
+		"file": true, "chrome": true, "chrome-extension": true, "chrome-untrusted": true,
+		"devtools": true, "data": true, "javascript": true, "vbscript": true,
+		"blob": true, "about": true, "view-source": true, "filesystem": true,
+	}
 )
 
 // fullLink completes a link that somebody typed, because phones only open whole
@@ -21,9 +29,15 @@ var (
 // so do links that a script puts together from ${...}.
 func fullLink(typed string) (string, error) {
 	link := strings.TrimSpace(typed)
-	switch {
-	case link == "":
+	if link == "" {
 		return "", errors.New("write a link to open")
+	}
+	if scheme, _, ok := strings.Cut(link, ":"); ok {
+		if low := strings.ToLower(scheme); forbiddenSchemes[low] {
+			return "", fmt.Errorf("%s links are not allowed", low)
+		}
+	}
+	switch {
 	case strings.Contains(link, "${"):
 		return link, nil
 	case !strings.ContainsAny(link, " \t\r\n"):
@@ -40,6 +54,50 @@ func fullLink(typed string) (string, error) {
 		}
 	}
 	return "", fmt.Errorf("%q is not a link. Write an address such as example.com, or an app link such as myapp://home", link)
+}
+
+func webLinkAllowed(link string) error {
+	if link == "about:blank" {
+		return nil
+	}
+	u, err := url.Parse(link)
+	if err != nil {
+		return fmt.Errorf("%q is not a valid web link", link)
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if (scheme != "http" && scheme != "https") || u.Host == "" {
+		return fmt.Errorf("%s links are not allowed on browser phones", scheme)
+	}
+	return nil
+}
+
+func forbidsServerPort(link string, serverPort int) error {
+	if serverPort <= 0 {
+		return nil
+	}
+	u, err := url.Parse(link)
+	if err != nil {
+		return nil
+	}
+	host := strings.ToLower(u.Hostname())
+	local := host == "localhost" || host == "10.0.2.2" || strings.HasSuffix(host, ".localhost")
+	if !local {
+		if ip, err := netip.ParseAddr(host); err == nil {
+			ip = ip.Unmap()
+			local = ip.IsLoopback() || ip.IsUnspecified()
+		}
+	}
+	if !local {
+		return nil
+	}
+	port := portOf(u)
+	if port == 0 {
+		port, _ = strconv.Atoi(u.Port())
+	}
+	if port == serverPort {
+		return errors.New("opening Phonecrew's own address is not allowed")
+	}
+	return nil
 }
 
 // fullAddress completes the address of a website or backend. What can't be one

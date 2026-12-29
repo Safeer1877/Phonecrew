@@ -272,7 +272,7 @@ func (s *Server) use(c *Config, problem error) {
 	if c != nil {
 		relay, problem = openRelay(c, c.phones, s.network, old)
 		fleet = NewFleet(c, s.log.report(0))
-		fleet.relay, fleet.homes, fleet.others = relay, s.homes, s.others
+		fleet.relay, fleet.homes, fleet.others, fleet.serverPort = relay, s.homes, s.others, s.port
 	}
 	s.mu.Lock()
 	s.states, s.fresh = stillTrue(s.states, s.c, c), time.Time{}

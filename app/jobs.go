@@ -236,6 +236,9 @@ func (s *Server) plan(in request, phones []*Phone) (*job, error) {
 			if err != nil {
 				return nil, err
 			}
+			if err := forbidsServerPort(link, s.port); err != nil {
+				return nil, err
+			}
 			words = append(words, link)
 		}
 		j.Name = map[string]string{"launch": "Opening the app on ", "install": "Installing the app on ", "open": "Opening a link on ", "close": "Closing the app on "}[in.Action] + who

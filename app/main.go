@@ -224,6 +224,12 @@ func do(ctx context.Context, f *Fleet, phones []*Phone, words []string) error {
 			case "install":
 				return f.install(ctx, p)
 			case "open":
+				if err := forbidsServerPort(arg, f.serverPort); err != nil {
+					return err
+				}
+				if err := forbidsServerPort(f.c.own(p, arg), f.serverPort); err != nil {
+					return err
+				}
 				return d.OpenURL(ctx, p, arg)
 			case "shot":
 				return d.Screenshot(ctx, p, filepath.Join(arg, p.Name+".png"))

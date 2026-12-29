@@ -338,11 +338,15 @@ func (d *webHand) Stop(ctx context.Context, p *Phone) error {
 }
 
 func (d *webHand) OpenURL(ctx context.Context, p *Phone, link string) error {
+	target := d.c.own(p, link)
+	if err := webLinkAllowed(target); err != nil {
+		return err
+	}
 	t, err := d.open(ctx, p)
 	if err != nil {
 		return err
 	}
-	return t.open(ctx, d.c.own(p, link))
+	return t.open(ctx, target)
 }
 
 // Forget signs the phone out of everything.

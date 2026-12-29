@@ -21,17 +21,18 @@ type Fleet struct {
 	devices map[string]Device // by engine
 	boots   chan struct{}     // starting phones take turns here, whoever starts them
 
-	installed *sync.Map // which build of the app each phone has, by phone name
-	memory    func(context.Context) (Memory, error)
-	totalMem  func() int
-	disk      func(dir string) (freeMB int, err error)
-	admit     *admission // pointer so reportingTo shallow copies share pending reservations
-	relay     *Relay     // set when somebody else keeps the relay open
-	anyway    bool       // start phones even when memory is low
-	live      lender     // connections to phones that the page keeps, nil without a page
-	rec       *recorder  // writes down what scripts do, nil when nobody wants to know
-	homes     *homes     // which computer each phone lives on
-	others    *helpers   // the computers that run phones for this one, nil without a page
+	installed  *sync.Map // which build of the app each phone has, by phone name
+	memory     func(context.Context) (Memory, error)
+	totalMem   func() int
+	disk       func(dir string) (freeMB int, err error)
+	admit      *admission // pointer so reportingTo shallow copies share pending reservations
+	relay      *Relay     // set when somebody else keeps the relay open
+	anyway     bool       // start phones even when memory is low
+	live       lender     // connections to phones that the page keeps, nil without a page
+	rec        *recorder  // writes down what scripts do, nil when nobody wants to know
+	homes      *homes     // which computer each phone lives on
+	others     *helpers   // the computers that run phones for this one, nil without a page
+	serverPort int
 }
 
 type admission struct {
