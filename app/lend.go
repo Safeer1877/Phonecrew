@@ -20,6 +20,7 @@ import (
 	"slices"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/mingo023/zoes-device/device"
@@ -488,7 +489,7 @@ func (w *workshop) lead(p *Phone) error {
 	if p.Port == 0 {
 		return nil
 	}
-	g, err := w.gate(p.Port, p.Engine != "ios" || oneMachine)
+	g, err := w.gate(p.Port, p.Engine != "ios" || oneMachine.Load())
 	if err != nil {
 		return fmt.Errorf("%s can't reach your backend, because port %d of %s can't be used: %w", p.Name, p.Port, computerName(), err)
 	}
@@ -836,7 +837,7 @@ type gate struct {
 
 // oneMachine is for tests, where both computers are the same one and would want
 // the same ports. Real iPhones can't be led to another port.
-var oneMachine = false
+var oneMachine atomic.Bool
 
 // gate opens one, or returns the one that is open. If another program has the
 // port, any other will do where phones can be led there. Call it with the lock held.
@@ -846,10 +847,10 @@ func (w *workshop) gate(port int, elsewhere bool) (*gate, error) {
 		return g, nil
 	}
 	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
-	if err == nil && oneMachine { // the main computer needs it again when its setup changes
+	if err == nil && oneMachine.Load() { // the main computer needs it again when its setup changes
 		ln.Close()
 	}
-	if (err != nil || oneMachine) && elsewhere {
+	if (err != nil || oneMachine.Load()) && elsewhere {
 		ln, err = net.Listen("tcp", "127.0.0.1:0")
 	}
 	if err != nil {

@@ -27,8 +27,8 @@ import (
 // it is the same computer once more, with a folder of its own.
 func newHelper(t *testing.T, able ...string) *desk {
 	t.Helper()
-	oneMachine = true
-	t.Cleanup(func() { oneMachine = false })
+	oneMachine.Store(true)
+	t.Cleanup(func() { oneMachine.Store(false) })
 	d := &desk{rig: &rig{t: t}}
 	var err error
 	d.s, err = NewServer(context.Background(), filepath.Join(t.TempDir(), "fleet.yaml"), 8700)

@@ -183,8 +183,8 @@ func (s *said) String() string {
 
 // A server without a screen runs phones for another computer, from its terminal.
 func TestLendInTerminal(t *testing.T) {
-	oneMachine = true
-	t.Cleanup(func() { oneMachine = false })
+	oneMachine.Store(true)
+	t.Cleanup(func() { oneMachine.Store(false) })
 	main := newDesk(t, crewOfThree)
 	file := filepath.Join(t.TempDir(), "fleet.yaml")
 	free, err := net.Listen("tcp", "127.0.0.1:0")
