@@ -1361,13 +1361,98 @@ func TestDescribeScreenRedactsSecureLabelAndValue(t *testing.T) {
 	out := describeScreen([]device.Element{
 		{Type: "android.widget.EditText", Label: "s3cr3t-label", Value: "s3cr3t-val", ID: "pin", Secure: true, Enabled: true, Frame: device.Rect{X: .1, Y: .2, W: .4, H: .1}},
 		{Type: "android.widget.EditText", Label: "s3cr3t-only", Secure: true, Enabled: true, Frame: device.Rect{X: .1, Y: .4, W: .4, H: .1}},
+		{Type: "AXSecureTextField", Label: "ios-secret-label", Value: "ios-secret-val", Secure: false, Enabled: true, Frame: device.Rect{X: .1, Y: .6, W: .4, H: .1}},
 	})
-	for _, secret := range []string{"s3cr3t-label", "s3cr3t-val", "s3cr3t-only"} {
+	for _, secret := range []string{"s3cr3t-label", "s3cr3t-val", "s3cr3t-only", "ios-secret-label", "ios-secret-val"} {
 		if strings.Contains(out, secret) {
 			t.Errorf("describeScreen leaked %q in:\n%s", secret, out)
 		}
 	}
-	if !strings.Contains(out, "at 0.30, 0.25") || !strings.Contains(out, "at 0.30, 0.45") {
+	if !strings.Contains(out, "at 0.30, 0.25") || !strings.Contains(out, "at 0.30, 0.45") || !strings.Contains(out, "at 0.30, 0.65") {
 		t.Errorf("expected secure fields to stay listed with coordinates, got:\n%s", out)
+	}
+}
+
+type platformUIHandset struct {
+	*handset
+	platform device.Platform
+	elements []device.Element
+}
+
+func (h *platformUIHandset) Info() device.Info {
+	return device.Info{ID: h.id, Name: h.id, Platform: h.platform}
+}
+
+func (h *platformUIHandset) UI(context.Context) ([]device.Element, error) {
+	return h.elements, nil
+}
+
+func TestVerifyPasswordFieldOnIOS(t *testing.T) {
+	cases := []struct {
+		name     string
+		platform device.Platform
+		elements []device.Element
+		wantErr  bool
+	}{
+		{
+			name:     "iOS AXSecureTextField",
+			platform: device.IOS,
+			elements: []device.Element{{Type: "AXSecureTextField", Enabled: true, Secure: false}},
+		},
+		{
+			name:     "iOS SecureTextField",
+			platform: device.IOS,
+			elements: []device.Element{{Type: "SecureTextField", Enabled: true, Secure: false}},
+		},
+		{
+			name:     "iOS legacy TextField labeled Password",
+			platform: device.IOS,
+			elements: []device.Element{{Type: "TextField", Label: "Password", Enabled: true, Secure: false}},
+		},
+		{
+			name:     "iOS TextField labeled Search",
+			platform: device.IOS,
+			elements: []device.Element{{Type: "TextField", Label: "Search", Enabled: true, Secure: false}},
+			wantErr:  true,
+		},
+		{
+			name:     "iOS TextField labeled Email",
+			platform: device.IOS,
+			elements: []device.Element{{Type: "TextField", Label: "Email", Enabled: true, Secure: false}},
+			wantErr:  true,
+		},
+		{
+			name:     "iOS StaticText labeled Password",
+			platform: device.IOS,
+			elements: []device.Element{{Type: "StaticText", Label: "Password", Enabled: true, Secure: false}},
+			wantErr:  true,
+		},
+		{
+			name:     "Android EditText labeled Password without Secure",
+			platform: device.Android,
+			elements: []device.Element{{Type: "android.widget.EditText", Label: "Password", Enabled: true, Secure: false}},
+			wantErr:  true,
+		},
+		{
+			name:     "Android EditText with Secure true",
+			platform: device.Android,
+			elements: []device.Element{{Type: "android.widget.EditText", Label: "PIN", Enabled: true, Secure: true}},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			sess := &platformUIHandset{
+				handset:  &handset{id: "p1", inputs: &notes{}},
+				platform: tc.platform,
+				elements: tc.elements,
+			}
+			err := verifyPasswordField(context.Background(), sess, string(tc.platform))
+			if tc.wantErr && err == nil {
+				t.Errorf("expected refusal, got nil")
+			}
+			if !tc.wantErr && err != nil {
+				t.Errorf("expected nil, got %v", err)
+			}
+		})
 	}
 }

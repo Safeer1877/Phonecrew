@@ -284,7 +284,7 @@ func (h *tester) step(ctx context.Context, s Step, spot func(x, y float64)) erro
 			}
 		}
 		if s.Do == "password" {
-			if err := verifyPasswordField(ctx, h.sess); err != nil {
+			if err := verifyPasswordField(ctx, h.sess, h.p.Platform); err != nil {
 				return err
 			}
 		}

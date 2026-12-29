@@ -153,9 +153,13 @@ func (l *Live) serve(w http.ResponseWriter, r *http.Request) {
 	l.page.ServeHTTP(w, r)
 }
 
+func isSecureElement(e device.Element) bool {
+	return e.Secure || strings.Contains(strings.ToLower(e.Type), "secure")
+}
+
 // verifyPasswordField refuses to type a password unless a password field is
 // focused (web) or visible and enabled (native).
-func verifyPasswordField(ctx context.Context, sess device.Session) error {
+func verifyPasswordField(ctx context.Context, sess device.Session, platform string) error {
 	s := original(sess)
 	if ws, ok := s.(*webSession); ok {
 		return ws.passwordFieldFocused(ctx)
@@ -164,8 +168,15 @@ func verifyPasswordField(ctx context.Context, sess device.Session) error {
 	if err != nil {
 		return fmt.Errorf("could not verify password field: %w", err)
 	}
+	isIOS := platform == "ios" || (platform == "" && sess.Info().Platform == device.IOS)
 	for _, e := range elements {
-		if e.Enabled && (e.Secure || strings.Contains(strings.ToLower(e.Type), "secure")) {
+		if !e.Enabled {
+			continue
+		}
+		if isSecureElement(e) {
+			return nil
+		}
+		if isIOS && isField(e) && !searchWords.in(e.Label) && passwordWords.in(e.Label+" "+e.ID) {
 			return nil
 		}
 	}
@@ -190,7 +201,7 @@ func (l *Live) typeLogin(ctx context.Context, phone, field string) error {
 			return fmt.Errorf("%s has no %s in the setup", p.Name, field)
 		}
 		if field == "password" {
-			if err := verifyPasswordField(ctx, sess); err != nil {
+			if err := verifyPasswordField(ctx, sess, p.Platform); err != nil {
 				return err
 			}
 		}
