@@ -778,3 +778,53 @@ func TestWaitingEnds(t *testing.T) {
 		}
 	}
 }
+
+func TestFleetEachCancellationDoesNotLeakBootSlots(t *testing.T) {
+	r := newRig(t, "limits: {boot_together: 1}\ngroups: [{name: guards, platform: ios, count: 2, app: crew}]")
+	t.Cleanup(func() { r.Down(context.Background(), r.c.phones, true) })
+
+	for i := range 50 {
+		cancelled, stop := context.WithCancel(context.Background())
+		stop()
+		if err := r.each(cancelled, r.c.phones, r.starting, func(*Phone) error { return nil }); !errors.Is(err, context.Canceled) {
+			t.Fatalf("iteration %d: got %v, want context.Canceled", i, err)
+		}
+		if got := len(r.boots); got != 0 {
+			t.Fatalf("iteration %d: leaked %d boot slot(s) on cancelled context", i, got)
+		}
+	}
+
+	// Concurrent cancellation while a slot is briefly held must also leave r.boots empty.
+	for i := range 20 {
+		ctx, cancel := context.WithCancel(context.Background())
+		entered := make(chan struct{}, 1)
+		done := make(chan error, 1)
+		go func() {
+			done <- r.each(ctx, r.c.phones, r.starting, func(*Phone) error {
+				select {
+				case entered <- struct{}{}:
+				default:
+				}
+				<-ctx.Done()
+				return ctx.Err()
+			})
+		}()
+		select {
+		case <-entered:
+		case <-time.After(2 * time.Second):
+			cancel()
+			t.Fatalf("iteration %d: worker never started", i)
+		}
+		cancel()
+		if err := <-done; !errors.Is(err, context.Canceled) {
+			t.Fatalf("iteration %d: got %v, want context.Canceled", i, err)
+		}
+		if got := len(r.boots); got != 0 {
+			t.Fatalf("iteration %d: leaked %d boot slot(s) after concurrent cancel", i, got)
+		}
+	}
+
+	upCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	r.must(r.Up(upCtx, r.c.phones[:1], false))
+}

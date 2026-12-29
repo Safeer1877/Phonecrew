@@ -102,11 +102,16 @@ func (f *Fleet) each(ctx context.Context, phones []*Phone, lane lanes, do func(*
 	for slots, phones := range waiting {
 		wg.Go(func() {
 			for _, p := range phones {
+				if ctx.Err() != nil {
+					return
+				}
 				select {
 				case slots <- struct{}{}:
 				case <-ctx.Done():
+					return
 				}
 				if ctx.Err() != nil {
+					<-slots
 					return
 				}
 				wg.Go(func() {
