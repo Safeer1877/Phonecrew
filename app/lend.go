@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -167,6 +168,7 @@ type workshop struct {
 	on         int                  // phones that are on
 	calls      chan net.Conn        // ways to the main computer that wait for a phone's call
 	callsGen   uint64
+	active     map[io.Closer]struct{} // hijacked connections tied to the current host
 	seen       time.Time
 	news       []string
 	last       int                       // number of the last line in news
@@ -174,6 +176,17 @@ type workshop struct {
 	screens    []device.Backend          // what opens them
 	lastID     int
 	keeping    sync.Mutex // while app files come in
+}
+
+type trackedConn struct {
+	net.Conn
+	once    sync.Once
+	onClose func()
+}
+
+func (c *trackedConn) Close() error {
+	c.once.Do(c.onClose)
+	return c.Conn.Close()
 }
 
 type lentPhone struct {
@@ -189,7 +202,7 @@ type lentFile struct {
 
 func newWorkshop(s *Server, dir string) (*workshop, error) {
 	hostCtx, hostCancel := context.WithCancel(s.base)
-	w := &workshop{s: s, dir: filepath.Join(dir, "lent"), hostCtx: hostCtx, hostCancel: hostCancel, phones: map[string]lentPhone{}, gates: map[int]*gate{}, calls: make(chan net.Conn, 32), lives: map[string]device.Session{}}
+	w := &workshop{s: s, dir: filepath.Join(dir, "lent"), hostCtx: hostCtx, hostCancel: hostCancel, phones: map[string]lentPhone{}, gates: map[int]*gate{}, calls: make(chan net.Conn, 32), active: map[io.Closer]struct{}{}, lives: map[string]device.Session{}}
 	w.gage = newGauger(s)
 	w.screens = libraries(filepath.Join(dir, "run"))
 	mux := http.NewServeMux()
@@ -222,16 +235,19 @@ func newWorkshop(s *Server, dir string) (*workshop, error) {
 		gen := w.callsGen
 		w.mu.Unlock()
 		if conn, err := handOver(rw); err == nil {
+			tc := w.trackConn(conn)
 			w.mu.Lock()
 			if w.callsGen != gen {
 				w.mu.Unlock()
-				conn.Close()
+				tc.Close()
 				return
 			}
 			select {
-			case w.calls <- conn:
+			case w.calls <- tc:
 			default:
-				conn.Close()
+				w.mu.Unlock()
+				tc.Close()
+				return
 			}
 			w.mu.Unlock()
 		}
@@ -247,16 +263,46 @@ type getAsk struct {
 
 func (w *workshop) ServeHTTP(rw http.ResponseWriter, r *http.Request) { w.mux.ServeHTTP(rw, r) }
 
-// drainCalls closes every pooled tunnel connection waiting in w.calls.
-func (w *workshop) drainCalls() {
+// takeCalls empties w.calls without closing connections so callers holding w.mu
+// can close tracked connections after unlocking.
+func (w *workshop) takeCalls() (out []net.Conn) {
 	for {
 		select {
 		case conn := <-w.calls:
-			conn.Close()
+			out = append(out, conn)
 		default:
-			return
+			return out
 		}
 	}
+}
+
+// drainCalls closes every pooled tunnel connection waiting in w.calls.
+func (w *workshop) drainCalls() {
+	for _, conn := range w.takeCalls() {
+		conn.Close()
+	}
+}
+
+func (w *workshop) trackConn(conn net.Conn) net.Conn {
+	var tc *trackedConn
+	tc = &trackedConn{Conn: conn, onClose: func() {
+		w.mu.Lock()
+		delete(w.active, tc)
+		w.mu.Unlock()
+	}}
+	w.mu.Lock()
+	w.active[tc] = struct{}{}
+	w.mu.Unlock()
+	return tc
+}
+
+func (w *workshop) takeActiveLocked() []io.Closer {
+	if len(w.active) == 0 {
+		return nil
+	}
+	closers := slices.Collect(maps.Keys(w.active))
+	clear(w.active)
+	return closers
 }
 
 // host is the main computer, or "".
@@ -290,7 +336,8 @@ func (w *workshop) serve(id, name string) {
 	}
 	w.hostCtx, w.hostCancel = context.WithCancel(w.s.base)
 	w.callsGen++
-	w.drainCalls()
+	closers := w.takeActiveLocked()
+	queued := w.takeCalls()
 	other := id != "" && w.saved.Main != "" && w.saved.Main != id
 	if id != "" {
 		w.saved.Main, w.saved.Name = id, name
@@ -299,20 +346,35 @@ func (w *workshop) serve(id, name string) {
 		}
 	}
 	w.mu.Unlock()
+	for _, c := range closers {
+		c.Close()
+	}
+	for _, c := range queued {
+		c.Close()
+	}
 	if was != "" || other {
 		if err := w.off(w.s.base, false); err != nil && w.s.base.Err() == nil {
 			w.s.log.add("Phones of another computer could not be switched off: " + err.Error())
 		}
 	}
+	var extra []net.Conn
+	var extraClosers []io.Closer
 	w.mu.Lock()
 	if w.main == "" {
-		w.drainCalls()
+		extraClosers = w.takeActiveLocked()
+		extra = w.takeCalls()
 	}
 	for _, g := range w.gates {
 		g.close()
 	}
 	w.f, w.setup, w.phones, w.gates = nil, "", map[string]lentPhone{}, map[int]*gate{}
 	w.mu.Unlock()
+	for _, c := range extraClosers {
+		c.Close()
+	}
+	for _, c := range extra {
+		c.Close()
+	}
 }
 
 // keep writes down what has to survive a restart. Call it with the lock held.
@@ -811,8 +873,23 @@ func (w *workshop) devTools(rw http.ResponseWriter, r *http.Request) {
 		fail(rw, err)
 		return
 	}
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	defer context.AfterFunc(w.s.base, cancel)()
+	defer context.AfterFunc(w.serveCtx(), cancel)()
+	tr := &http.Transport{
+		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			conn, err := (&net.Dialer{Timeout: dialLimit}).DialContext(ctx, network, addr)
+			if err != nil {
+				return nil, err
+			}
+			return w.trackConn(conn), nil
+		},
+	}
+	defer tr.CloseIdleConnections()
 	proxy := &httputil.ReverseProxy{
-		ErrorLog: log.New(io.Discard, "", 0),
+		Transport: tr,
+		ErrorLog:  log.New(io.Discard, "", 0),
 		Rewrite: func(r *httputil.ProxyRequest) {
 			r.Out.URL = &url.URL{Scheme: "http", Host: "127.0.0.1:" + port, Path: path}
 			r.Out.Host = r.Out.URL.Host
@@ -820,7 +897,7 @@ func (w *workshop) devTools(rw http.ResponseWriter, r *http.Request) {
 		},
 		ErrorHandler: func(rw http.ResponseWriter, _ *http.Request, _ error) { fail(rw, errNotRunning) },
 	}
-	proxy.ServeHTTP(rw, r)
+	proxy.ServeHTTP(rw, r.WithContext(ctx))
 }
 
 /* ---------- The way of phones to the main computer ---------- */
@@ -936,6 +1013,8 @@ func (w *workshop) keepOffering(ctx context.Context, open func(context.Context) 
 	ln := &ownListener{conns: make(chan net.Conn), done: ctx.Done()}
 	room := slots(spares) // one place for each connection that waits
 	waiting := map[net.Conn]bool{}
+	active := map[net.Conn]struct{}{}
+	closed := false
 	var mu sync.Mutex
 	srv := &http.Server{Handler: w, ErrorLog: log.New(io.Discard, "", 0),
 		BaseContext: func(net.Listener) context.Context { return ctx },
@@ -949,9 +1028,20 @@ func (w *workshop) keepOffering(ctx context.Context, open func(context.Context) 
 				<-room
 			}
 		}}
-	defer context.AfterFunc(ctx, func() { srv.Close() })()
+	closeAll := func() {
+		mu.Lock()
+		closed = true
+		conns := slices.Collect(maps.Keys(active))
+		clear(active)
+		mu.Unlock()
+		srv.Close()
+		for _, c := range conns {
+			c.Close()
+		}
+	}
+	defer context.AfterFunc(ctx, closeAll)()
 	go srv.Serve(ln)
-	defer srv.Close()
+	defer closeAll()
 	for {
 		select {
 		case room <- struct{}{}:
@@ -965,10 +1055,25 @@ func (w *workshop) keepOffering(ctx context.Context, open func(context.Context) 
 				<-room
 				return
 			}
-			select {
-			case ln.conns <- conn:
-			case <-ctx.Done():
+			var tc *trackedConn
+			tc = &trackedConn{Conn: conn, onClose: func() {
+				mu.Lock()
+				delete(active, tc)
+				mu.Unlock()
+			}}
+			mu.Lock()
+			if closed {
+				mu.Unlock()
 				conn.Close()
+				<-room
+				return
+			}
+			active[tc] = struct{}{}
+			mu.Unlock()
+			select {
+			case ln.conns <- tc:
+			case <-ctx.Done():
+				tc.Close()
 			}
 		}()
 	}

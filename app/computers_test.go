@@ -7,14 +7,17 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -781,5 +784,316 @@ func TestWorkshopLiveReleasesWakeLockOnDisconnect(t *testing.T) {
 		runCase(t, func(_ *workshop, cancelBase context.CancelFunc) {
 			cancelBase()
 		})
+	})
+}
+
+func setupMockDevTools(t *testing.T, w *workshop, name string, handler func(*websocket.Conn)) *Phone {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		ws, err := websocket.Accept(rw, r, nil)
+		if err != nil {
+			return
+		}
+		defer ws.CloseNow()
+		handler(ws)
+	}))
+	t.Cleanup(srv.Close)
+	_, port, err := net.SplitHostPort(strings.TrimPrefix(srv.URL, "http://"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := &Config{dir: t.TempDir()}
+	wp := &Phone{Name: name, Platform: "web", Engine: "web"}
+	wd := newWeb(cfg)
+	dir := wd.dir(cfg.deviceName(wp))
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("python3", "-c", "import time; time.sleep(30)", "--user-data-dir="+dir)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+	})
+	if err := os.WriteFile(filepath.Join(dir, "phonecrew.pid"), []byte(fmt.Sprint(cmd.Process.Pid)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "DevToolsActivePort"), []byte(port+"\n/devtools/browser/test\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	w.mu.Lock()
+	w.f = &Fleet{
+		c:         cfg,
+		homes:     &homes{},
+		tell:      func(*Phone, string) {},
+		boots:     make(chan struct{}, 2),
+		installed: &sync.Map{},
+		admit:     &admission{},
+		devices: map[string]Device{
+			"ios":      noDevice{},
+			"emulator": &wakeCountingDevice{},
+			"redroid":  noDevice{},
+			"web":      wd,
+		},
+	}
+	w.phones[wp.Name] = lentPhone{Phone: wp, said: time.Now()}
+	w.mu.Unlock()
+	return wp
+}
+
+func TestRevokingLendingClosesHijackedConnections(t *testing.T) {
+	openAll := func(t *testing.T, w *workshop, dial func(context.Context) (net.Conn, error), rt http.RoundTripper) (queued, active net.Conn, liveWS, dtWS *websocket.Conn) {
+		t.Helper()
+		p1 := &Phone{Name: "p1", Platform: "android", Engine: "emulator"}
+		w.screens = []device.Backend{shelf{platform: device.Android, inputs: &notes{}}}
+		setupMockDevTools(t, w, "web-1", func(ws *websocket.Conn) {
+			ctx := context.Background()
+			for {
+				typ, data, err := ws.Read(ctx)
+				if err != nil {
+					return
+				}
+				if err := ws.Write(ctx, typ, data); err != nil {
+					return
+				}
+			}
+		})
+		w.mu.Lock()
+		w.phones["p1"] = lentPhone{Phone: p1, said: time.Now()}
+		w.mu.Unlock()
+
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+
+		w.drainCalls()
+		rawQueued, err := dial(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		queued, err = takeOver(ctx, rawQueued, "/lend/calls")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { queued.Close() })
+
+		rawActive, err := dial(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		active, err = takeOver(ctx, rawActive, "/lend/calls")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { active.Close() })
+
+		// Pop one connection from w.calls via w.way so it is actively bridged, not just queued.
+		deadline := time.Now().Add(time.Second)
+		for len(w.calls) < 2 && time.Now().Before(deadline) {
+			time.Sleep(5 * time.Millisecond)
+		}
+		probeDone := make(chan struct{})
+		var probeWG sync.WaitGroup
+		type acked struct {
+			idx int
+		}
+		ackedCh := make(chan acked, 2)
+		startAck := func(idx int, c net.Conn) {
+			probeWG.Add(1)
+			go func() {
+				defer probeWG.Done()
+				br := bufio.NewReader(c)
+				for {
+					select {
+					case <-probeDone:
+						return
+					default:
+					}
+					_ = c.SetReadDeadline(time.Now().Add(50 * time.Millisecond))
+					line, err := br.ReadString('\n')
+					if err != nil {
+						var ne net.Error
+						if errors.As(err, &ne) && ne.Timeout() {
+							continue
+						}
+						return
+					}
+					_ = c.SetReadDeadline(time.Time{})
+					if _, err := io.WriteString(c, line); err == nil {
+						ackedCh <- acked{idx}
+					}
+					return
+				}
+			}()
+		}
+		startAck(0, queued)
+		startAck(1, active)
+		var bridged net.Conn
+		var hit acked
+		probeDeadline := time.Now().Add(2 * time.Second)
+		for i := 0; i < 32 && time.Now().Before(probeDeadline); i++ {
+			wayCh := make(chan net.Conn, 1)
+			go func() { wayCh <- w.way(9090) }()
+			select {
+			case hit = <-ackedCh:
+				bridged = <-wayCh
+			case c := <-wayCh:
+				if c != nil {
+					bridged = c
+					select {
+					case hit = <-ackedCh:
+					case <-time.After(300 * time.Millisecond):
+						bridged.Close()
+						bridged = nil
+					}
+				}
+			}
+			if bridged != nil {
+				break
+			}
+		}
+		close(probeDone)
+		_ = queued.SetReadDeadline(time.Now().Add(-time.Second))
+		_ = active.SetReadDeadline(time.Now().Add(-time.Second))
+		probeWG.Wait()
+		_ = queued.SetReadDeadline(time.Time{})
+		_ = active.SetReadDeadline(time.Time{})
+		if bridged == nil {
+			t.Fatal("neither call tunnel received way probe")
+		}
+		t.Cleanup(func() { bridged.Close() })
+		if hit.idx == 0 {
+			queued, active = active, queued
+		}
+
+		client := &http.Client{Transport: rt}
+		liveWS, _, err = websocket.Dial(ctx, "ws://far/lend/live?phone=p1", &websocket.DialOptions{HTTPClient: client})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { liveWS.CloseNow() })
+		if _, _, err := liveWS.Read(ctx); err != nil {
+			t.Fatal(err)
+		}
+
+		dtWS, _, err = websocket.Dial(ctx, "ws://far/lend/devtools/web-1", &websocket.DialOptions{HTTPClient: client})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { dtWS.CloseNow() })
+		if err := dtWS.Write(ctx, websocket.MessageText, []byte(`{"id":1,"method":"Browser.getVersion"}`)); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := dtWS.Read(ctx); err != nil {
+			t.Fatal(err)
+		}
+		return queued, active, liveWS, dtWS
+	}
+
+	assertConnClosed := func(t *testing.T, name string, conn net.Conn) {
+		t.Helper()
+		_ = conn.SetReadDeadline(time.Now().Add(time.Second))
+		_, err := conn.Read(make([]byte, 1))
+		if err == nil {
+			t.Errorf("%s remained open (read succeeded)", name)
+			return
+		}
+		var ne net.Error
+		if errors.As(err, &ne) && ne.Timeout() {
+			t.Errorf("%s remained open after 1s: %v", name, err)
+		}
+	}
+
+	assertWSClosed := func(t *testing.T, name string, ws *websocket.Conn) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		_, _, err := ws.Read(ctx)
+		if err == nil {
+			t.Errorf("%s remained open (read succeeded)", name)
+			return
+		}
+		if errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("%s remained open after 1s: %v", name, err)
+		}
+	}
+
+	t.Run("bonds leave", func(t *testing.T) {
+		main, helper := newDesk(t, crewOfThree), newHelper(t, "ios", "android", "web")
+		main.lends(helper, false)
+		h := main.s.others.of(helper.s.door.me.id)
+		if h == nil {
+			t.Fatal("helper not registered on main")
+		}
+		queued, active, liveWS, dtWS := openAll(t, helper.s.lent, h.dial, h.wire)
+		if err := helper.s.bonds.leave(context.Background(), main.s.door.me.id); err != nil {
+			t.Fatal(err)
+		}
+		assertConnClosed(t, "queued /lend/calls", queued)
+		assertConnClosed(t, "active /lend/calls", active)
+		assertWSClosed(t, "/lend/live", liveWS)
+		assertWSClosed(t, "/lend/devtools", dtWS)
+	})
+
+	t.Run("serve host switch", func(t *testing.T) {
+		d := newLaptop(t)
+		w := d.s.lent
+		w.serve("hostA", "Host A")
+		srv := httptest.NewServer(w)
+		defer srv.Close()
+		addr := strings.TrimPrefix(srv.URL, "http://")
+		dial := func(ctx context.Context) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, "tcp", addr)
+		}
+		rt := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return dial(ctx)
+		}}
+		defer rt.CloseIdleConnections()
+		queued, active, liveWS, dtWS := openAll(t, w, dial, rt)
+		w.serve("hostB", "Host B")
+		assertConnClosed(t, "queued /lend/calls", queued)
+		assertConnClosed(t, "active /lend/calls", active)
+		assertWSClosed(t, "/lend/live", liveWS)
+		assertWSClosed(t, "/lend/devtools", dtWS)
+	})
+
+	t.Run("offer cancel", func(t *testing.T) {
+		d := newLaptop(t)
+		w := d.s.lent
+		w.serve("hostA", "Host A")
+		peerCh := make(chan net.Conn, spares)
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		stop := w.offer(ctx, func(ctx context.Context) (net.Conn, error) {
+			c1, c2 := net.Pipe()
+			select {
+			case peerCh <- c2:
+				return c1, nil
+			case <-ctx.Done():
+				c1.Close()
+				c2.Close()
+				return nil, ctx.Err()
+			}
+		})
+		defer stop()
+		dial := func(ctx context.Context) (net.Conn, error) {
+			select {
+			case c := <-peerCh:
+				return c, nil
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+		rt := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return dial(ctx)
+		}}
+		defer rt.CloseIdleConnections()
+		queued, active, liveWS, dtWS := openAll(t, w, dial, rt)
+		stop()
+		assertConnClosed(t, "queued /lend/calls", queued)
+		assertConnClosed(t, "active /lend/calls", active)
+		assertWSClosed(t, "/lend/live", liveWS)
+		assertWSClosed(t, "/lend/devtools", dtWS)
 	})
 }
