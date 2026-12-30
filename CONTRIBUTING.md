@@ -70,12 +70,14 @@ That is enough for browser phones. For the others:
 ```sh
 gofmt -l .                         # lists files that need gofmt -w, so it should print nothing
 go vet ./...
-go test -race -timeout 20m ./...   # takes up to ten minutes
+go test -short -race ./...         # quick run that skips real-browser tests
+go test -race -timeout 20m ./...   # full run, takes up to ten minutes
 ```
 
 `-race` needs a C compiler, such as gcc. Without one, leave it out: GitHub runs it for you.
 
-While you work, `go test -run NameOfTheTest ./app` runs only the tests that you need. The tests use small
+While you work, `go test -short -race ./...` skips tests that launch a real browser, and
+`go test -run NameOfTheTest ./app` runs only the tests that you need. The tests use small
 stand-ins for Apple's and Google's tools, so they need no phones. Those with real browser phones run
 only where a browser is installed. GitHub runs the same checks on every pull request.
 

@@ -23,6 +23,9 @@ import (
 // needBrowser finds a browser for tests that use a real one.
 func needBrowser(t *testing.T) {
 	t.Helper()
+	if testing.Short() {
+		t.Skip("skipping real-browser test in -short mode")
+	}
 	found := findBrowser()
 	if found == "" {
 		if all, _ := filepath.Glob("/opt/pw-browsers/chromium-*/chrome-linux*/chrome"); len(all) > 0 {
