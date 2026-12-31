@@ -716,6 +716,9 @@ type road struct {
 	addr netip.Addr
 }
 
+// hostName is this computer's name in the home network. Tests change it.
+var hostName = os.Hostname
+
 // roadsHere lists them, the most likely one first. Tests change it.
 var roadsHere = func() []road {
 	var roads []road
@@ -789,7 +792,7 @@ func (d *door) addresses() []string {
 	for _, w := range d.roads() {
 		out = append(out, net.JoinHostPort(w.addr.String(), port))
 	}
-	if name, err := os.Hostname(); err == nil {
+	if name, err := hostName(); err == nil {
 		out = append(out, net.JoinHostPort(strings.TrimSuffix(name, ".local")+".local", port))
 	}
 	return out

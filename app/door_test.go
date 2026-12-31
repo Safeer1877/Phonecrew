@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -334,11 +335,14 @@ func (c *cable) pass(from, to net.Conn) {
 }
 
 func TestTheOtherComputerGoesAway(t *testing.T) {
-	really := roadsHere
-	t.Cleanup(func() { roadsHere = really })
+	really, name := roadsHere, hostName
+	t.Cleanup(func() { roadsHere, hostName = really, name })
 	roadsHere = func() []road { // the laptop shall know no way but the cable
 		return []road{{"Same network", netip.AddrFrom4([4]byte{255, 255, 255, 255})}}
 	}
+	// Nor by name: where the computer's own name resolves, it would lead
+	// around the cable.
+	hostName = func() (string, error) { return "", errors.New("no name") }
 	main, laptop := newDesk(t, crewOfThree), newLaptop(t)
 	main.ask("/api/door", map[string]bool{"on": true})
 	main.s.door.mu.Lock()
