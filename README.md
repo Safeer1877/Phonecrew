@@ -304,9 +304,11 @@ Measured by GitHub's test computers, which are weaker than a 2021 MacBook Pro, t
 | --- | --- | --- |
 | iPhone, start | 27 s | about 12 s |
 | iPhone, disk | 390 MB | 120 to 170 MB |
-| Android, start | 58 s | 4 to 9 s, once the master is made |
-| Android, memory | 3.4 GB | 0.75 GB at first, 1.1 to 1.3 GB after a few minutes |
-| Android, disk | | one master of about 2 GB for all, plus each copy's own changes |
+| Android (`android.fresh: true`), start | 58 s | 4 to 9 s, once the master is made |
+| Android (`android.fresh: true`), memory | 3.4 GB | 0.75 GB at first, 1.1 to 1.3 GB after a few minutes |
+| Android (`android.fresh: true`), disk | | one master of about 2 GB for all, plus each copy's own changes |
+
+Persistent Android phones (the default, when `android.fresh` is off) cold-boot from their own copy-on-write disk rather than restoring the saved running master.
 
 </details>
 
@@ -424,7 +426,7 @@ an AI that you connect sees what is on the screens.
 Phonecrew is one Go program that ties good free tools together: Apple's simulator
 slimmed by [SimSlim](https://github.com/MobAI-App/simslim), Google's emulator,
 [redroid](https://github.com/remote-android/redroid-doc) containers,
-[zoes-device](https://github.com/usezoes/zoes-device) and Meta's
+[zoes-device](https://github.com/mingo023/zoes-device) and Meta's
 [idb](https://github.com/facebook/idb) for live screens, and
 [maestro-runner](https://github.com/devicelab-dev/maestro-runner) for scripts.
 

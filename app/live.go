@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -152,6 +153,36 @@ func (l *Live) serve(w http.ResponseWriter, r *http.Request) {
 	l.page.ServeHTTP(w, r)
 }
 
+func isSecureElement(e device.Element) bool {
+	return e.Secure || strings.Contains(strings.ToLower(e.Type), "secure")
+}
+
+// verifyPasswordField refuses to type a password unless a password field is
+// focused (web) or visible and enabled (native).
+func verifyPasswordField(ctx context.Context, sess device.Session, platform string) error {
+	s := original(sess)
+	if ws, ok := s.(*webSession); ok {
+		return ws.passwordFieldFocused(ctx)
+	}
+	elements, err := s.UI(ctx)
+	if err != nil {
+		return fmt.Errorf("could not verify password field: %w", err)
+	}
+	isIOS := platform == "ios" || (platform == "" && sess.Info().Platform == device.IOS)
+	for _, e := range elements {
+		if !e.Enabled {
+			continue
+		}
+		if isSecureElement(e) {
+			return nil
+		}
+		if isIOS && isField(e) && !searchWords.in(e.Label) && passwordWords.in(e.Label+" "+e.ID) {
+			return nil
+		}
+	}
+	return errors.New("refused to type password: no password field is on screen")
+}
+
 // typeLogin types a phone's own username or password into the field that is
 // selected, and the same on every phone that copies it, each with its own login.
 func (l *Live) typeLogin(ctx context.Context, phone, field string) error {
@@ -161,13 +192,22 @@ func (l *Live) typeLogin(ctx context.Context, phone, field string) error {
 	}
 	defer release()
 	enter := func(ctx context.Context, name string, sess device.Session) error {
-		p := l.s.config().phone(name)
+		c := l.s.config()
+		if c == nil {
+			return errors.New("the setup has changed, open the phone again")
+		}
+		p := c.phone(name)
 		if p == nil {
 			return errors.New("the setup has changed, open the phone again")
 		}
 		text := map[string]string{"username": p.Account.Username, "password": p.Account.Password}[field]
 		if text == "" {
 			return fmt.Errorf("%s has no %s in the setup", p.Name, field)
+		}
+		if field == "password" {
+			if err := verifyPasswordField(ctx, sess, p.Platform); err != nil {
+				return err
+			}
 		}
 		return sess.Type(ctx, text)
 	}

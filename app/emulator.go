@@ -22,15 +22,37 @@ import (
 // it, so a phone that waits is put to sleep and wakes when it is used.
 type emulatorDevice struct {
 	androidDevice
-	c       *Config
-	tell    func(string)
-	opening sync.Mutex
+	c                *Config
+	tell             func(string)
+	opening          sync.Mutex
+	upMu             sync.Mutex
+	upLocks          map[string]chan struct{}
+	clockCallTimeout time.Duration
 }
 
 func newEmulator(c *Config, tell func(string)) *emulatorDevice {
-	d := &emulatorDevice{c: c, tell: tell}
+	d := &emulatorDevice{c: c, tell: tell, upLocks: map[string]chan struct{}{}}
 	d.androidDevice = androidDevice{serial: d.running, reach: d.answer}
 	return d
+}
+
+func (d *emulatorDevice) lockUp(ctx context.Context, name string) (func(), error) {
+	d.upMu.Lock()
+	if d.upLocks == nil {
+		d.upLocks = map[string]chan struct{}{}
+	}
+	ch := d.upLocks[name]
+	if ch == nil {
+		ch = make(chan struct{}, 1)
+		d.upLocks[name] = ch
+	}
+	d.upMu.Unlock()
+	select {
+	case ch <- struct{}{}:
+		return sync.OnceFunc(func() { <-ch }), nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }
 
 func emulatorSerial(port int) string { return fmt.Sprintf("emulator-%d", port) }
@@ -139,6 +161,10 @@ func (d *emulatorDevice) State(_ context.Context, p *Phone) (State, error) {
 
 // hold keeps an emulator from falling asleep until the file is closed.
 func (d *emulatorDevice) hold(ctx context.Context, name string) (*os.File, error) {
+	return d.holdLock(ctx, name, false)
+}
+
+func (d *emulatorDevice) holdLock(ctx context.Context, name string, alone bool) (*os.File, error) {
 	f, err := os.Open(d.noteFile(name))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, errNotRunning
@@ -147,8 +173,8 @@ func (d *emulatorDevice) hold(ctx context.Context, name string) (*os.File, error
 		return nil, err
 	}
 	for {
-		err := lockFile(f, false)
-		if err == errLocked { // it is just falling asleep
+		err := lockFile(f, alone)
+		if err == errLocked { // it is just falling asleep or waking up
 			err = pause(ctx, 20*time.Millisecond)
 			if err == nil {
 				continue
@@ -164,23 +190,43 @@ func (d *emulatorDevice) hold(ctx context.Context, name string) (*os.File, error
 
 func (d *emulatorDevice) Use(ctx context.Context, p *Phone) (func(), error) {
 	name := d.c.deviceName(p)
-	held, err := d.hold(ctx, name)
-	if err != nil {
-		return nil, err
-	}
-	if err := d.wake(ctx, p); err != nil {
+	for {
+		held, err := d.hold(ctx, name)
+		if err != nil {
+			return nil, err
+		}
+		n, ok := d.note(name)
+		if !ok {
+			held.Close()
+			return nil, errNotRunning
+		}
+		if n.status != noteAsleep {
+			return sync.OnceFunc(func() {
+				now := time.Now()
+				os.Chtimes(d.noteFile(name), now, now)
+				held.Close()
+			}), nil
+		}
+		// Release shared lock before taking exclusive lock in wake to avoid upgrade deadlock.
 		held.Close()
-		return nil, err
+		if err := d.wake(ctx, p); err != nil {
+			return nil, err
+		}
 	}
-	return sync.OnceFunc(func() {
-		now := time.Now()
-		os.Chtimes(d.noteFile(name), now, now)
-		held.Close()
-	}), nil
 }
 
 func (d *emulatorDevice) wake(ctx context.Context, p *Phone) error {
 	name := d.c.deviceName(p)
+	if n, ok := d.note(name); !ok {
+		return errNotRunning
+	} else if n.status != noteAsleep {
+		return nil
+	}
+	excl, err := d.holdLock(ctx, name, true)
+	if err != nil {
+		return err
+	}
+	defer excl.Close()
 	n, ok := d.note(name)
 	if !ok {
 		return errNotRunning
@@ -267,6 +313,11 @@ func (d *emulatorDevice) Capture(ctx context.Context, p *Phone) ([]byte, error) 
 
 func (d *emulatorDevice) Up(ctx context.Context, p *Phone) error {
 	name := d.c.deviceName(p)
+	unlock, err := d.lockUp(ctx, name)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	n, on := d.note(name)
 	if on && n.status != noteBusy {
 		done, err := d.Use(ctx, p)
@@ -276,7 +327,6 @@ func (d *emulatorDevice) Up(ctx context.Context, p *Phone) error {
 		defer done()
 		return d.Connect(ctx, p)
 	}
-	var err error
 	switch {
 	case on: // somebody else is starting it
 		err = d.booted(ctx, name, n.port, nil)
@@ -289,13 +339,44 @@ func (d *emulatorDevice) Up(ctx context.Context, p *Phone) error {
 		return err
 	}
 	if err := d.setClock(ctx, name, emulatorSerial(n.port)); err != nil {
+		if !on {
+			d.abortStart(name, n, nil)
+		}
 		return err
 	}
 	n.status = noteReady
 	if err := d.write(name, n); err != nil {
+		if !on {
+			d.abortStart(name, n, nil)
+		}
 		return err
 	}
-	return d.Connect(ctx, p)
+	if err := d.Connect(ctx, p); err != nil {
+		if !on {
+			d.abortStart(name, n, nil)
+		}
+		return err
+	}
+	return nil
+}
+
+// abortStart stops an emulator started by this call and removes its note even if
+// the caller's context was cancelled.
+func (d *emulatorDevice) abortStart(name string, n note, exited <-chan struct{}) {
+	if n.pid > 1 {
+		_ = endNow(n.pid)
+	}
+	if exited != nil {
+		select {
+		case <-exited:
+		case <-time.After(2 * time.Second):
+		}
+	} else {
+		cleanCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		_ = d.gone(cleanCtx, name)
+		cancel()
+	}
+	_ = os.Remove(d.noteFile(name))
 }
 
 // openCopy starts a phone that forgets everything when it closes: a second look
@@ -303,7 +384,7 @@ func (d *emulatorDevice) Up(ctx context.Context, p *Phone) error {
 func (d *emulatorDevice) openCopy(ctx context.Context, p *Phone) (n note, err error) {
 	name := d.c.deviceName(p)
 	var w way
-	if err := d.master(ctx, p.Slot, func(i int) error { w = d.ways()[i]; return nil }); err != nil {
+	if err := d.master(ctx, p.Slot, func(chosen way) error { w = chosen; return nil }); err != nil {
 		return note{}, err
 	}
 	n, exited, err := d.start(name, masterAVD, p.Slot, w, "-read-only")
@@ -311,18 +392,55 @@ func (d *emulatorDevice) openCopy(ctx context.Context, p *Phone) (n note, err er
 		return note{}, err
 	}
 	if err := d.booted(ctx, name, n.port, exited); err != nil {
+		d.abortStart(name, n, exited)
 		return note{}, err
 	}
-	return n, d.first(ctx, name, n)
+	if err := d.first(ctx, name, n); err != nil {
+		d.abortStart(name, n, exited)
+		return note{}, err
+	}
+	return n, nil
 }
+
+const defaultClockCallLimit = 10 * time.Second
 
 // setClock makes sure that a phone knows the time. It continues from the moment
 // it was saved or fell asleep. The emulator should correct the clock itself; if
 // it didn't, set it, or where phones are locked, ask Android to get the time
 // from the internet.
 func (d *emulatorDevice) setClock(ctx context.Context, name, serial string) error {
+	limit := d.clockCallTimeout
+	if limit <= 0 {
+		limit = defaultClockCallLimit
+	}
+	runADB := func(args ...string) (string, error) {
+		execOnce := func() (string, error) {
+			cctx, cancel := context.WithTimeout(ctx, limit)
+			defer cancel()
+			return adb(cctx, serial, args...)
+		}
+		out, err := execOnce()
+		if err != nil && ctx.Err() == nil && adbLostRE.MatchString(err.Error()) {
+			if _, ok := d.note(name); !ok {
+				return "", errNotRunning
+			}
+			if waitErr := waitFor(ctx, "the phone's answer", adbPatience, func() (bool, error) {
+				if adbReady(ctx, serial) {
+					return true, nil
+				}
+				if _, ok := d.note(name); !ok {
+					return false, errNotRunning
+				}
+				return false, nil
+			}); waitErr != nil {
+				return "", waitErr
+			}
+			return execOnce()
+		}
+		return out, err
+	}
 	right := func() (bool, error) {
-		out, err := adb(ctx, serial, "shell", "date", "+%s")
+		out, err := runADB("shell", "date", "+%s")
 		if err != nil {
 			return false, err
 		}
@@ -332,8 +450,8 @@ func (d *emulatorDevice) setClock(ctx context.Context, name, serial string) erro
 	if ok, err := right(); ok || err != nil {
 		return err
 	}
-	if _, err := adb(ctx, serial, "shell", "su", "0", "date", fmt.Sprintf("@%d", time.Now().Unix())); err != nil {
-		adb(ctx, serial, "shell", "cmd", "network_time_update_service", "force_refresh")
+	if _, err := runADB("shell", "su", "0", "date", fmt.Sprintf("@%d", time.Now().Unix())); err != nil {
+		runADB("shell", "cmd", "network_time_update_service", "force_refresh")
 	}
 	if waitFor(ctx, "setting the clock", clockLimit, right) != nil {
 		d.tell("Warning: the clock of " + name + " is wrong. Logins and times in your app may fail on it.")
@@ -343,7 +461,7 @@ func (d *emulatorDevice) setClock(ctx context.Context, name, serial string) erro
 
 // booted waits until Android has started.
 func (d *emulatorDevice) booted(ctx context.Context, name string, port int, exited <-chan struct{}) error {
-	return waitFor(ctx, "starting Android", bootLimit, func() (bool, error) {
+	err := waitFor(ctx, "starting Android", bootLimit, func() (bool, error) {
 		select {
 		case <-exited:
 			return false, &closedError{"the emulator", emulatorProblem(d.logFile(name)), d.logFile(name)}
@@ -351,7 +469,21 @@ func (d *emulatorDevice) booted(ctx context.Context, name string, port int, exit
 			return adbReady(ctx, emulatorSerial(port)), nil
 		}
 	})
+	var closed *closedError
+	if err != nil && !errors.As(err, &closed) && ctx.Err() == nil {
+		return &bootTimeoutError{err: err, log: d.logFile(name)}
+	}
+	return err
 }
+
+// bootTimeoutError tells that an emulator stayed running without finishing boot.
+type bootTimeoutError struct {
+	err error
+	log string
+}
+
+func (e *bootTimeoutError) Error() string { return e.err.Error() }
+func (e *bootTimeoutError) Unwrap() error { return e.err }
 
 // closedError tells that an emulator or a browser closed while its phone started.
 type closedError struct{ who, problem, log string }
@@ -398,11 +530,29 @@ var emulatorFeatures = []string{"-feature", "-WiFiPacketStream", "-feature", "-B
 // A way is one of the ways to start the emulator. The master and its copies must
 // use the same one.
 type way struct {
+	name   string   // stable name saved on disk and in the master stamp
 	args   []string // which chip draws, and where the memory is kept
 	costs  string   // compared to the first way, for people
 	stock  bool     // leave Google's network services as they are
 	memory int      // at least this much, in MB
 	plain  bool     // like Android Studio does it, with a window and the original's settings
+}
+
+// resolveWay maps a saved strategy name (or legacy positional index) to a way.
+func resolveWay(ways []way, saved string) (int, bool) {
+	saved = strings.TrimSpace(saved)
+	if saved == "" || len(ways) == 0 {
+		return 0, false
+	}
+	for i, w := range ways {
+		if w.name == saved {
+			return i, true
+		}
+	}
+	if idx, err := strconv.Atoi(saved); err == nil && idx >= 0 && idx < len(ways) {
+		return idx, true
+	}
+	return 0, false
 }
 
 // ways lists them, lightest first. Which ones work depends on the version of the
@@ -427,21 +577,21 @@ func (d *emulatorDevice) ways() []way {
 	// Each way gives up one more thing that Phonecrew does differently from
 	// Android Studio. The last one gives up all of them.
 	ways := []way{
-		{args: alone},
-		{args: alone, stock: true, costs: "the emulator's own network services run too"},
-		{args: slices.Concat(alone, []string{"-feature", "-Vulkan"}), stock: true, costs: noVulkan},
-		{args: alone, stock: true, memory: enough, costs: "every Android phone takes about twice the memory, so fewer fit"},
-		{args: []string{"-gpu", processor, "-feature", "-" + sharedMemory}, costs: draws},
-		{args: []string{"-gpu", chip}, stock: true, memory: enough, plain: true, costs: "as Android Studio does it, with a window for every phone and twice the memory, so fewer fit"},
+		{name: "default", args: alone},
+		{name: "stock", args: alone, stock: true, costs: "the emulator's own network services run too"},
+		{name: "no-vulkan", args: slices.Concat(alone, []string{"-feature", "-Vulkan"}), stock: true, costs: noVulkan},
+		{name: "more-memory", args: alone, stock: true, memory: enough, costs: "every Android phone takes about twice the memory, so fewer fit"},
+		{name: "software-gpu", args: []string{"-gpu", processor, "-feature", "-" + sharedMemory}, costs: draws},
+		{name: "plain", args: []string{"-gpu", chip}, stock: true, memory: enough, plain: true, costs: "as Android Studio does it, with a window for every phone and twice the memory, so fewer fit"},
 	}
 	if !d.keeps() {
 		// Copies can share the memory of the saved master, and use more only for
 		// what they change. Google switches that off with the words "stability issues".
 		ways = []way{
-			{args: []string{"-gpu", chip, "-feature", sharedMemory}},
-			{args: []string{"-gpu", processor, "-feature", sharedMemory}, costs: draws},
-			{args: alone, costs: own},
-			{args: []string{"-gpu", processor, "-feature", "-" + sharedMemory}, costs: draws + ", and " + own},
+			{name: "shared", args: []string{"-gpu", chip, "-feature", sharedMemory}},
+			{name: "shared-software-gpu", args: []string{"-gpu", processor, "-feature", sharedMemory}, costs: draws},
+			{name: "own-memory", args: alone, costs: own},
+			{name: "own-memory-software-gpu", args: []string{"-gpu", processor, "-feature", "-" + sharedMemory}, costs: draws + ", and " + own},
 		}
 	}
 	// The setup may have chosen already.

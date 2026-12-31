@@ -396,15 +396,16 @@ func (s *Server) picture(ctx context.Context, phone string) ([]byte, error) {
 func describeScreen(elements []device.Element) string {
 	var b strings.Builder
 	for _, e := range elements {
-		value := e.Value
-		if e.Secure {
-			value = "" // never pass on a password
+		secure := isSecureElement(e)
+		label, value := e.Label, e.Value
+		if secure {
+			label, value = "", "" // never pass on a password or its label
 		}
-		if e.Label == "" && value == "" && e.ID == "" {
+		if !secure && label == "" && value == "" && e.ID == "" {
 			continue
 		}
 		kind := e.Type[strings.LastIndexAny(e.Type, ".")+1:]
-		fmt.Fprintf(&b, "%s %q", kind, e.Label)
+		fmt.Fprintf(&b, "%s %q", kind, label)
 		if value != "" {
 			fmt.Fprintf(&b, " value %q", value)
 		}

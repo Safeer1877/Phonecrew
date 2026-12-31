@@ -2,23 +2,30 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/coder/websocket"
 	"github.com/mingo023/zoes-device/device"
 )
 
 // needBrowser finds a browser for tests that use a real one.
 func needBrowser(t *testing.T) {
 	t.Helper()
+	if testing.Short() {
+		t.Skip("skipping real-browser test in -short mode")
+	}
 	found := findBrowser()
 	if found == "" {
 		if all, _ := filepath.Glob("/opt/pw-browsers/chromium-*/chrome-linux*/chrome"); len(all) > 0 {
@@ -271,5 +278,287 @@ func TestWhereNoBrowserStarts(t *testing.T) {
 		if why, link := noBrowserHere(program); (why != "") != want || (link != "") != want {
 			t.Errorf("with %q: %q %s", program, why, link)
 		}
+	}
+}
+
+func TestWebSocketWritesUseBoundedTimeout(t *testing.T) {
+	dialStalledWS := func(t *testing.T) (*websocket.Conn, func()) {
+		t.Helper()
+		clientConn, serverConn := net.Pipe()
+		srv := &http.Server{
+			Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				ws, err := websocket.Accept(w, r, nil)
+				if err != nil {
+					return
+				}
+				defer ws.CloseNow()
+				// Never read from ws so client writes over the unbuffered pipe stall.
+				<-r.Context().Done()
+			}),
+		}
+		once := make(chan net.Conn, 1)
+		once <- serverConn
+		done := make(chan struct{})
+		ln := &ownListener{conns: once, done: done}
+		go srv.Serve(ln)
+
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		ws, _, err := websocket.Dial(ctx, "ws://stalled/", &websocket.DialOptions{
+			HTTPClient: &http.Client{
+				Transport: &http.Transport{
+					DialContext: func(context.Context, string, string) (net.Conn, error) {
+						return clientConn, nil
+					},
+				},
+			},
+		})
+		if err != nil {
+			close(done)
+			srv.Close()
+			clientConn.Close()
+			serverConn.Close()
+			t.Fatal(err)
+		}
+		var closeOnce sync.Once
+		cleanup := func() {
+			closeOnce.Do(func() {
+				close(done)
+				ws.CloseNow()
+				clientConn.Close()
+				serverConn.Close()
+				srv.Close()
+			})
+		}
+		return ws, cleanup
+	}
+
+	t.Run("tab.send cancelled ctx", func(t *testing.T) {
+		ws, cleanup := dialStalledWS(t)
+		defer cleanup()
+		tab := &tab{ws: ws, ended: make(chan struct{}), waiting: map[int]chan answer{}}
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		done := make(chan error, 1)
+		go func() {
+			done <- tab.send(ctx, "", "Browser.getVersion", nil, nil)
+		}()
+		select {
+		case err := <-done:
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("tab.send err = %v, want context.Canceled", err)
+			}
+		case <-time.After(300 * time.Millisecond):
+			cleanup()
+			<-done
+			t.Fatal("tab.send blocked on stalled peer despite cancelled context")
+		}
+	})
+
+	t.Run("farSession.tell cancelled ctx", func(t *testing.T) {
+		ws, cleanup := dialStalledWS(t)
+		defer cleanup()
+		s := &farSession{h: &helper{label: "Peer"}, ws: ws, gone: make(chan struct{}), waiting: map[int]chan liveSaid{}}
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		done := make(chan error, 1)
+		go func() {
+			done <- s.tell(ctx, liveAsk{Do: "tap"})
+		}()
+		select {
+		case err := <-done:
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("farSession.tell err = %v, want context.Canceled", err)
+			}
+		case <-time.After(300 * time.Millisecond):
+			cleanup()
+			<-done
+			t.Fatal("farSession.tell blocked on stalled peer despite cancelled context")
+		}
+	})
+
+	t.Run("tab.send stalled live ctx", func(t *testing.T) {
+		ws, cleanup := dialStalledWS(t)
+		defer cleanup()
+		tab := &tab{ws: ws, ended: make(chan struct{}), waiting: map[int]chan answer{}, writeTimeout: 150 * time.Millisecond}
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		began := time.Now()
+		err := tab.send(ctx, "", "Browser.getVersion", nil, nil)
+		if !errors.Is(err, errNotRunning) {
+			t.Fatalf("tab.send err = %v, want errNotRunning", err)
+		}
+		if elapsed := time.Since(began); elapsed > time.Second {
+			t.Fatalf("tab.send took %s, expected bounded write timeout", elapsed)
+		}
+	})
+
+	t.Run("farSession.tell stalled live ctx", func(t *testing.T) {
+		ws, cleanup := dialStalledWS(t)
+		defer cleanup()
+		s := &farSession{h: &helper{label: "Peer"}, ws: ws, gone: make(chan struct{}), waiting: map[int]chan liveSaid{}, writeTimeout: 150 * time.Millisecond}
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		began := time.Now()
+		err := s.tell(ctx, liveAsk{Do: "tap"})
+		if !errors.Is(err, errAway) {
+			t.Fatalf("farSession.tell err = %v, want errAway", err)
+		}
+		if elapsed := time.Since(began); elapsed > time.Second {
+			t.Fatalf("farSession.tell took %s, expected bounded write timeout", elapsed)
+		}
+	})
+}
+
+func TestWebDeviceUpCleansUpOnCancel(t *testing.T) {
+	fakeBrowser := installFakeTool(t, t.TempDir(), "fake-browser")
+	t.Setenv("PHONECREW_BROWSER", fakeBrowser)
+
+	d := newWeb(&Config{dir: t.TempDir(), Fleet: "test"})
+	p := &Phone{Name: "w1", Platform: "web", Engine: "web"}
+	name := d.c.deviceName(p)
+	pidFile := filepath.Join(d.dir(name), "phonecrew.pid")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- d.Up(ctx, p)
+	}()
+
+	var pid int
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if data, err := os.ReadFile(pidFile); err == nil {
+			pid, _ = strconv.Atoi(strings.TrimSpace(string(data)))
+			if pid > 1 {
+				break
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if pid <= 1 {
+		cancel()
+		<-done
+		t.Fatal("phonecrew.pid was not created")
+	}
+	t.Cleanup(func() {
+		endNow(pid)
+		os.Remove(pidFile)
+	})
+
+	cancel()
+	err := <-done
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("webDevice.Up err = %v, want context.Canceled", err)
+	}
+	if _, statErr := os.Stat(pidFile); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("phonecrew.pid still exists after cancel: %v", statErr)
+	}
+	if line := commandLine(pid); line != "" {
+		t.Fatalf("browser process %d still running after cancel: %q", pid, line)
+	}
+}
+
+func TestTypeLoginRefusesNonPasswordFieldWeb(t *testing.T) {
+	needBrowser(t)
+	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = fmt.Fprint(w, `<!doctype html><input id="u" type="text"><input id="p" type="password">`)
+	}))
+	defer site.Close()
+
+	cfg := "\ngroups:\n  - {name: guards, platform: web, count: 1, app: crew, accounts: [{username: g1, password: secretpw}]}\n"
+	d := newDesk(t, cfg)
+	file := filepath.Join(d.c.dir, "fleet.yaml")
+	raw, err := os.ReadFile(file)
+	d.must(err)
+	d.must(os.WriteFile(file, []byte(strings.Replace(string(raw), "backend: "+d.c.Backend, "backend: "+site.URL, 1)), 0o600))
+	d.s.reload()
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+	defer cancel()
+	d.must(d.finish(request{Action: "start", Only: []string{"guards-1"}}))
+	wd := d.s.fleet.devices["web"].(*webDevice)
+	tab, err := wd.tab(ctx, d.s.config().phones[0])
+	d.must(err)
+
+	d.must(tab.run(ctx, "document.getElementById('u').focus()", nil))
+	if err := d.s.live.typeLogin(ctx, "guards-1", "password"); err == nil {
+		t.Error("typeLogin typed password into non-password text field")
+	}
+	var userVal string
+	d.must(tab.run(ctx, "document.getElementById('u').value", &userVal))
+	if userVal != "" {
+		t.Errorf("text field received %q, want empty", userVal)
+	}
+
+	d.must(tab.run(ctx, "document.getElementById('p').focus()", nil))
+	if err := d.s.live.typeLogin(ctx, "guards-1", "password"); err != nil {
+		t.Fatalf("typeLogin refused valid password field: %v", err)
+	}
+	var passVal string
+	d.must(tab.run(ctx, "document.getElementById('p').value", &passVal))
+	if passVal != "secretpw" {
+		t.Errorf("password field received %q, want %q", passVal, "secretpw")
+	}
+}
+
+func TestWebDeviceUpDeniesClipboardAndDownloads(t *testing.T) {
+	needBrowser(t)
+	tmpHome := t.TempDir()
+	t.Setenv("HOME", tmpHome)
+	t.Setenv("USERPROFILE", tmpHome)
+	downloads := filepath.Join(tmpHome, "Downloads")
+	if err := os.MkdirAll(downloads, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/file" {
+			w.Header().Set("Content-Disposition", `attachment; filename="probe-deny.txt"`)
+			w.Header().Set("Content-Type", "application/octet-stream")
+			_, _ = fmt.Fprint(w, "probe-content")
+			return
+		}
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = fmt.Fprint(w, `<!doctype html><a id="dl" href="/file" download="probe-deny.txt">Download</a>`)
+	}))
+	defer site.Close()
+
+	cfg := "\ngroups:\n  - {name: guards, platform: web, count: 1, app: crew}\n"
+	d := newDesk(t, cfg)
+	file := filepath.Join(d.c.dir, "fleet.yaml")
+	raw, err := os.ReadFile(file)
+	d.must(err)
+	d.must(os.WriteFile(file, []byte(strings.Replace(string(raw), "backend: "+d.c.Backend, "backend: "+site.URL, 1)), 0o600))
+	d.s.reload()
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+	defer cancel()
+	d.must(d.finish(request{Action: "start", Only: []string{"guards-1"}}))
+	wd := d.s.fleet.devices["web"].(*webDevice)
+	p := d.s.config().phones[0]
+	tab, err := wd.tab(ctx, p)
+	d.must(err)
+
+	var clipState string
+	tab.mu.Lock()
+	session := tab.session
+	tab.mu.Unlock()
+	d.must(tab.evaluate(ctx, session, fields{
+		"expression":    `(async () => { try { return (await navigator.permissions.query({name: 'clipboard-read'})).state; } catch (e) { return 'error:' + e; } })()`,
+		"returnByValue": true,
+		"awaitPromise":  true,
+	}, &clipState))
+	if clipState == "granted" {
+		t.Errorf("clipboard-read permission is granted on browser phone, want not granted")
+	}
+
+	d.must(tab.run(ctx, `document.getElementById('dl').click()`, nil))
+	time.Sleep(400 * time.Millisecond)
+	for _, root := range []string{downloads, tmpHome, wd.dir(wd.c.deviceName(p))} {
+		_ = filepath.WalkDir(root, func(path string, entry os.DirEntry, walkErr error) error {
+			if walkErr == nil && !entry.IsDir() && strings.Contains(entry.Name(), "probe-deny.txt") {
+				t.Errorf("download was written to %s", path)
+			}
+			return nil
+		})
 	}
 }

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -53,7 +54,7 @@ func (j *job) clash(with *job) error {
 		return fmt.Errorf("%q is still going on: %w", j.Name, errBusy)
 	}
 	for _, p := range with.phones {
-		if slices.Contains(j.phones, p) {
+		if slices.ContainsFunc(j.phones, func(q *Phone) bool { return q.Name == p.Name }) {
 			return fmt.Errorf("%s is busy with %q: %w", p.Name, j.Name, errBusy)
 		}
 	}
@@ -235,6 +236,9 @@ func (s *Server) plan(in request, phones []*Phone) (*job, error) {
 			if err != nil {
 				return nil, err
 			}
+			if err := forbidsServerPort(link, s.port); err != nil {
+				return nil, err
+			}
 			words = append(words, link)
 		}
 		j.Name = map[string]string{"launch": "Opening the app on ", "install": "Installing the app on ", "open": "Opening a link on ", "close": "Closing the app on "}[in.Action] + who
@@ -246,8 +250,10 @@ func (s *Server) plan(in request, phones []*Phone) (*job, error) {
 					is = Step{Do: "link", Text: words[1]}
 				}
 				s.live.fresh(phones, j.Name, is, func(ctx context.Context, phone string) error {
-					if p := s.config().phone(phone); p != nil {
-						return do(ctx, f, []*Phone{p}, words)
+					if c := s.config(); c != nil {
+						if p := c.phone(phone); p != nil {
+							return do(ctx, f, []*Phone{p}, words)
+						}
 					}
 					return errNotRunning
 				})
@@ -284,6 +290,7 @@ func (s *Server) stopRemoved(ctx context.Context, f *Fleet, erase bool) error {
 	if err != nil {
 		return err
 	}
+	s.live.forget(phones)
 	return f.Down(ctx, phones, erase)
 }
 
@@ -323,7 +330,9 @@ func (s *Server) play(ctx context.Context, f *Fleet, j *job, in request, name st
 	err = errors.Join(err, s.runs.end(f.rec, err))
 	if in.Stop && len(woken) > 0 {
 		s.live.forget(woken)
-		err = errors.Join(err, f.Down(context.WithoutCancel(ctx), woken, false))
+		downCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cmp.Or(s.stopWokenLimit, 30*time.Second))
+		defer cancel()
+		err = errors.Join(err, f.Down(downCtx, woken, false))
 	}
 	return err
 }

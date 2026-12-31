@@ -193,6 +193,7 @@ func spotText(x, y float64) string {
 // steps plays a script made with the builder.
 func (h *tester) steps(ctx context.Context, steps []Step) error {
 	env := flowEnv(h.p)
+	delete(env, "PASSWORD")
 	for _, s := range steps {
 		s.Text = varRE.ReplaceAllStringFunc(s.Text, func(m string) string {
 			if v, ok := env[m[2:len(m)-1]]; ok {
@@ -282,6 +283,11 @@ func (h *tester) step(ctx context.Context, s Step, spot func(x, y float64)) erro
 				return fmt.Errorf("this phone has no %s in the setup", s.Do)
 			}
 		}
+		if s.Do == "password" {
+			if err := verifyPasswordField(ctx, h.sess, h.p.Platform); err != nil {
+				return err
+			}
+		}
 		return h.sess.Type(ctx, text)
 	case "see":
 		found, err := h.wait(ctx, waitLong, shows)
@@ -333,7 +339,16 @@ func (h *tester) step(ctx context.Context, s Step, spot func(x, y float64)) erro
 	case "hide-keys", "photo": // no keyboard covers a browser phone, and every step has its picture
 		return nil
 	case "link":
-		return h.f.device(h.p).OpenURL(ctx, h.p, h.f.c.own(h.p, s.Text))
+		target := h.f.c.own(h.p, s.Text)
+		if err := forbidsServerPort(target, h.f.serverPort); err != nil {
+			return err
+		}
+		if h.p.Engine == "web" {
+			if err := webLinkAllowed(target); err != nil {
+				return err
+			}
+		}
+		return h.f.device(h.p).OpenURL(ctx, h.p, target)
 	}
 	return fmt.Errorf("unknown action %q", s.Do)
 }

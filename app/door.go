@@ -179,7 +179,8 @@ func (d *door) open() error {
 	d.why = ""
 	ctx, cancel := context.WithCancel(d.s.base)
 	srv := &http.Server{Handler: d.handler(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute, MaxHeaderBytes: 64 << 10,
-		ErrorLog: log.New(io.Discard, "", 0), // strangers' broken handshakes are no news
+		ErrorLog:    log.New(io.Discard, "", 0), // strangers' broken handshakes are no news
+		BaseContext: func(net.Listener) context.Context { return ctx },
 		ConnContext: func(ctx context.Context, c net.Conn) context.Context {
 			return context.WithValue(ctx, lineKey{}, c.(*tls.Conn).NetConn())
 		}}
@@ -506,6 +507,10 @@ func (d *door) handler() http.Handler {
 		d.remove(id) // which hangs up, so after the answer
 	}))
 	mux.HandleFunc("POST /link/take", guests(func(w http.ResponseWriter, _ *http.Request, id string) {
+		if !d.isFor(id, forControl) {
+			http.Error(w, "it was not allowed to do that", http.StatusForbidden)
+			return
+		}
 		d.take(id)
 		reply(w, nil, nil)
 	}))
@@ -711,6 +716,9 @@ type road struct {
 	addr netip.Addr
 }
 
+// hostName is this computer's name in the home network. Tests change it.
+var hostName = os.Hostname
+
 // roadsHere lists them, the most likely one first. Tests change it.
 var roadsHere = func() []road {
 	var roads []road
@@ -784,7 +792,7 @@ func (d *door) addresses() []string {
 	for _, w := range d.roads() {
 		out = append(out, net.JoinHostPort(w.addr.String(), port))
 	}
-	if name, err := os.Hostname(); err == nil {
+	if name, err := hostName(); err == nil {
 		out = append(out, net.JoinHostPort(strings.TrimSuffix(name, ".local")+".local", port))
 	}
 	return out

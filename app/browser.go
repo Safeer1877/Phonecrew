@@ -44,6 +44,17 @@ type tab struct {
 
 	login *url.Userinfo   // for the proxy, if it asks for one
 	asked map[string]bool // the requests for which it did already
+
+	writeTimeout time.Duration
+}
+
+const defaultWSWriteLimit = 10 * time.Second
+
+func (t *tab) writeLimit() time.Duration {
+	if t.writeTimeout > 0 {
+		return t.writeTimeout
+	}
+	return defaultWSWriteLimit
 }
 
 type answer struct {
@@ -163,8 +174,13 @@ func (t *tab) send(ctx context.Context, session, method string, params fields, o
 	if err != nil {
 		return err
 	}
-	// A write that is given up closes the whole connection, so it gets its own time.
-	if err := t.ws.Write(context.WithoutCancel(ctx), websocket.MessageText, data); err != nil {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	// A write that is given up closes the whole connection, so it gets its own bounded time.
+	wctx, wcancel := context.WithTimeout(context.WithoutCancel(ctx), t.writeLimit())
+	defer wcancel()
+	if err := t.ws.Write(wctx, websocket.MessageText, data); err != nil {
 		return errNotRunning
 	}
 	select {
@@ -438,6 +454,9 @@ func (t *tab) watch(ctx context.Context, level int) (pictures <-chan []byte, loo
 }
 
 func (t *tab) open(ctx context.Context, link string) error {
+	if err := webLinkAllowed(link); err != nil {
+		return err
+	}
 	var r struct{ ErrorText string }
 	if err := t.page(ctx, "Page.navigate", fields{"url": link}, &r); err != nil {
 		return err
@@ -750,6 +769,74 @@ const webTyping = `(() => {
 	while (e?.shadowRoot?.activeElement) e = e.shadowRoot.activeElement;
 	return !!e && (e.isContentEditable || /^(INPUT|TEXTAREA|IFRAME)$/.test(e.tagName));
 })()`
+
+// webPasswordFocused reports whether the currently focused element is an editable password input.
+const webPasswordFocused = `(() => {
+	let e = document.activeElement;
+	while (e) {
+		if (e.shadowRoot?.activeElement) { e = e.shadowRoot.activeElement; continue; }
+		if (e.tagName === 'IFRAME') {
+			try {
+				const inner = e.contentDocument?.activeElement;
+				if (!inner) return 'no';
+				e = inner;
+				continue;
+			} catch {
+				return 'cross-frame';
+			}
+		}
+		break;
+	}
+	return e && e.tagName === 'INPUT' && e.type === 'password' && !e.disabled && !e.readOnly ? 'yes' : 'no';
+})()`
+
+func (w *webSession) passwordFieldFocused(ctx context.Context) error {
+	until := time.Now().Add(400 * time.Millisecond)
+	for {
+		var status string
+		if err := w.run(ctx, webPasswordFocused, &status); err == nil {
+			if status == "yes" {
+				return nil
+			}
+			if status == "cross-frame" && w.framedPasswordFocused(ctx) {
+				return nil
+			}
+		}
+		if time.Now().After(until) {
+			return errors.New("refused to type password: the selected field is not a password field")
+		}
+		if err := pause(ctx, 50*time.Millisecond); err != nil {
+			return err
+		}
+	}
+}
+
+func (w *webSession) framedPasswordFocused(ctx context.Context) bool {
+	type frame struct {
+		Frame       struct{ ID string }
+		ChildFrames []frame
+	}
+	var tree struct{ FrameTree frame }
+	if w.page(ctx, "Page.getFrameTree", nil, &tree) != nil {
+		return false
+	}
+	todo := tree.FrameTree.ChildFrames
+	w.mu.Lock()
+	session := w.session
+	w.mu.Unlock()
+	for i := 0; i < len(todo) && i < 12; i++ {
+		todo = append(todo, todo[i].ChildFrames...)
+		var world struct{ ExecutionContextID int }
+		if w.page(ctx, "Page.createIsolatedWorld", fields{"frameId": todo[i].Frame.ID, "worldName": "phonecrew-frames"}, &world) != nil {
+			continue
+		}
+		var status string
+		if w.evaluate(ctx, session, fields{"expression": webPasswordFocused, "returnByValue": true, "contextId": world.ExecutionContextID}, &status) == nil && status == "yes" {
+			return true
+		}
+	}
+	return false
+}
 
 // Type waits for the field that was just pressed, because a busy Mac takes a
 // moment to get there, and what is typed before that is lost.

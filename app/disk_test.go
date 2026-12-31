@@ -6,8 +6,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
 const twoAndroids = "android: {first_port: 5568%s}\ngroups: [{name: a, platform: android, count: 2, app: crew}]"
@@ -120,14 +124,18 @@ func TestPhonesWithDisksTryOtherWays(t *testing.T) {
 	freeze := func(args string) {
 		r.must(os.WriteFile(filepath.Join(r.state, "freezes"), []byte(args), 0o600))
 	}
+	gpuChip := "auto"
+	if runtime.GOOS == "darwin" {
+		gpuChip = "host"
+	}
 	r.must(r.Up(ctx, r.c.phones[:1], false))
 	r.must(r.Down(ctx, r.c.phones, false))
-	freeze("-gpu auto") // for example after an update of the emulator
+	freeze("-gpu " + gpuChip) // for example after an update of the emulator
 	r.must(r.Up(ctx, r.c.phones[:1], false))
 	r.must(r.Down(ctx, r.c.phones, false))
-	before := r.count("-gpu auto")
+	before := r.count("-gpu " + gpuChip)
 	r.must(r.Up(ctx, r.c.phones[:1], false))
-	if r.count("-gpu auto") != before {
+	if r.count("-gpu "+gpuChip) != before {
 		t.Error("the phone did not remember which way works")
 	}
 	r.must(r.Down(ctx, r.c.phones, false))
@@ -212,4 +220,406 @@ func TestDiskImagesMove(t *testing.T) {
 	if err := settleImage(filepath.Join(copied, "userdata-qemu.img")); err != nil {
 		t.Errorf("a plain file: %v", err)
 	}
+}
+
+func TestSetClockTimeoutAndRetry(t *testing.T) {
+	setupFakeADB := func(t *testing.T, mode string) (*emulatorDevice, string) {
+		t.Helper()
+		t.Setenv("PATH", fakeBinDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+		t.Setenv("PHONECREW_FAKE_ADB_MODE", mode)
+		dir := t.TempDir()
+		d := newEmulator(&Config{dir: dir, Fleet: "test"}, func(string) {})
+		name := "phonecrew.test.p1"
+		if err := os.MkdirAll(d.runDir(), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		// Keep a dummy process alive whose argv contains -port 5554 so d.note succeeds.
+		cmd := exec.Command(fakeBinExe, "-port", "5554")
+		cmd.Env = append(os.Environ(), "PHONECREW_FAKE_SLEEP=1")
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			cmd.Process.Kill()
+			cmd.Wait()
+		})
+		if err := d.write(name, note{pid: cmd.Process.Pid, port: 5554, status: noteReady}); err != nil {
+			t.Fatal(err)
+		}
+		return d, name
+	}
+
+	t.Run("retries on adbLostRE", func(t *testing.T) {
+		countFile := filepath.Join(t.TempDir(), "adb.count")
+		t.Setenv("PHONECREW_FAKE_ADB_COUNT", countFile)
+		d, name := setupFakeADB(t, "retry-date")
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		if err := d.setClock(ctx, name, "emulator-5554"); err != nil {
+			t.Fatalf("setClock failed instead of retrying after adbLostRE: %v", err)
+		}
+		raw, err := os.ReadFile(countFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, _ := strconv.Atoi(strings.TrimSpace(string(raw)))
+		if got < 2 {
+			t.Fatalf("expected date check retry, got %d attempt(s)", got)
+		}
+	})
+
+	t.Run("per-call timeout", func(t *testing.T) {
+		d, name := setupFakeADB(t, "sleep")
+		d.clockCallTimeout = 200 * time.Millisecond
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		began := time.Now()
+		err := d.setClock(ctx, name, "emulator-5554")
+		if err == nil {
+			t.Fatal("expected timeout error from stalled adb call")
+		}
+		if elapsed := time.Since(began); elapsed > 1500*time.Millisecond {
+			t.Fatalf("setClock took %s, expected per-call timeout around 200ms", elapsed)
+		}
+	})
+}
+
+func TestEmulatorStartupCleansUpOnCancelAndError(t *testing.T) {
+	waitGone := func(t *testing.T, pid int, noteFile string) {
+		t.Helper()
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			_, err := os.Stat(noteFile)
+			if errors.Is(err, os.ErrNotExist) && commandLine(pid) == "" {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		_, err := os.Stat(noteFile)
+		t.Fatalf("orphan left behind: noteErr=%v cmdline=%q pid=%d", err, commandLine(pid), pid)
+	}
+
+	waitNote := func(t *testing.T, d *emulatorDevice, name string) note {
+		t.Helper()
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			if n, ok := d.note(name); ok {
+				return n
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatalf("note file for %s did not appear", name)
+		return note{}
+	}
+
+	setupDisk := func(t *testing.T, ownIDs, fresh bool) (*emulatorDevice, *Phone, string) {
+		t.Helper()
+		r, d := androids(t, "")
+		d.c.Android.OwnIDs = ownIDs
+		d.c.Android.Fresh = fresh
+		p := r.c.phones[0]
+		name := d.c.deviceName(p)
+		kDir := filepath.Join(d.avdHome(), name+".avd")
+		if err := os.MkdirAll(kDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(d.iniFile(name), []byte("path="+kDir+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(kDir, "config.ini"), []byte("AvdId="+name+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(kDir, startedFile), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		// Build a real fake master using fakeBinDir so openCopy skips making one.
+		r.must(d.master(context.Background(), p.Slot, func(way) error { return nil }))
+		t.Cleanup(func() {
+			if n, ok := d.note(name); ok {
+				endNow(n.pid)
+				os.Remove(d.noteFile(name))
+			}
+		})
+		return d, p, name
+	}
+
+	t.Run("openCopy cancelled during booted", func(t *testing.T) {
+		d, p, name := setupDisk(t, false, false)
+		t.Setenv("PHONECREW_FAKE_EMU_MODE", "sleep")
+		t.Setenv("PHONECREW_FAKE_ADB_MODE", "fail")
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		var err error
+		go func() {
+			defer close(done)
+			_, err = d.openCopy(ctx, p)
+		}()
+		defer func() {
+			cancel()
+			<-done
+		}()
+		n := waitNote(t, d, name)
+		cancel()
+		<-done
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("openCopy err = %v, want context.Canceled", err)
+		}
+		waitGone(t, n.pid, d.noteFile(name))
+	})
+
+	t.Run("openOwn cancelled during booted keeps existing disk", func(t *testing.T) {
+		d, p, name := setupDisk(t, false, false)
+		t.Setenv("PHONECREW_FAKE_EMU_MODE", "sleep")
+		t.Setenv("PHONECREW_FAKE_ADB_MODE", "fail")
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		var err error
+		go func() {
+			defer close(done)
+			_, err = d.openOwn(ctx, p)
+		}()
+		defer func() {
+			cancel()
+			<-done
+		}()
+		n := waitNote(t, d, name)
+		cancel()
+		<-done
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("openOwn err = %v, want context.Canceled", err)
+		}
+		waitGone(t, n.pid, d.noteFile(name))
+		if _, ok, err := d.disk(name); err != nil || !ok {
+			t.Fatalf("existing disk should be preserved on cancel: ok=%v err=%v", ok, err)
+		}
+	})
+
+	t.Run("openCopy fails in first when ownID fails", func(t *testing.T) {
+		d, p, name := setupDisk(t, true, false)
+		t.Setenv("PHONECREW_FAKE_EMU_MODE", "sleep")
+		t.Setenv("PHONECREW_FAKE_ADB_MODE", "root-fail")
+		_, err := d.openCopy(context.Background(), p)
+		if err == nil {
+			t.Fatal("expected openCopy to fail when ownID fails")
+		}
+		if n, ok := d.note(name); ok {
+			t.Fatalf("note still present after openCopy failure: %+v", n)
+		}
+	})
+
+	t.Run("Up fails in setClock after openCopy starts", func(t *testing.T) {
+		d, p, name := setupDisk(t, false, true)
+		t.Setenv("PHONECREW_FAKE_EMU_MODE", "sleep")
+		t.Setenv("PHONECREW_FAKE_ADB_MODE", "date-fail")
+		err := d.Up(context.Background(), p)
+		if err == nil {
+			t.Fatal("expected Up to fail when setClock fails")
+		}
+		if n, ok := d.note(name); ok {
+			t.Fatalf("note still present after Up post-start failure: %+v", n)
+		}
+	})
+}
+
+func TestEmulatorUpSerializedAndWakeExclusive(t *testing.T) {
+	t.Run("Up serialized per phone", func(t *testing.T) {
+		r, d := androids(t, "")
+		d.c.Android.Fresh = true
+		p := r.c.phones[0]
+		name := d.c.deviceName(p)
+		r.must(d.master(context.Background(), p.Slot, func(way) error { return nil }))
+
+		startsLog := filepath.Join(t.TempDir(), "starts.log")
+		t.Setenv("PHONECREW_FAKE_EMU_MODE", "sleep")
+		t.Setenv("PHONECREW_FAKE_EMU_LOG", startsLog)
+		t.Setenv("PHONECREW_FAKE_ADB_MODE", "slow-boot")
+		t.Cleanup(func() {
+			if n, ok := d.note(name); ok {
+				endNow(n.pid)
+				os.Remove(d.noteFile(name))
+			}
+		})
+
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		var wg sync.WaitGroup
+		errs := make([]error, 2)
+		for i := range 2 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				errs[i] = d.Up(ctx, p)
+			}()
+		}
+		wg.Wait()
+		if errs[0] != nil || errs[1] != nil {
+			t.Fatalf("concurrent Up errors: %v", errs)
+		}
+		data, err := os.ReadFile(startsLog)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if lines := strings.Count(string(data), "start\n"); lines != 1 {
+			t.Fatalf("emulator started %d times for concurrent Up on same phone, want 1", lines)
+		}
+	})
+
+	t.Run("wake exclusive across concurrent Use", func(t *testing.T) {
+		r, d := androids(t, "")
+		p := r.c.phones[0]
+		name := d.c.deviceName(p)
+		if err := os.MkdirAll(d.runDir(), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command(fakeBinExe, "-port", "5568")
+		cmd.Env = append(os.Environ(), "PHONECREW_FAKE_SLEEP=1")
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			cmd.Process.Kill()
+			cmd.Wait()
+			os.Remove(d.noteFile(name))
+		})
+		if err := d.write(name, note{pid: cmd.Process.Pid, port: 5568, status: noteAsleep}); err != nil {
+			t.Fatal(err)
+		}
+
+		resumeLog := filepath.Join(t.TempDir(), "resume.log")
+		t.Setenv("PHONECREW_FAKE_ADB_MODE", "slow-resume")
+		t.Setenv("PHONECREW_FAKE_ADB_LOG", resumeLog)
+
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		var wg sync.WaitGroup
+		errs := make([]error, 5)
+		for i := range 5 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				done, err := d.Use(ctx, p)
+				if done != nil {
+					done()
+				}
+				errs[i] = err
+			}()
+		}
+		wg.Wait()
+		for i, err := range errs {
+			if err != nil {
+				t.Fatalf("Use[%d] err = %v", i, err)
+			}
+		}
+		data, err := os.ReadFile(resumeLog)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if lines := strings.Count(string(data), "resume\n"); lines != 1 {
+			t.Fatalf("avd resume called %d times across 5 concurrent Use calls, want 1", lines)
+		}
+	})
+}
+
+func TestAndroidLadderBootTimeoutAndPlainRestore(t *testing.T) {
+	origBoot, origClose := bootLimit, closeLimit
+	bootLimit, closeLimit = 200*time.Millisecond, 500*time.Millisecond
+	t.Cleanup(func() { bootLimit, closeLimit = origBoot, origClose })
+
+	gpuChip := "auto"
+	if runtime.GOOS == "darwin" {
+		gpuChip = "host"
+	}
+	ctx := context.Background()
+
+	t.Run("remake advances on boot timeout and persists strategy name", func(t *testing.T) {
+		r, d := androids(t, "")
+		r.must(os.WriteFile(filepath.Join(r.state, "hangs"), []byte("-gpu "+gpuChip+"\n"), 0o600))
+		r.must(r.Up(ctx, r.c.phones[:1], false))
+		if out := r.out.String(); !strings.Contains(out, "timed out while starting") {
+			t.Errorf("expected timeout fallback message in output, got:\n%s", out)
+		}
+		ready, err := os.ReadFile(filepath.Join(d.avdHome(), masterAVD+".avd", "ready"))
+		r.must(err)
+		fields := strings.Fields(string(ready))
+		if len(fields) != 2 || fields[1] != "software-gpu" {
+			t.Fatalf("master ready = %q, want '<stamp> software-gpu'", strings.TrimSpace(string(ready)))
+		}
+		k, ok, err := d.disk(r.c.deviceName(r.c.phones[0]))
+		r.must(err)
+		if !ok {
+			t.Fatal("expected phone disk")
+		}
+		rawWay, err := os.ReadFile(filepath.Join(k.dir, wayFile))
+		r.must(err)
+		if got := strings.TrimSpace(string(rawWay)); got != "software-gpu" {
+			t.Fatalf("wayFile = %q, want %q", got, "software-gpu")
+		}
+	})
+
+	t.Run("startOwn advances on boot timeout and uses originalConfig on plain", func(t *testing.T) {
+		r, d := androids(t, "")
+		p := r.c.phones[0]
+		name := d.c.deviceName(p)
+		r.must(r.Up(ctx, r.c.phones[:1], false))
+		r.must(r.Down(ctx, r.c.phones[:1], false))
+
+		r.must(os.WriteFile(filepath.Join(r.state, "hangs"), []byte("-no-window\n"), 0o600))
+		r.must(r.Up(ctx, r.c.phones[:1], false))
+		k, ok, err := d.disk(name)
+		r.must(err)
+		if !ok {
+			t.Fatal("expected phone disk")
+		}
+		rawWay, err := os.ReadFile(filepath.Join(k.dir, wayFile))
+		r.must(err)
+		if got := strings.TrimSpace(string(rawWay)); got != "plain" {
+			t.Fatalf("wayFile = %q, want %q", got, "plain")
+		}
+		cfg, err := os.ReadFile(filepath.Join(k.dir, "config.ini"))
+		r.must(err)
+		if strings.Contains(string(cfg), "hw.lcd.vsync=30") {
+			t.Errorf("plain config kept light hw.lcd.vsync=30:\n%s", cfg)
+		}
+		if !strings.Contains(string(cfg), "AvdId="+name+"\n") || !strings.Contains(string(cfg), "hw.ramSize=4096\n") {
+			t.Errorf("plain config missing originalConfigFor values:\n%s", cfg)
+		}
+
+		// Leaving plain restores the saved light config.ini.
+		r.must(r.Down(ctx, r.c.phones[:1], false))
+		lightCfg := "AvdId=" + name + "\nhw.lcd.vsync=30\nhw.cpu.ncore=2\nhw.ramSize=1152\n"
+		r.must(os.WriteFile(filepath.Join(k.dir, "config.ini"), []byte(lightCfg), 0o644))
+		r.must(os.WriteFile(filepath.Join(r.state, "hangs"), []byte("-memory 2560\n"), 0o600))
+		r.must(r.Up(ctx, r.c.phones[:1], false))
+		restored, err := os.ReadFile(filepath.Join(k.dir, "config.ini"))
+		r.must(err)
+		if !strings.Contains(string(restored), "hw.lcd.vsync=30\n") {
+			t.Errorf("config.ini was not restored after falling back from plain:\n%s", restored)
+		}
+	})
+
+	t.Run("wayFile keeps backwards compatibility with legacy integer index", func(t *testing.T) {
+		r, d := androids(t, "")
+		p := r.c.phones[0]
+		name := d.c.deviceName(p)
+		r.must(r.Up(ctx, r.c.phones[:1], false))
+		r.must(r.Down(ctx, r.c.phones[:1], false))
+
+		k, ok, err := d.disk(name)
+		r.must(err)
+		if !ok {
+			t.Fatal("expected phone disk")
+		}
+		r.must(os.WriteFile(filepath.Join(k.dir, wayFile), []byte("4"), 0o644))
+		r.must(os.WriteFile(filepath.Join(r.state, "hangs"), []byte("-gpu "+gpuChip+"\n"), 0o600))
+		before := r.count("-gpu " + gpuChip)
+		r.must(r.Up(ctx, r.c.phones[:1], false))
+		if r.count("-gpu "+gpuChip) != before {
+			t.Errorf("legacy index 4 did not start at software-gpu:\n%s", r.calls())
+		}
+		rawWay, err := os.ReadFile(filepath.Join(k.dir, wayFile))
+		r.must(err)
+		if got := strings.TrimSpace(string(rawWay)); got != "software-gpu" {
+			t.Fatalf("wayFile after boot = %q, want %q", got, "software-gpu")
+		}
+	})
 }

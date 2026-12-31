@@ -358,9 +358,15 @@ func (b *bonds) keepUp(ctx context.Context, one *bond) {
 	b.mu.Lock()
 	id, reason := one.ID, one.For
 	b.mu.Unlock()
+	var atMu sync.Mutex
 	var at string
+	getAt := func() string {
+		atMu.Lock()
+		defer atMu.Unlock()
+		return at
+	}
 	t := &http.Transport{MaxIdleConnsPerHost: 1, DialTLSContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-		return dialFar(ctx, b.me.pinned(id), at)
+		return dialFar(ctx, b.me.pinned(id), getAt())
 	}}
 	defer t.CloseIdleConnections()
 	offering, stopOffer := false, func() {}
@@ -377,7 +383,9 @@ func (b *bonds) keepUp(ctx context.Context, one *bond) {
 		var took time.Duration
 		var err error
 		err = search(places, func(place string) (err error) {
+			atMu.Lock()
 			at = place
+			atMu.Unlock()
 			if w, waiting, took, err = sayHello(ctx, t); err != nil {
 				t.CloseIdleConnections()
 			}
@@ -403,14 +411,14 @@ func (b *bonds) keepUp(ctx context.Context, one *bond) {
 			b.s.news.happened()
 			return
 		}
-		moved, news := b.heard(one, at, w, waiting, took, err)
+		moved, news := b.heard(one, getAt(), w, waiting, took, err)
 		if offering && (err != nil || moved) {
 			stopOffer()
 			offering = false
 		}
 		if err == nil && !waiting && reason == forLending && !offering {
 			offering = true
-			there := at
+			there := getAt()
 			stopOffer = b.s.lent.offer(ctx, func(ctx context.Context) (net.Conn, error) {
 				conn, err := dialFar(ctx, b.me.pinned(id), there)
 				if err != nil {

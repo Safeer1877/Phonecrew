@@ -367,7 +367,11 @@ func (l *Live) tabOf(ctx context.Context, phone string) *tab {
 }
 
 func (l *Live) isWeb(phone string) bool {
-	p := l.s.config().phone(phone)
+	c := l.s.config()
+	if c == nil {
+		return false
+	}
+	p := c.phone(phone)
 	return p != nil && p.Platform == string(web_)
 }
 

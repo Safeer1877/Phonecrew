@@ -154,7 +154,10 @@ func (d *webDevice) Up(ctx context.Context, p *Phone) error {
 	os.Remove(filepath.Join(dir, "DevToolsActivePort"))
 	args := []string{"--headless=new", "--remote-debugging-port=0", "--user-data-dir=" + dir, "--no-first-run", "--no-default-browser-check",
 		"--disable-extensions", "--disable-sync", "--disable-background-networking", "--disable-component-update", "--disable-default-apps", "--disable-site-isolation-trials", "--disable-features=IsolateOrigins,site-per-process,Translate,MediaRouter,OptimizationHints,OptimizationGuideModelDownloading,CertificateTransparencyComponentUpdater,InterestFeedContentSuggestions", "--disable-domain-reliability", "--disable-client-side-phishing-detection", "--metrics-recording-only", "--no-pings",
-		"--password-store=basic", "--use-mock-keychain", "--mute-audio", "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding", "--disable-background-timer-throttling", "--hide-scrollbars", "--hide-crash-restore-bubble", fmt.Sprintf("--window-size=%d,%d", webWidth, webHeight)}
+		"--password-store=basic", "--use-mock-keychain", "--mute-audio", "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding", "--disable-background-timer-throttling", "--hide-scrollbars", "--hide-crash-restore-bubble",
+		// The same as keepSessions, for browsers that reset a changed startup
+		// setting: Chrome on Windows and macOS guards it.
+		"--restore-last-session", fmt.Sprintf("--window-size=%d,%d", webWidth, webHeight)}
 	// The browser's own sharpness has to be that of the phone. Otherwise a picture
 	// that is taken while a page loads can leave it with the wrong one, and from
 	// then on every tap lands at half its place.
@@ -194,11 +197,25 @@ func (d *webDevice) Up(ctx context.Context, p *Phone) error {
 		cmd.Wait()
 		close(gone)
 	}()
-	if err := os.WriteFile(filepath.Join(dir, "phonecrew.pid"), []byte(strconv.Itoa(cmd.Process.Pid)), 0o600); err != nil {
-		cmd.Process.Kill()
+	var t *tab
+	ok := false
+	pidFile := filepath.Join(dir, "phonecrew.pid")
+	defer func() {
+		if !ok {
+			_ = endNow(cmd.Process.Pid)
+			select {
+			case <-gone:
+			case <-time.After(2 * time.Second):
+			}
+			if t != nil {
+				closeTab(dir)
+			}
+			_ = os.Remove(pidFile)
+		}
+	}()
+	if err := os.WriteFile(pidFile, []byte(strconv.Itoa(cmd.Process.Pid)), 0o600); err != nil {
 		return err
 	}
-	var t *tab
 	err = waitFor(ctx, "starting the browser", 40*time.Second, func() (bool, error) {
 		select {
 		case <-gone:
@@ -212,7 +229,8 @@ func (d *webDevice) Up(ctx context.Context, p *Phone) error {
 		return err
 	}
 	// What a tester would say yes to on a real phone.
-	t.browser(ctx, "Browser.grantPermissions", fields{"permissions": []string{"geolocation", "notifications", "clipboardReadWrite"}}, nil)
+	t.browser(ctx, "Browser.grantPermissions", fields{"permissions": []string{"geolocation", "notifications"}}, nil)
+	t.browser(ctx, "Browser.setDownloadBehavior", fields{"behavior": "deny"}, nil)
 	if err := t.single(ctx); err != nil {
 		return err
 	}
@@ -221,7 +239,11 @@ func (d *webDevice) Up(ctx context.Context, p *Phone) error {
 			return err
 		}
 	}
-	return t.single(ctx) // a page of last time may have come late
+	if err := t.single(ctx); err != nil { // a page of last time may have come late
+		return err
+	}
+	ok = true
+	return nil
 }
 
 const (
@@ -320,11 +342,15 @@ func (d *webHand) Stop(ctx context.Context, p *Phone) error {
 }
 
 func (d *webHand) OpenURL(ctx context.Context, p *Phone, link string) error {
+	target := d.c.own(p, link)
+	if err := webLinkAllowed(target); err != nil {
+		return err
+	}
 	t, err := d.open(ctx, p)
 	if err != nil {
 		return err
 	}
-	return t.open(ctx, d.c.own(p, link))
+	return t.open(ctx, target)
 }
 
 // Forget signs the phone out of everything.

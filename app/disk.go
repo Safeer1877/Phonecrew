@@ -27,8 +27,8 @@ import (
 // its disk stays where it is.
 type disk struct {
 	dir string
-	way int  // the way to start it that worked last (see ways)
-	new bool // it never got as far as being used
+	way string // the way to start it that worked last (see ways)
+	new bool   // it never got as far as being used
 }
 
 const (
@@ -63,7 +63,7 @@ func (d *emulatorDevice) disk(name string) (k disk, ok bool, err error) {
 		return disk{}, false, fmt.Errorf("the phone's disk is damaged or gone, delete this phone to begin with a new one: %w", err)
 	}
 	way, _ := os.ReadFile(filepath.Join(k.dir, wayFile))
-	k.way, _ = strconv.Atoi(strings.TrimSpace(string(way)))
+	k.way = strings.TrimSpace(string(way))
 	_, err = os.Stat(filepath.Join(k.dir, startedFile))
 	k.new = errors.Is(err, fs.ErrNotExist)
 	return k, true, nil
@@ -72,7 +72,7 @@ func (d *emulatorDevice) disk(name string) (k disk, ok bool, err error) {
 // newDisk copies the master for one phone. The master must be off and stay off
 // meanwhile. The .ini file comes last, so a copy that was interrupted never
 // counts as a disk.
-func (d *emulatorDevice) newDisk(ctx context.Context, name string, way int) error {
+func (d *emulatorDevice) newDisk(ctx context.Context, name, wayName string) error {
 	master := filepath.Join(d.avdHome(), masterAVD+".avd")
 	dir := filepath.Join(d.avdHome(), name+"-"+strconv.FormatInt(time.Now().UnixNano(), 36)+".avd")
 	err := copyFolder(ctx, master, dir)
@@ -82,7 +82,7 @@ func (d *emulatorDevice) newDisk(ctx context.Context, name string, way int) erro
 		}
 	}
 	if err == nil {
-		err = os.WriteFile(filepath.Join(dir, wayFile), []byte(strconv.Itoa(way)), 0o644)
+		err = os.WriteFile(filepath.Join(dir, wayFile), []byte(wayName), 0o644)
 	}
 	if err == nil {
 		err = d.writeINI(name, dir)
@@ -195,7 +195,7 @@ func (d *emulatorDevice) openOwn(ctx context.Context, p *Phone) (note, error) {
 	name := d.c.deviceName(p)
 	k, ok, err := d.disk(name)
 	if err == nil && !ok {
-		if err = d.master(ctx, p.Slot, func(way int) error { return d.newDisk(ctx, name, way) }); err == nil {
+		if err = d.master(ctx, p.Slot, func(w way) error { return d.newDisk(ctx, name, w.name) }); err == nil {
 			k, _, err = d.disk(name)
 		}
 	}
@@ -205,53 +205,93 @@ func (d *emulatorDevice) openOwn(ctx context.Context, p *Phone) (note, error) {
 	if err != nil {
 		return note{}, err
 	}
-	n, way, err := d.startOwn(ctx, name, p.Slot, k)
+	n, wayName, err := d.startOwn(ctx, name, p.Slot, k)
 	if err != nil {
 		if k.new && ctx.Err() == nil { // nothing is on it yet, and the copy may be what is wrong
-			err = errors.Join(err, d.stop(ctx, name), d.eraseDisk(name))
+			cleanCtx, cancel := context.WithTimeout(context.Background(), closeLimit)
+			err = errors.Join(err, d.stop(cleanCtx, name), d.eraseDisk(name))
+			cancel()
 		}
 		return note{}, err
 	}
-	if way != k.way {
-		if err := os.WriteFile(filepath.Join(k.dir, wayFile), []byte(strconv.Itoa(way)), 0o644); err != nil {
+	if wayName != k.way {
+		if err := os.WriteFile(filepath.Join(k.dir, wayFile), []byte(wayName), 0o644); err != nil {
+			d.abortStart(name, n, nil)
 			return note{}, err
 		}
 	}
 	if k.new {
 		if err := d.first(ctx, name, n); err != nil {
+			d.abortStart(name, n, nil)
+			if ctx.Err() == nil {
+				err = errors.Join(err, d.eraseDisk(name))
+			}
 			return note{}, err
 		}
-		return n, os.WriteFile(filepath.Join(k.dir, startedFile), nil, 0o644)
+		if err := os.WriteFile(filepath.Join(k.dir, startedFile), nil, 0o644); err != nil {
+			d.abortStart(name, n, nil)
+			return note{}, err
+		}
 	}
 	return n, nil
 }
 
 // startOwn tries the way that worked last first. Another one may be needed after
 // an update of the emulator or of the system.
-func (d *emulatorDevice) startOwn(ctx context.Context, name string, slot int, k disk) (n note, way int, err error) {
+func (d *emulatorDevice) startOwn(ctx context.Context, name string, slot int, k disk) (n note, wayName string, err error) {
 	ways := d.ways()
+	start, _ := resolveWay(ways, k.way)
+	configPath := filepath.Join(k.dir, "config.ini")
+	savedConfig, _ := os.ReadFile(configPath)
+	wrotePlain := false
+	restoreConfig := func() {
+		if wrotePlain && len(savedConfig) > 0 {
+			_ = writeFile(configPath, savedConfig, 0o644)
+			wrotePlain = false
+		}
+	}
 	var first error
 	for i := range ways {
-		way = (k.way + i) % len(ways)
+		w := ways[(start+i)%len(ways)]
+		if w.plain {
+			if source, sErr := sourceAVD(d.c.Android.AVD); sErr == nil {
+				if plain, pErr := originalConfigFor(source, name); pErr == nil {
+					if wErr := writeFile(configPath, []byte(plain), 0o644); wErr == nil {
+						wrotePlain = true
+					}
+				}
+			}
+		} else if wrotePlain && len(savedConfig) > 0 {
+			restoreConfig()
+		}
 		var exited <-chan struct{}
-		if n, exited, err = d.start(name, name, slot, ways[way], cold...); err != nil {
-			return note{}, 0, err
+		if n, exited, err = d.start(name, name, slot, w, cold...); err != nil {
+			restoreConfig()
+			return note{}, "", err
 		}
 		if err = d.booted(ctx, name, n.port, exited); err == nil {
-			return n, way, nil
+			return n, w.name, nil
 		}
 		var closed *closedError
-		if !errors.As(err, &closed) {
-			return note{}, 0, err
+		var timedOut *bootTimeoutError
+		if (!errors.As(err, &closed) && !errors.As(err, &timedOut)) || ctx.Err() != nil {
+			restoreConfig()
+			d.abortStart(name, n, exited)
+			return note{}, "", err
 		}
 		if first == nil {
 			first = err
 		}
-		if err := d.stop(ctx, name); err != nil {
-			return note{}, 0, err
+		if timedOut != nil {
+			d.abortStart(name, n, exited)
+		} else if err := d.stop(ctx, name); err != nil {
+			restoreConfig()
+			d.abortStart(name, n, exited)
+			return note{}, "", err
 		}
 	}
-	return note{}, 0, first
+	restoreConfig()
+	return note{}, "", first
 }
 
 // first does what a new phone needs once.

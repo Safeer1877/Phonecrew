@@ -279,7 +279,18 @@ func (c *crew) poked() {
 // of them when the phone can't tell.
 func (l *Live) look(ctx context.Context, phone string, picture bool) (*view, error) {
 	if l.crewOf(phone) == nil { // the phone in the hand never waits for the others
-		l.looks <- struct{}{}
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		select {
+		case l.looks <- struct{}{}:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		if ctx.Err() != nil {
+			<-l.looks
+			return nil, ctx.Err()
+		}
 		defer func() { <-l.looks }()
 	}
 	ctx, cancel := context.WithTimeout(ctx, 6*time.Second)

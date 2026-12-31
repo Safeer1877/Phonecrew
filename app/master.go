@@ -84,7 +84,7 @@ func batch(ctx context.Context) context.Context {
 
 // master makes sure the master exists and fits the current settings. Then it
 // calls use with the way to start it, and lets nobody change it meanwhile.
-func (d *emulatorDevice) master(ctx context.Context, slot int, use func(way int) error) error {
+func (d *emulatorDevice) master(ctx context.Context, slot int, use func(way) error) error {
 	select {
 	case making <- struct{}{}:
 		defer func() { <-making }()
@@ -102,25 +102,25 @@ func (d *emulatorDevice) master(ctx context.Context, slot int, use func(way int)
 	dir := filepath.Join(d.avdHome(), masterAVD+".avd")
 	ready := filepath.Join(dir, "ready")
 	stamp := fmt.Sprintf("%x", sha256.Sum256(fmt.Appendf(nil, "%d\n%s\n%q", masterVersion, settings, d.c.Android.ExtraArgs)))
-	var madeOf string
-	var works int
+	var madeOf, wayToken string
 	if old, err := os.ReadFile(ready); err == nil {
-		fmt.Sscan(string(old), &madeOf, &works)
+		fmt.Sscan(string(old), &madeOf, &wayToken)
 	}
-	if madeOf == stamp && works < len(d.ways()) {
+	ways := d.ways()
+	if idx, ok := resolveWay(ways, wayToken); madeOf == stamp && ok {
 		if err := d.writeINI(masterAVD, dir); err != nil { // the folder may have been moved
 			return err
 		}
-		return use(works)
+		return use(ways[idx])
 	}
 
 	failed, together := ctx.Value(batchKey{}).(*error)
 	if together && *failed != nil {
 		return *failed
 	}
-	works, err = d.remake(ctx, source, dir, settings, slot)
+	works, err := d.remake(ctx, source, dir, settings, slot)
 	if err == nil {
-		err = os.WriteFile(ready, fmt.Appendf(nil, "%s %d\n", stamp, works), 0o644)
+		err = os.WriteFile(ready, fmt.Appendf(nil, "%s %s\n", stamp, works.name), 0o644)
 	}
 	if err != nil {
 		if together {
@@ -132,19 +132,19 @@ func (d *emulatorDevice) master(ctx context.Context, slot int, use func(way int)
 }
 
 // remake makes the master again, and returns the first way that works.
-func (d *emulatorDevice) remake(ctx context.Context, source, dir, settings string, slot int) (works int, err error) {
+func (d *emulatorDevice) remake(ctx context.Context, source, dir, settings string, slot int) (works way, err error) {
 	names, err := d.Names(ctx)
 	if err != nil {
-		return 0, err
+		return way{}, err
 	}
 	for _, name := range names {
 		n, running := d.note(name)
 		if name == masterAVD { // an attempt that was interrupted
 			if err := d.stop(ctx, name); err != nil {
-				return 0, err
+				return way{}, err
 			}
 		} else if running && copiesMaster(n) {
-			return 0, errors.New("the Android settings changed: switch off all Android phones first, so their master can be made again")
+			return way{}, errors.New("the Android settings changed: switch off all Android phones first, so their master can be made again")
 		}
 	}
 	d.tell("Making the light Android master from " + strings.TrimSuffix(filepath.Base(source), ".avd") + ". This happens once and takes a few minutes.")
@@ -152,29 +152,41 @@ func (d *emulatorDevice) remake(ctx context.Context, source, dir, settings strin
 	var first error
 	advice := "Update the Android Emulator in Settings, at \"What phones need\", then start again"
 	for i, w := range ways {
+		cfg := settings
 		if w.plain {
-			if settings, err = originalConfig(source); err != nil {
-				return 0, err
+			if cfg, err = originalConfig(source); err != nil {
+				return way{}, err
 			}
 		}
-		err := d.make(ctx, dir, settings, slot, w)
+		err := d.make(ctx, dir, cfg, slot, w)
 		if err == nil {
 			if i > 0 {
 				d.tell("This works. The difference: " + w.costs + ".")
 			}
-			return i, nil
+			return w, nil
 		}
 		err = errors.Join(err, d.stop(context.WithoutCancel(ctx), masterAVD))
 		var closed *closedError
-		if !errors.As(err, &closed) {
-			return 0, fmt.Errorf("making the Android master: %w", err)
+		var timedOut *bootTimeoutError
+		if !errors.As(err, &closed) && !(errors.As(err, &timedOut) && ctx.Err() == nil) {
+			return way{}, fmt.Errorf("making the Android master: %w", err)
 		}
 		// Keep this log: the next start writes over it.
-		kept := strings.TrimSuffix(closed.log, ".log") + fmt.Sprintf("-try-%d.log", i+1)
-		if os.Rename(closed.log, kept) == nil {
-			closed.log = kept
+		var logPath, detail, reason string
+		if closed != nil {
+			kept := strings.TrimSuffix(closed.log, ".log") + fmt.Sprintf("-try-%d.log", i+1)
+			if os.Rename(closed.log, kept) == nil {
+				closed.log = kept
+			}
+			logPath, detail, reason = closed.log, closed.problem, "closed while starting"
+		} else {
+			kept := strings.TrimSuffix(timedOut.log, ".log") + fmt.Sprintf("-try-%d.log", i+1)
+			if os.Rename(timedOut.log, kept) == nil {
+				timedOut.log = kept
+			}
+			logPath, detail, reason = timedOut.log, timedOut.Error(), "timed out while starting"
 		}
-		version := emulatorVersion(closed.log)
+		version := emulatorVersion(logPath)
 		if first == nil {
 			first = err
 			if older(version, freezeFixed) {
@@ -182,10 +194,10 @@ func (d *emulatorDevice) remake(ctx context.Context, source, dir, settings strin
 			}
 		}
 		if i+1 < len(ways) {
-			d.tell(fmt.Sprintf("Android Emulator %s closed while starting: %s. Trying another way, %d of %d: %s.", cmp.Or(version, "(unknown version)"), closed.problem, i+2, len(ways), ways[i+1].costs))
+			d.tell(fmt.Sprintf("Android Emulator %s %s: %s. Trying another way, %d of %d: %s.", cmp.Or(version, "(unknown version)"), reason, detail, i+2, len(ways), ways[i+1].costs))
 		}
 	}
-	return 0, fmt.Errorf("making the Android master: %w. None of the %d ways to start it worked. %s", first, len(ways), advice)
+	return way{}, fmt.Errorf("making the Android master: %w. None of the %d ways to start it worked. %s", first, len(ways), advice)
 }
 
 // freezeFixed is the version of the emulator whose release notes say that it no
@@ -227,6 +239,10 @@ func (d *emulatorDevice) make(ctx context.Context, dir, settings string, slot in
 		return err
 	}
 	if err := d.booted(ctx, masterAVD, n.port, exited); err != nil {
+		var timedOut *bootTimeoutError
+		if errors.As(err, &timedOut) {
+			d.abortStart(masterAVD, n, exited)
+		}
 		return err
 	}
 	return d.stop(ctx, masterAVD)
@@ -247,6 +263,10 @@ func (d *emulatorDevice) prepare(ctx context.Context, slot int, w way) error {
 	if where := hung(); err != nil {
 		if where != "" {
 			d.tell("The emulator hangs in " + where)
+		}
+		var timedOut *bootTimeoutError
+		if errors.As(err, &timedOut) {
+			d.abortStart(masterAVD, n, exited)
 		}
 		return err
 	}
@@ -343,11 +363,17 @@ const masterRoom = "disk.dataPartition.size=6G"
 // originalConfig is the original's config.ini for a master that changes nothing
 // but its name, its room and what belongs to the original alone.
 func originalConfig(source string) (string, error) {
+	return originalConfigFor(source, masterAVD)
+}
+
+// originalConfigFor is the original's config.ini for the named AVD, changing
+// nothing but its name, its room and what belongs to the original alone.
+func originalConfigFor(source, name string) (string, error) {
 	data, err := os.ReadFile(filepath.Join(source, "config.ini"))
 	if err != nil {
 		return "", err
 	}
-	return setLines(unwanted.ReplaceAllString(string(data), ""), []string{"AvdId=" + masterAVD, "avd.ini.displayname=" + masterAVD, masterRoom}), nil
+	return setLines(unwanted.ReplaceAllString(string(data), ""), []string{"AvdId=" + name, "avd.ini.displayname=" + name, masterRoom}), nil
 }
 
 // lightConfig is the master's config.ini: the original's, made smaller.

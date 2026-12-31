@@ -24,7 +24,8 @@ func (c *crew) taped() bool {
 
 // record begins to write down what is done by hand on a phone.
 func (l *Live) record(phone string) error {
-	if l.s.config().phone(phone) == nil {
+	c := l.s.config()
+	if c == nil || c.phone(phone) == nil {
 		return errors.New("there is no such phone")
 	}
 	l.mu.Lock()
@@ -32,14 +33,14 @@ func (l *Live) record(phone string) error {
 	if l.scripts[phone] {
 		return errors.New("this phone is playing a script, record when it is done")
 	}
-	c := l.crews[phone]
-	if c == nil {
-		c = l.newCrew(phone)
+	cr := l.crews[phone]
+	if cr == nil {
+		cr = l.newCrew(phone)
 	}
-	c.mu.Lock()
-	c.tape = &tape{}
-	c.mu.Unlock()
-	c.poked()
+	cr.mu.Lock()
+	cr.tape = &tape{}
+	cr.mu.Unlock()
+	cr.poked()
 	return nil
 }
 
@@ -56,7 +57,11 @@ func (l *Live) recorded(phone string) ([]Step, error) {
 	if alone {
 		l.follow(phone, nil)
 	}
-	return t.script(l.s.config().phone(phone)), nil
+	var p *Phone
+	if cfg := l.s.config(); cfg != nil {
+		p = cfg.phone(phone)
+	}
+	return t.script(p), nil
 }
 
 func (t *tape) script(p *Phone) []Step {

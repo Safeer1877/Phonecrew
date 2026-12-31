@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -94,6 +95,7 @@ func TestStartText(t *testing.T) {
 }
 
 func TestOpensByItself(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	d := newDesk(t, "groups: [{name: a, platform: ios, count: 1}]")
 	for _, on := range []bool{true, false} {
@@ -117,15 +119,15 @@ func TestPlainPath(t *testing.T) {
 func TestProxyWithPassword(t *testing.T) {
 	needBrowser(t)
 	site := staffSite(t)
-	var signedIn, refused int
+	var signedIn, refused atomic.Int64
 	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if name, pass, ok := (&http.Request{Header: http.Header{"Authorization": r.Header["Proxy-Authorization"]}}).BasicAuth(); !ok || name != "ann" || pass != "p:w" {
-			refused++
+			refused.Add(1)
 			w.Header().Set("Proxy-Authenticate", `Basic realm="proxy"`)
 			w.WriteHeader(http.StatusProxyAuthRequired)
 			return
 		}
-		signedIn++
+		signedIn.Add(1)
 		to, err := net.Dial("tcp", strings.TrimPrefix(site.URL, "http://"))
 		if err != nil {
 			return
@@ -157,8 +159,8 @@ func TestProxyWithPassword(t *testing.T) {
 	r.must(tab.open(ctx, "http://shop.example/"))
 	var shown string
 	r.must(tab.run(ctx, "document.body.innerText", &shown))
-	if !strings.Contains(shown, "Welcome") || signedIn == 0 || refused == 0 {
-		t.Errorf("signed in %d times, refused %d times, shows %q", signedIn, refused, shown)
+	if !strings.Contains(shown, "Welcome") || signedIn.Load() == 0 || refused.Load() == 0 {
+		t.Errorf("signed in %d times, refused %d times, shows %q", signedIn.Load(), refused.Load(), shown)
 	}
 }
 
@@ -182,8 +184,8 @@ func (s *said) String() string {
 
 // A server without a screen runs phones for another computer, from its terminal.
 func TestLendInTerminal(t *testing.T) {
-	oneMachine = true
-	t.Cleanup(func() { oneMachine = false })
+	oneMachine.Store(true)
+	t.Cleanup(func() { oneMachine.Store(false) })
 	main := newDesk(t, crewOfThree)
 	file := filepath.Join(t.TempDir(), "fleet.yaml")
 	free, err := net.Listen("tcp", "127.0.0.1:0")

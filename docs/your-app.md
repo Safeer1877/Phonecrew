@@ -2,7 +2,8 @@
 
 - **iPhone:** a simulator build, the `.app` from Xcode. Simulators can't run App
   Store downloads or `.ipa` files.
-- **Android:** any APK that supports ARM phones, also a downloaded one.
+- **Android:** any APK that matches the computer running it (`x86_64` on Intel/AMD Windows, Linux, and Intel Mac
+  computers; `arm64-v8a` on Apple silicon Macs), or a universal APK that includes both.
 - **Web app:** its address. Browser phones open it: they are real browsers in the
   size of a phone, not real phones, and each has its own storage and login. iPhones
   open it in Safari and Android phones in Chrome when you leave their app empty.

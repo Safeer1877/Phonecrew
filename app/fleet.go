@@ -21,15 +21,24 @@ type Fleet struct {
 	devices map[string]Device // by engine
 	boots   chan struct{}     // starting phones take turns here, whoever starts them
 
-	installed *sync.Map // which build of the app each phone has, by phone name
-	memory    func(context.Context) (Memory, error)
-	disk      func(dir string) (freeMB int, err error)
-	relay     *Relay    // set when somebody else keeps the relay open
-	anyway    bool      // start phones even when memory is low
-	live      lender    // connections to phones that the page keeps, nil without a page
-	rec       *recorder // writes down what scripts do, nil when nobody wants to know
-	homes     *homes    // which computer each phone lives on
-	others    *helpers  // the computers that run phones for this one, nil without a page
+	installed  *sync.Map // which build of the app each phone has, by phone name
+	memory     func(context.Context) (Memory, error)
+	totalMem   func() int
+	disk       func(dir string) (freeMB int, err error)
+	admit      *admission // pointer so reportingTo shallow copies share pending reservations
+	relay      *Relay     // set when somebody else keeps the relay open
+	anyway     bool       // start phones even when memory is low
+	live       lender     // connections to phones that the page keeps, nil without a page
+	rec        *recorder  // writes down what scripts do, nil when nobody wants to know
+	homes      *homes     // which computer each phone lives on
+	others     *helpers   // the computers that run phones for this one, nil without a page
+	serverPort int
+}
+
+type admission struct {
+	mu            sync.Mutex
+	pendingMemMB  int
+	pendingDiskMB int
 }
 
 // Report tells the person what happened on a phone, or in general when p is nil.
@@ -57,7 +66,7 @@ var engines = []string{"ios", "emulator", "redroid", "web"}
 
 func NewFleet(c *Config, tell Report) *Fleet {
 	general := func(text string) { tell(nil, text) }
-	return &Fleet{c: c, tell: tell, memory: readMemory, disk: freeDiskMB, installed: &sync.Map{}, homes: loadHomes(c.dir), boots: make(chan struct{}, c.Limits.BootTogether),
+	return &Fleet{c: c, tell: tell, memory: readMemory, totalMem: totalMemoryMB, disk: freeDiskMB, admit: &admission{}, installed: &sync.Map{}, homes: loadHomes(c.dir), boots: make(chan struct{}, c.Limits.BootTogether),
 		devices: map[string]Device{"ios": newIOS(c, general), "emulator": newEmulator(c, general), "redroid": newRedroid(c), "web": newWeb(c)}}
 }
 
@@ -102,11 +111,16 @@ func (f *Fleet) each(ctx context.Context, phones []*Phone, lane lanes, do func(*
 	for slots, phones := range waiting {
 		wg.Go(func() {
 			for _, p := range phones {
+				if ctx.Err() != nil {
+					return
+				}
 				select {
 				case slots <- struct{}{}:
 				case <-ctx.Done():
+					return
 				}
 				if ctx.Err() != nil {
+					<-slots
 					return
 				}
 				wg.Go(func() {
@@ -174,6 +188,10 @@ const quick = 4
 var errLowMemory = errors.New("not started, this computer is low on memory")
 
 func (f *Fleet) checkMemory(ctx context.Context) error {
+	return f.checkMemoryWithPending(ctx, 0)
+}
+
+func (f *Fleet) checkMemoryWithPending(ctx context.Context, pendingMB int) error {
 	limit := *f.c.Limits.MinFreePercent
 	if limit == 0 || f.anyway {
 		return nil
@@ -185,8 +203,14 @@ func (f *Fleet) checkMemory(ctx context.Context) error {
 	if m.Pressure >= urgent {
 		return fmt.Errorf("%w (the Mac says it is about to run out)", errLowMemory)
 	}
-	if m.FreePercent < limit {
-		return fmt.Errorf("%w (%d%% free, limit %d%%)", errLowMemory, m.FreePercent, limit)
+	freePercent := m.FreePercent
+	if pendingMB > 0 && f.totalMem != nil {
+		if total := f.totalMem(); total > 0 {
+			freePercent = (total*m.FreePercent/100 - pendingMB) * 100 / total
+		}
+	}
+	if freePercent < limit {
+		return fmt.Errorf("%w (%d%% free, limit %d%%)", errLowMemory, freePercent, limit)
 	}
 	return nil
 }
@@ -195,12 +219,51 @@ func (f *Fleet) checkMemory(ctx context.Context) error {
 // disk full in the middle of its work can lose what is on it.
 const minDiskMB = 4 << 10
 
+func needDiskMB(p *Phone) int {
+	switch p.Engine {
+	case "ios", "emulator":
+		return 1024
+	default:
+		return 256
+	}
+}
+
 func (f *Fleet) checkDisk() error {
+	return f.checkDiskWithPending(0)
+}
+
+func (f *Fleet) checkDiskWithPending(pendingMB int) error {
 	free, err := f.disk(f.c.dir)
-	if err != nil || free >= minDiskMB {
+	if err != nil || free-pendingMB >= minDiskMB {
 		return err
 	}
-	return fmt.Errorf("not started, this computer's disk is almost full (%.1f GB free, phones need %d GB to be safe)", float64(free)/1024, minDiskMB>>10)
+	return fmt.Errorf("not started, this computer's disk is almost full (%.1f GB free, phones need %d GB to be safe)", float64(free-pendingMB)/1024, minDiskMB>>10)
+}
+
+// reserve serializes memory/disk admission and holds a pending reservation
+// until the phone finishes starting.
+func (f *Fleet) reserve(ctx context.Context, p *Phone) (func(), error) {
+	if f.admit == nil {
+		if err := errors.Join(f.checkMemory(ctx), f.checkDisk()); err != nil {
+			return nil, err
+		}
+		return func() {}, nil
+	}
+	memMB := needMB(p, f.c.Android)
+	diskMB := needDiskMB(p)
+	f.admit.mu.Lock()
+	defer f.admit.mu.Unlock()
+	if err := errors.Join(f.checkMemoryWithPending(ctx, f.admit.pendingMemMB), f.checkDiskWithPending(f.admit.pendingDiskMB)); err != nil {
+		return nil, err
+	}
+	f.admit.pendingMemMB += memMB
+	f.admit.pendingDiskMB += diskMB
+	return sync.OnceFunc(func() {
+		f.admit.mu.Lock()
+		f.admit.pendingMemMB -= memMB
+		f.admit.pendingDiskMB -= diskMB
+		f.admit.mu.Unlock()
+	}), nil
 }
 
 // bringLimit covers creating and starting a phone, and then installing its app.
@@ -237,15 +300,20 @@ func (f *Fleet) bring(ctx context.Context, p *Phone) error {
 	if err != nil {
 		return err
 	}
+	var release func()
 	if state == Off {
 		f.installed.Delete(p.Name)
 		if f.home(p) == here { // others look for themselves
-			if err := errors.Join(f.checkMemory(ctx), f.checkDisk()); err != nil {
+			if release, err = f.reserve(ctx, p); err != nil {
 				return err
 			}
 		}
 	}
-	if err := f.start(ctx, p); err != nil {
+	err = f.start(ctx, p)
+	if release != nil {
+		release()
+	}
+	if err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(ctx, bringLimit)

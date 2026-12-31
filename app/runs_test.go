@@ -1,12 +1,14 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"image"
 	"image/color"
 	"image/draw"
+	"image/png"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -496,4 +498,122 @@ func TestAtlas(t *testing.T) {
 	if b := a.toward("chat", now); b != nil {
 		t.Error("goes on though nothing is new")
 	}
+}
+
+func TestRecorderPlayerBlocksPathTraversal(t *testing.T) {
+	base := t.TempDir()
+	outsideFlow := filepath.Join(base, "outside-flow.json")
+	if err := os.WriteFile(outsideFlow, []byte(`{"commands":[{"type":"assertVisible","yaml":"assertVisible: secret","status":"passed","artifacts":{}}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var pngBuf bytes.Buffer
+	img := image.NewRGBA(image.Rect(0, 0, 16, 16))
+	draw.Draw(img, img.Bounds(), &image.Uniform{color.RGBA{R: 200, G: 10, B: 10, A: 255}}, image.Point{}, draw.Src)
+	if err := png.Encode(&pngBuf, img); err != nil {
+		t.Fatal(err)
+	}
+	outsidePNG := filepath.Join(base, "outside-secret.png")
+	if err := os.WriteFile(outsidePNG, pngBuf.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	flowFile := filepath.Join(base, "signin.yaml")
+	if err := os.WriteFile(flowFile, []byte(scriptHead+"- assertVisible: ok\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p := &Phone{Name: "bosses-1", Group: "bosses", Platform: "android"}
+
+	newRec := func(t *testing.T) *recorder {
+		t.Helper()
+		store := &runs{dir: t.TempDir(), changed: func() {}, open: map[string]*recorder{}}
+		rec, err := store.begin("test", "you", request{}, []*Phone{p})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rec
+	}
+
+	t.Run("dataFile dotdot", func(t *testing.T) {
+		reportDir := filepath.Join(base, "report-data-dotdot")
+		if err := os.MkdirAll(reportDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(reportDir, "report.json"), []byte(`{"flows":[{"dataFile":"../outside-flow.json"}]}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		rec := newRec(t)
+		rec.player(p, flowFile, reportDir)
+		if got := len(rec.run.Phones[0].Steps); got != 0 {
+			t.Fatalf("imported %d steps from outside dataFile, want 0", got)
+		}
+	})
+
+	t.Run("dataFile symlink", func(t *testing.T) {
+		reportDir := filepath.Join(base, "report-data-symlink")
+		if err := os.MkdirAll(filepath.Join(reportDir, "flows"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(outsideFlow, filepath.Join(reportDir, "flows", "escape.json")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(reportDir, "report.json"), []byte(`{"flows":[{"dataFile":"flows/escape.json"}]}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		rec := newRec(t)
+		rec.player(p, flowFile, reportDir)
+		if got := len(rec.run.Phones[0].Steps); got != 0 {
+			t.Fatalf("imported %d steps from symlink dataFile, want 0", got)
+		}
+	})
+
+	t.Run("screenshot dotdot", func(t *testing.T) {
+		reportDir := filepath.Join(base, "report-shot-dotdot")
+		if err := os.MkdirAll(filepath.Join(reportDir, "flows"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(reportDir, "report.json"), []byte(`{"flows":[{"dataFile":"flows/flow-000.json"}]}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		flowData := `{"commands":[{"type":"assertVisible","yaml":"assertVisible: ok","status":"passed","artifacts":{"screenshotBefore":"../outside-secret.png","screenshotAfter":"../outside-secret.png"}}]}`
+		if err := os.WriteFile(filepath.Join(reportDir, "flows", "flow-000.json"), []byte(flowData), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		rec := newRec(t)
+		rec.player(p, flowFile, reportDir)
+		rp := rec.run.Phones[0]
+		if len(rp.Steps) != 1 {
+			t.Fatalf("got %d steps, want 1", len(rp.Steps))
+		}
+		if rp.Steps[0].Picture != "" || rp.Last != "" {
+			t.Fatalf("read outside screenshot: picture=%q last=%q", rp.Steps[0].Picture, rp.Last)
+		}
+	})
+
+	t.Run("screenshot symlink", func(t *testing.T) {
+		reportDir := filepath.Join(base, "report-shot-symlink")
+		if err := os.MkdirAll(filepath.Join(reportDir, "flows"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Join(reportDir, "assets"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(outsidePNG, filepath.Join(reportDir, "assets", "escape.png")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(reportDir, "report.json"), []byte(`{"flows":[{"dataFile":"flows/flow-000.json"}]}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		flowData := `{"commands":[{"type":"assertVisible","yaml":"assertVisible: ok","status":"passed","artifacts":{"screenshotBefore":"assets/escape.png","screenshotAfter":"assets/escape.png"}}]}`
+		if err := os.WriteFile(filepath.Join(reportDir, "flows", "flow-000.json"), []byte(flowData), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		rec := newRec(t)
+		rec.player(p, flowFile, reportDir)
+		rp := rec.run.Phones[0]
+		if len(rp.Steps) != 1 {
+			t.Fatalf("got %d steps, want 1", len(rp.Steps))
+		}
+		if rp.Steps[0].Picture != "" || rp.Last != "" {
+			t.Fatalf("read symlink screenshot: picture=%q last=%q", rp.Steps[0].Picture, rp.Last)
+		}
+	})
 }

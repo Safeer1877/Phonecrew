@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -334,11 +335,14 @@ func (c *cable) pass(from, to net.Conn) {
 }
 
 func TestTheOtherComputerGoesAway(t *testing.T) {
-	really := roadsHere
-	t.Cleanup(func() { roadsHere = really })
+	really, name := roadsHere, hostName
+	t.Cleanup(func() { roadsHere, hostName = really, name })
 	roadsHere = func() []road { // the laptop shall know no way but the cable
 		return []road{{"Same network", netip.AddrFrom4([4]byte{255, 255, 255, 255})}}
 	}
+	// Nor by name: where the computer's own name resolves, it would lead
+	// around the cable.
+	hostName = func() (string, error) { return "", errors.New("no name") }
 	main, laptop := newDesk(t, crewOfThree), newLaptop(t)
 	main.ask("/api/door", map[string]bool{"on": true})
 	main.s.door.mu.Lock()
@@ -352,9 +356,13 @@ func TestTheOtherComputerGoesAway(t *testing.T) {
 
 	var since int64
 	laptop.until("nothing is new", func() bool {
-		before := since
-		since = laptop.version()
+		if main.s.lent.gage.ready() == nil {
+			laptop.version()
+			return false
+		}
+		before := laptop.version()
 		time.Sleep(200 * time.Millisecond)
+		since = laptop.version()
 		return since == before
 	})
 	type answer struct {
@@ -492,5 +500,60 @@ func TestLivePhoneFromAnotherComputer(t *testing.T) {
 	}
 	if took := time.Since(began); took > 2*time.Second {
 		t.Errorf("a removed computer kept its live picture for %v", took)
+	}
+}
+
+func TestLinkTakeRequiresControlPermission(t *testing.T) {
+	main, controller, lender, user, second := newDesk(t, crewOfThree), newLaptop(t), newHelper(t), newLaptop(t), newLaptop(t)
+	main.letIn(controller)
+	if c, _ := controller.call("GET", "/api/state", nil, nil); c != http.StatusOK {
+		t.Fatalf("controller initial state: %d", c)
+	}
+
+	main.lends(lender, false)
+	user.ask("/api/computers/join", map[string]string{"code": main.code(), "for": forUsing})
+	main.ask("/api/door/answer", map[string]any{"id": user.s.door.me.id, "yes": true})
+	second.ask("/api/here/join", map[string]string{"code": main.code()})
+	main.ask("/api/door/answer", map[string]any{"id": second.s.door.me.id, "yes": true})
+	second.until("told that it is busy", func() bool { return second.farState() == farBusy })
+
+	main.s.door.mu.Lock()
+	at := fmt.Sprintf("127.0.0.1:%d", main.s.door.port)
+	main.s.door.mu.Unlock()
+
+	callTake := func(peer *desk) int {
+		t.Helper()
+		tr := &http.Transport{DisableKeepAlives: true, DialTLSContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return dialFar(ctx, peer.s.door.me.pinned(main.s.door.me.id), at)
+		}}
+		defer tr.CloseIdleConnections()
+		req, err := http.NewRequest("POST", "https://far/link/take", nil)
+		main.must(err)
+		resp, err := tr.RoundTrip(req)
+		main.must(err)
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+
+	for name, peer := range map[string]*desk{"lender": lender, "user": user} {
+		if code := callTake(peer); code != http.StatusForbidden {
+			t.Errorf("%s POST /link/take = %d, want 403", name, code)
+		}
+		main.s.door.mu.Lock()
+		using := main.s.door.using
+		main.s.door.mu.Unlock()
+		if using != controller.s.door.me.id {
+			t.Errorf("%s changed active controller to %q, want %q", name, using, controller.s.door.me.id)
+		}
+	}
+
+	if code := callTake(second); code != http.StatusOK {
+		t.Errorf("second controller POST /link/take = %d, want 200", code)
+	}
+	main.s.door.mu.Lock()
+	using := main.s.door.using
+	main.s.door.mu.Unlock()
+	if using != second.s.door.me.id {
+		t.Errorf("after valid controller take, using = %q, want %q", using, second.s.door.me.id)
 	}
 }

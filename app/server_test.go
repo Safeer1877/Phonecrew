@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"image"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -15,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -174,6 +176,23 @@ groups:
 
 func TestOnlyTheOwnerGetsIn(t *testing.T) {
 	d := newDesk(t, crewOfThree)
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	req, _ := http.NewRequest("GET", d.web.URL+"/?key="+d.s.key, nil)
+	resp, err := client.Do(req)
+	d.must(err)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("the start link answered %d, want a redirect that drops the key", resp.StatusCode)
+	}
+	var sessionCookie *http.Cookie
+	for _, c := range resp.Cookies() {
+		if c.Name == "phonecrew" {
+			sessionCookie = c
+		}
+	}
+	if sessionCookie == nil {
+		t.Fatal("start link did not set phonecrew session cookie")
+	}
 	for name, tc := range map[string]struct {
 		change func(*http.Request)
 		want   int
@@ -183,10 +202,14 @@ func TestOnlyTheOwnerGetsIn(t *testing.T) {
 		"with a wrong key":   {func(r *http.Request) { r.Header.Set("Authorization", "Bearer x") }, 401},
 		"from another site":  {func(r *http.Request) { r.Header.Set("Origin", "https://evil.example") }, 403},
 		"under another name": {func(r *http.Request) { r.Host = "evil.example:8700" }, 403},
-		"with the page's key": {func(r *http.Request) {
+		"with the session cookie": {func(r *http.Request) {
+			r.Header.Del("Authorization")
+			r.AddCookie(&http.Cookie{Name: "phonecrew", Value: sessionCookie.Value})
+		}, 200},
+		"with raw master key in cookie": {func(r *http.Request) {
 			r.Header.Del("Authorization")
 			r.AddCookie(&http.Cookie{Name: "phonecrew", Value: d.s.key})
-		}, 200},
+		}, 401},
 	} {
 		for _, path := range []string{"/api/state", "/live/api/devices", "/"} {
 			if code, _ := d.call("GET", path, nil, tc.change); code != tc.want {
@@ -194,15 +217,80 @@ func TestOnlyTheOwnerGetsIn(t *testing.T) {
 			}
 		}
 	}
-	noKey := func(r *http.Request) { r.Header.Del("Authorization") }
-	if code, _ := d.call("GET", "/?key="+d.s.key, nil, noKey); code != 303 {
-		t.Errorf("the start link answered %d, want a redirect that drops the key", code)
-	}
 	if who := readers(t, filepath.Join(d.c.dir, ".phonecrew", "key")); who != "" {
 		t.Errorf("others can read the key: %s", who)
 	}
 	if _, out := d.call("GET", "/api/state", nil, nil); strings.Contains(out, "secret") {
 		t.Error("the page's state contains a password")
+	}
+}
+
+func TestSessionCookieNotMasterKeyAndSecFetchSite(t *testing.T) {
+	d := newDesk(t, crewOfThree)
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+
+	launchReq, _ := http.NewRequest("GET", d.web.URL+"/?key="+d.s.key, nil)
+	launchReq.Header.Set("Sec-Fetch-Site", "none")
+	resp, err := client.Do(launchReq)
+	d.must(err)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("GET /?key= with Sec-Fetch-Site: none = %d, want 303", resp.StatusCode)
+	}
+	var sessionCookie *http.Cookie
+	for _, c := range resp.Cookies() {
+		if c.Name == "phonecrew" {
+			sessionCookie = c
+		}
+	}
+	if sessionCookie == nil {
+		t.Fatal("missing phonecrew session cookie")
+	}
+	if sessionCookie.Value == "" || sessionCookie.Value == d.s.key {
+		t.Errorf("session cookie value must be random and distinct from master key")
+	}
+	if !sessionCookie.HttpOnly || sessionCookie.SameSite != http.SameSiteStrictMode {
+		t.Errorf("cookie flags: HttpOnly=%v SameSite=%v, want true and Strict", sessionCookie.HttpOnly, sessionCookie.SameSite)
+	}
+	if sessionCookie.MaxAge <= 0 || sessionCookie.MaxAge > 12*3600 {
+		t.Errorf("cookie MaxAge = %d, want (0, %d]", sessionCookie.MaxAge, 12*3600)
+	}
+
+	if code, _ := d.call("GET", "/api/state", nil, func(r *http.Request) {
+		r.Header.Del("Authorization")
+		r.AddCookie(&http.Cookie{Name: "phonecrew", Value: sessionCookie.Value})
+	}); code != http.StatusOK {
+		t.Errorf("GET /api/state with session cookie = %d, want 200", code)
+	}
+
+	if code, _ := d.call("GET", "/api/state", nil, func(r *http.Request) {
+		r.Header.Del("Authorization")
+		r.AddCookie(&http.Cookie{Name: "phonecrew", Value: d.s.key})
+	}); code != http.StatusUnauthorized {
+		t.Errorf("GET /api/state with raw master key cookie = %d, want 401", code)
+	}
+
+	for _, tc := range []struct {
+		name   string
+		method string
+		path   string
+		site   string
+		want   int
+	}{
+		{"cross-site POST", "POST", "/api/jobs", "cross-site", http.StatusForbidden},
+		{"cross-site GET", "GET", "/api/state", "cross-site", http.StatusForbidden},
+		{"same-site POST", "POST", "/api/jobs", "same-site", http.StatusForbidden},
+		{"same-site GET", "GET", "/api/state", "same-site", http.StatusForbidden},
+		{"none POST", "POST", "/api/jobs", "none", http.StatusForbidden},
+		{"same-origin GET", "GET", "/api/state", "same-origin", http.StatusOK},
+	} {
+		if code, _ := d.call(tc.method, tc.path, map[string]any{}, func(r *http.Request) {
+			r.Header.Del("Authorization")
+			r.AddCookie(&http.Cookie{Name: "phonecrew", Value: sessionCookie.Value})
+			r.Header.Set("Sec-Fetch-Site", tc.site)
+		}); code != tc.want {
+			t.Errorf("%s: got %d, want %d", tc.name, code, tc.want)
+		}
 	}
 }
 
@@ -1012,5 +1100,359 @@ func TestWordsInManyLanguages(t *testing.T) {
 		if wrongWords.in(text) != wrong {
 			t.Errorf("%q: %v", text, !wrong)
 		}
+	}
+}
+
+type leftoverDevice struct {
+	noDevice
+	names []string
+}
+
+func (l leftoverDevice) Names(context.Context) ([]string, error) { return l.names, nil }
+func (l leftoverDevice) State(context.Context, *Phone) (State, error) {
+	return On, nil
+}
+func (l leftoverDevice) Down(context.Context, *Phone, bool) error { return nil }
+
+func TestOffRemovedClashAndLiveForget(t *testing.T) {
+	t.Run("job.clash compares phone names across distinct pointers", func(t *testing.T) {
+		a := &job{Name: "active", phones: []*Phone{{Name: "gone-1"}}}
+		b := &job{Name: "removed", phones: []*Phone{{Name: "gone-1"}}}
+		if err := a.clash(b); err == nil {
+			t.Fatal("expected clash for distinct *Phone pointers sharing the same Name")
+		}
+	})
+
+	t.Run("offRemoved skips when conflicting job is active", func(t *testing.T) {
+		d := newDesk(t, crewOfThree)
+		d.s.fleet.devices["ios"] = leftoverDevice{names: []string{d.c.devicePrefix() + "gone-1"}}
+		d.s.mu.Lock()
+		d.s.jobs = []*job{{ID: 1, Name: "Speed test", alone: true, done: make(chan struct{})}}
+		d.s.mu.Unlock()
+		d.s.offRemoved()
+		d.s.mu.Lock()
+		n := len(d.s.jobs)
+		d.s.mu.Unlock()
+		if n != 1 {
+			t.Fatalf("offRemoved started a job despite active alone job: len(jobs)=%d, want 1", n)
+		}
+	})
+
+	t.Run("stopRemoved calls live.forget", func(t *testing.T) {
+		d := newDesk(t, crewOfThree)
+		d.s.fleet.devices["ios"] = leftoverDevice{names: []string{d.c.devicePrefix() + "gone-1"}}
+		ctx, stop := context.WithCancel(context.Background())
+		defer stop()
+		d.s.live.mu.Lock()
+		d.s.live.crews["gone-1"] = &crew{live: d.s.live, name: "gone-1", ctx: ctx, stop: stop, poke: make(chan struct{}, 1)}
+		d.s.live.mu.Unlock()
+
+		if err := d.s.stopRemoved(context.Background(), d.s.fleet, false); err != nil {
+			t.Fatal(err)
+		}
+		d.s.live.mu.Lock()
+		_, still := d.s.live.crews["gone-1"]
+		d.s.live.mu.Unlock()
+		if still {
+			t.Fatal("stopRemoved did not call s.live.forget on removed phone")
+		}
+	})
+}
+
+type blockingDownDevice struct {
+	noDevice
+	hadDeadline atomic.Bool
+}
+
+func (b *blockingDownDevice) State(context.Context, *Phone) (State, error) { return Off, nil }
+func (b *blockingDownDevice) Up(context.Context, *Phone) error             { return nil }
+func (b *blockingDownDevice) Connect(context.Context, *Phone) error        { return nil }
+func (b *blockingDownDevice) Install(context.Context, *Phone) error        { return nil }
+func (b *blockingDownDevice) Down(ctx context.Context, _ *Phone, _ bool) error {
+	if _, ok := ctx.Deadline(); ok {
+		b.hadDeadline.Store(true)
+	}
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(3 * time.Second):
+		return nil
+	}
+}
+
+func TestShutdownBoundsStuckJobsAndPlayDown(t *testing.T) {
+	t.Run("Serve shutdown wait is bounded", func(t *testing.T) {
+		d := newDesk(t, crewOfThree)
+		d.s.shutdownLimit = 200 * time.Millisecond
+		d.s.mu.Lock()
+		d.s.jobs = []*job{{ID: 1, Name: "stuck", done: make(chan struct{})}}
+		d.s.mu.Unlock()
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan error, 1)
+		go func() {
+			done <- d.s.Serve(ln)
+		}()
+		time.Sleep(50 * time.Millisecond)
+		d.s.quit()
+		select {
+		case <-done:
+		case <-time.After(1500 * time.Millisecond):
+			t.Fatal("Server.Serve hung waiting on stuck job")
+		}
+	})
+
+	t.Run("play Down has deadline", func(t *testing.T) {
+		d := newDesk(t, crewOfThree)
+		d.s.stopWokenLimit = 200 * time.Millisecond
+		orig := d.s.fleet.devices["ios"]
+		bd := &blockingDownDevice{}
+		d.s.fleet.devices["ios"] = bd
+		defer func() { d.s.fleet.devices["ios"] = orig }()
+		phones := d.c.phones[:1]
+		j := &job{phones: phones}
+		errCh := make(chan error, 1)
+		go func() {
+			errCh <- d.s.play(context.Background(), d.s.fleet.reportingTo(func(*Phone, string) {}), j, request{Action: "run", Start: true, Stop: true}, "test", phones, "", "")
+		}()
+		select {
+		case <-errCh:
+		case <-time.After(1500 * time.Millisecond):
+			t.Fatal("Server.play hung waiting on unbounded f.Down")
+		}
+		if !bd.hadDeadline.Load() {
+			t.Fatal("Server.play called f.Down without a deadline")
+		}
+	})
+}
+
+func TestOpenLinkBlocksDangerousSchemesAndServerPort(t *testing.T) {
+	d := newDesk(t, crewOfThree)
+	d.s.port = 8700
+	for _, bad := range []string{
+		"file:///etc/passwd",
+		"chrome://settings",
+		"data:text/html,<script>",
+		"javascript:alert(1)",
+		"http://localhost:8700/api/state",
+		"http://127.0.0.1:8700/",
+		"http://[::1]:8700/",
+		"http://0.0.0.0:8700/",
+		"http://10.0.2.2:8700/",
+		"http://sub.localhost:8700/",
+	} {
+		if _, err := d.s.plan(request{Action: "open", Only: []string{"bosses-1"}, Link: bad}, d.c.phones[:1]); err == nil {
+			t.Errorf("Server.plan open %q succeeded, want error", bad)
+		}
+	}
+
+	wh := &webHand{c: d.s.fleet.c, open: func(context.Context, *Phone) (*tab, error) {
+		return nil, errors.New("should not open browser")
+	}}
+	for _, bad := range []string{"file:///etc/passwd", "chrome://settings", "data:text/html,hi", "javascript:alert(1)", "myapp://home"} {
+		if err := wh.OpenURL(context.Background(), d.s.fleet.c.phones[0], bad); err == nil || strings.Contains(err.Error(), "should not open browser") {
+			t.Errorf("webHand.OpenURL(%q) = %v, want scheme rejection", bad, err)
+		}
+	}
+
+	orig := d.s.fleet.devices["web"]
+	d.s.fleet.devices["web"] = &stubOpenURLDevice{}
+	defer func() { d.s.fleet.devices["web"] = orig }()
+	th := &tester{f: d.s.fleet, p: &Phone{Name: "web-1", Engine: "web"}}
+	for _, bad := range []string{"http://localhost:8700/api/state", "file:///etc/passwd"} {
+		if err := th.step(context.Background(), Step{Do: "link", Text: bad}, func(float64, float64) {}); err == nil {
+			t.Errorf("tester.step link %q succeeded, want error", bad)
+		}
+	}
+}
+
+type stubOpenURLDevice struct{ noDevice }
+
+func (stubOpenURLDevice) OpenURL(context.Context, *Phone, string) error { return nil }
+
+type nonSecureHandset struct {
+	*handset
+}
+
+func (h *nonSecureHandset) UI(context.Context) ([]device.Element, error) {
+	return []device.Element{
+		{Type: "android.widget.EditText", Label: "Search", Enabled: true, Secure: false},
+	}, nil
+}
+
+type nonSecureShelf struct {
+	platform device.Platform
+	inputs   *notes
+}
+
+func (s nonSecureShelf) Platform() device.Platform       { return s.platform }
+func (s nonSecureShelf) Available(context.Context) error { return nil }
+func (s nonSecureShelf) List(context.Context) ([]device.Info, error) {
+	return nil, errors.New("not used")
+}
+func (s nonSecureShelf) Open(_ context.Context, id string) (device.Session, error) {
+	return &nonSecureHandset{handset: &handset{id: id, inputs: s.inputs}}, nil
+}
+
+func TestTypeLoginRefusesNonSecureNativeScreen(t *testing.T) {
+	d := newDesk(t, crewOfThree)
+	real := libraries
+	libraries = func(string) []device.Backend {
+		return []device.Backend{nonSecureShelf{platform: device.Android, inputs: d.inputs}}
+	}
+	d.s.live = newLive(d.s)
+	libraries = real
+	d.must(d.finish(request{Action: "start", Only: []string{"bosses-1"}}))
+	if err := d.s.live.typeLogin(context.Background(), "bosses-1", "password"); err == nil {
+		t.Error("typeLogin typed password on screen with no secure field")
+	}
+	if strings.Contains(strings.Join(d.inputs.lines, "\n"), "secret3") {
+		t.Errorf("password leaked to device input: %v", d.inputs.lines)
+	}
+}
+
+type recordingOpenURLDevice struct {
+	noDevice
+	opened []string
+}
+
+func (d *recordingOpenURLDevice) OpenURL(_ context.Context, _ *Phone, link string) error {
+	d.opened = append(d.opened, link)
+	return nil
+}
+
+func TestStepsDoNotExpandPasswordOutsidePasswordStep(t *testing.T) {
+	got, err := StepsToPlay(scriptHead + "- inputText: ${USERNAME}\n- inputText: ${PASSWORD}\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Step{{Do: "username"}, {Do: "password"}}
+	if !slices.Equal(got, want) {
+		t.Fatalf("StepsToPlay = %+v, want %+v", got, want)
+	}
+
+	inputs := &notes{}
+	rec := &recordingOpenURLDevice{}
+	p := &Phone{Name: "web-1", Engine: "web", Account: Account{Username: "u1", Password: "super-secret-password"}}
+	f := &Fleet{
+		c:       &Config{},
+		homes:   &homes{},
+		devices: map[string]Device{"web": rec},
+	}
+	h := &tester{f: f, p: p, sess: &handset{id: "web-1", inputs: inputs}}
+	err = h.steps(context.Background(), []Step{
+		{Do: "type", Text: "leak=${PASSWORD}"},
+		{Do: "link", Text: "https://example.test/?p=${PASSWORD}"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(strings.Join(inputs.lines, "\n"), "super-secret-password") {
+		t.Errorf("password expanded into type step: %v", inputs.lines)
+	}
+	if strings.Contains(strings.Join(rec.opened, "\n"), "super-secret-password") {
+		t.Errorf("password expanded into link step: %v", rec.opened)
+	}
+}
+
+func TestDescribeScreenRedactsSecureLabelAndValue(t *testing.T) {
+	out := describeScreen([]device.Element{
+		{Type: "android.widget.EditText", Label: "s3cr3t-label", Value: "s3cr3t-val", ID: "pin", Secure: true, Enabled: true, Frame: device.Rect{X: .1, Y: .2, W: .4, H: .1}},
+		{Type: "android.widget.EditText", Label: "s3cr3t-only", Secure: true, Enabled: true, Frame: device.Rect{X: .1, Y: .4, W: .4, H: .1}},
+		{Type: "AXSecureTextField", Label: "ios-secret-label", Value: "ios-secret-val", Secure: false, Enabled: true, Frame: device.Rect{X: .1, Y: .6, W: .4, H: .1}},
+	})
+	for _, secret := range []string{"s3cr3t-label", "s3cr3t-val", "s3cr3t-only", "ios-secret-label", "ios-secret-val"} {
+		if strings.Contains(out, secret) {
+			t.Errorf("describeScreen leaked %q in:\n%s", secret, out)
+		}
+	}
+	if !strings.Contains(out, "at 0.30, 0.25") || !strings.Contains(out, "at 0.30, 0.45") || !strings.Contains(out, "at 0.30, 0.65") {
+		t.Errorf("expected secure fields to stay listed with coordinates, got:\n%s", out)
+	}
+}
+
+type platformUIHandset struct {
+	*handset
+	platform device.Platform
+	elements []device.Element
+}
+
+func (h *platformUIHandset) Info() device.Info {
+	return device.Info{ID: h.id, Name: h.id, Platform: h.platform}
+}
+
+func (h *platformUIHandset) UI(context.Context) ([]device.Element, error) {
+	return h.elements, nil
+}
+
+func TestVerifyPasswordFieldOnIOS(t *testing.T) {
+	cases := []struct {
+		name     string
+		platform device.Platform
+		elements []device.Element
+		wantErr  bool
+	}{
+		{
+			name:     "iOS AXSecureTextField",
+			platform: device.IOS,
+			elements: []device.Element{{Type: "AXSecureTextField", Enabled: true, Secure: false}},
+		},
+		{
+			name:     "iOS SecureTextField",
+			platform: device.IOS,
+			elements: []device.Element{{Type: "SecureTextField", Enabled: true, Secure: false}},
+		},
+		{
+			name:     "iOS legacy TextField labeled Password",
+			platform: device.IOS,
+			elements: []device.Element{{Type: "TextField", Label: "Password", Enabled: true, Secure: false}},
+		},
+		{
+			name:     "iOS TextField labeled Search",
+			platform: device.IOS,
+			elements: []device.Element{{Type: "TextField", Label: "Search", Enabled: true, Secure: false}},
+			wantErr:  true,
+		},
+		{
+			name:     "iOS TextField labeled Email",
+			platform: device.IOS,
+			elements: []device.Element{{Type: "TextField", Label: "Email", Enabled: true, Secure: false}},
+			wantErr:  true,
+		},
+		{
+			name:     "iOS StaticText labeled Password",
+			platform: device.IOS,
+			elements: []device.Element{{Type: "StaticText", Label: "Password", Enabled: true, Secure: false}},
+			wantErr:  true,
+		},
+		{
+			name:     "Android EditText labeled Password without Secure",
+			platform: device.Android,
+			elements: []device.Element{{Type: "android.widget.EditText", Label: "Password", Enabled: true, Secure: false}},
+			wantErr:  true,
+		},
+		{
+			name:     "Android EditText with Secure true",
+			platform: device.Android,
+			elements: []device.Element{{Type: "android.widget.EditText", Label: "PIN", Enabled: true, Secure: true}},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			sess := &platformUIHandset{
+				handset:  &handset{id: "p1", inputs: &notes{}},
+				platform: tc.platform,
+				elements: tc.elements,
+			}
+			err := verifyPasswordField(context.Background(), sess, string(tc.platform))
+			if tc.wantErr && err == nil {
+				t.Errorf("expected refusal, got nil")
+			}
+			if !tc.wantErr && err != nil {
+				t.Errorf("expected nil, got %v", err)
+			}
+		})
 	}
 }

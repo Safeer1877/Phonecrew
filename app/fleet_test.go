@@ -12,17 +12,20 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
 
-// These tests replace Apple's, Google's and Docker's tools with the small
-// scripts in testdata/bin. They prove phonecrew's own logic, not that real
-// phones start.
+// These tests replace Apple's, Google's and Docker's tools with the Go
+// stand-in binary built from testdata/fakebin. They prove phonecrew's own
+// logic, not that real phones start.
 
 type visit struct{ path, query, ip, user, pass string }
 
@@ -38,7 +41,7 @@ type rig struct {
 func newRig(t *testing.T, rest string) *rig {
 	t.Helper()
 	r := &rig{t: t, state: t.TempDir(), out: &printed{}}
-	bin, _ := filepath.Abs("testdata/bin")
+	bin := fakeBinDir
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("FAKE", r.state)
 	for _, d := range []string{"ios", "android"} {
@@ -301,7 +304,11 @@ func TestOtherWaysToStart(t *testing.T) {
 	t.Run("one works", func(t *testing.T) {
 		r := newRig(t, fmt.Sprintf(setup, ""))
 		t.Cleanup(func() { r.Down(ctx, r.c.phones, true) })
-		freezes(t, r, "-gpu auto -feature QuickbootFileBacked")
+		gpuChip := "auto"
+		if runtime.GOOS == "darwin" {
+			gpuChip = "host"
+		}
+		freezes(t, r, "-gpu "+gpuChip+" -feature QuickbootFileBacked")
 		r.must(r.Up(ctx, r.c.phones, false))
 		if out := r.out.String(); !strings.Contains(out, "Android Emulator 36.1.9.0 closed while starting: detected a hanging thread") ||
 			!strings.Contains(out, "This works. The difference: the processor draws") {
@@ -312,9 +319,9 @@ func TestOtherWaysToStart(t *testing.T) {
 		}
 		// The next start knows which way works.
 		r.must(r.Down(ctx, r.c.phones, false))
-		before := r.count("-gpu auto")
+		before := r.count("-gpu " + gpuChip)
 		r.must(NewFleet(r.c, printTo(r.out)).devices["emulator"].Up(ctx, r.c.phones[0]))
-		if r.count("-gpu auto") != before || r.count("-gpu swiftshader_indirect -feature QuickbootFileBacked -read-only") != 5 {
+		if r.count("-gpu "+gpuChip) != before || r.count("-gpu swiftshader_indirect -feature QuickbootFileBacked -read-only") != 5 {
 			t.Errorf("did not remember the way that works:\n%s", r.calls())
 		}
 	})
@@ -697,7 +704,6 @@ func TestOlder(t *testing.T) {
 
 // An emulator that answered and then went silent is looked at while it hangs.
 func TestHangIsExplained(t *testing.T) {
-	notOnWindows(t, "this is about programs for a Mac")
 	const sample = `Analysis of sampling qemu-system-aarch64-headless (pid 1) every 1 millisecond
 Call graph:
     801 Thread_11   DispatchQueue_1: com.apple.main-thread  (serial)
@@ -713,9 +719,8 @@ Call graph:
     + 801 something  (in else) + 1
 `
 	bin := t.TempDir()
-	if err := os.WriteFile(filepath.Join(bin, "sample"), []byte("#!/bin/sh\ncat > \"$5\" <<'END'\n"+sample+"END\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	installFakeTool(t, bin, "sample")
+	t.Setenv("PHONECREW_FAKE_SAMPLE", sample)
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	every, patience := hangEvery, consolePatience
 	hangEvery, consolePatience = 20*time.Millisecond, 100*time.Millisecond
@@ -775,6 +780,203 @@ func TestWaitingEnds(t *testing.T) {
 	} {
 		if err := waitFor(c.ctx, "starting", c.limit, never); err == nil || err.Error() != c.want {
 			t.Errorf("it says %v, want %q", err, c.want)
+		}
+	}
+}
+
+func TestFleetEachCancellationDoesNotLeakBootSlots(t *testing.T) {
+	r := newRig(t, "limits: {boot_together: 1}\ngroups: [{name: guards, platform: ios, count: 2, app: crew}]")
+	t.Cleanup(func() { r.Down(context.Background(), r.c.phones, true) })
+
+	for i := range 50 {
+		cancelled, stop := context.WithCancel(context.Background())
+		stop()
+		if err := r.each(cancelled, r.c.phones, r.starting, func(*Phone) error { return nil }); !errors.Is(err, context.Canceled) {
+			t.Fatalf("iteration %d: got %v, want context.Canceled", i, err)
+		}
+		if got := len(r.boots); got != 0 {
+			t.Fatalf("iteration %d: leaked %d boot slot(s) on cancelled context", i, got)
+		}
+	}
+
+	// Concurrent cancellation while a slot is briefly held must also leave r.boots empty.
+	for i := range 20 {
+		ctx, cancel := context.WithCancel(context.Background())
+		entered := make(chan struct{}, 1)
+		done := make(chan error, 1)
+		go func() {
+			done <- r.each(ctx, r.c.phones, r.starting, func(*Phone) error {
+				select {
+				case entered <- struct{}{}:
+				default:
+				}
+				<-ctx.Done()
+				return ctx.Err()
+			})
+		}()
+		select {
+		case <-entered:
+		case <-time.After(2 * time.Second):
+			cancel()
+			t.Fatalf("iteration %d: worker never started", i)
+		}
+		cancel()
+		if err := <-done; !errors.Is(err, context.Canceled) {
+			t.Fatalf("iteration %d: got %v, want context.Canceled", i, err)
+		}
+		if got := len(r.boots); got != 0 {
+			t.Fatalf("iteration %d: leaked %d boot slot(s) after concurrent cancel", i, got)
+		}
+	}
+
+	upCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	r.must(r.Up(upCtx, r.c.phones[:1], false))
+}
+
+type gateBootDevice struct {
+	noDevice
+	entered chan struct{}
+	release chan struct{}
+	started atomic.Int32
+}
+
+func (g *gateBootDevice) State(context.Context, *Phone) (State, error) { return Off, nil }
+func (g *gateBootDevice) Use(context.Context, *Phone) (func(), error)  { return func() {}, nil }
+func (g *gateBootDevice) Up(ctx context.Context, _ *Phone) error {
+	g.started.Add(1)
+	g.entered <- struct{}{}
+	select {
+	case <-g.release:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+func (g *gateBootDevice) Connect(context.Context, *Phone) error { return nil }
+func (g *gateBootDevice) Install(context.Context, *Phone) error { return nil }
+
+func TestConcurrentBootAdmissionReservations(t *testing.T) {
+	runCase := func(t *testing.T, freeMem int, totalMem int, freeDisk int, wantErr error) {
+		t.Helper()
+		r := newRig(t, "limits: {boot_together: 4, min_free_percent: 15}\ngroups: [{name: guards, platform: ios, count: 3, app: crew}]")
+		gate := &gateBootDevice{
+			entered: make(chan struct{}, 3),
+			release: make(chan struct{}),
+		}
+		r.devices["ios"] = gate
+		r.memory = func(context.Context) (Memory, error) { return Memory{FreePercent: freeMem}, nil }
+		r.totalMem = func() int { return totalMem }
+		r.disk = func(string) (int, error) { return freeDisk, nil }
+
+		errs := make([]error, 3)
+		var wg sync.WaitGroup
+		for i, p := range r.c.phones {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				errs[i] = r.bring(context.Background(), p)
+			}()
+		}
+
+		select {
+		case <-gate.entered:
+		case <-time.After(2 * time.Second):
+			close(gate.release)
+			wg.Wait()
+			t.Fatal("no boot entered Up")
+		}
+
+		// Give concurrent callers time to hit admission.
+		time.Sleep(150 * time.Millisecond)
+		close(gate.release)
+		wg.Wait()
+
+		if got := gate.started.Load(); got != 1 {
+			t.Fatalf("concurrent boots admitted = %d, want 1 (errs=%v)", got, errs)
+		}
+		if wantErr != nil {
+			for i, err := range errs {
+				if err != nil && !errors.Is(err, wantErr) {
+					t.Fatalf("errs[%d] = %v, want %v", i, err, wantErr)
+				}
+			}
+		}
+		// Once released, the reservation is freed and another phone can start.
+		if err := r.bring(context.Background(), r.c.phones[0]); err != nil {
+			t.Fatalf("subsequent boot after release failed: %v", err)
+		}
+	}
+
+	t.Run("pending disk", func(t *testing.T) {
+		runCase(t, 80, 10000, minDiskMB+512, nil)
+	})
+
+	t.Run("pending memory", func(t *testing.T) {
+		runCase(t, 20, 10000, minDiskMB+10240, errLowMemory)
+	})
+}
+
+func TestFakeToolsHandleHealthyAndLocate(t *testing.T) {
+	r := newRig(t, "android: {first_port: 5570}\ngroups:\n  - {name: i, platform: ios, count: 1, app: crew}\n  - {name: a, platform: android, count: 1, app: crew}\n")
+	ctx := context.Background()
+	t.Cleanup(func() { r.Down(ctx, r.c.phones, true) })
+
+	r.must(r.Up(ctx, r.c.phones, false))
+	var iosPhone, andPhone *Phone
+	for _, p := range r.c.phones {
+		if p.Platform == "ios" {
+			iosPhone = p
+		} else if p.Platform == "android" {
+			andPhone = p
+		}
+	}
+	iosDev := r.device(iosPhone).(*iosDevice)
+	andDev := r.device(andPhone).(*emulatorDevice)
+
+	r.must(r.Locate(ctx, r.c.phones, Place{51.5, -0.12}))
+	udid, err := iosDev.ID(ctx, iosPhone)
+	r.must(err)
+	serial, err := andDev.running(ctx, andPhone)
+	r.must(err)
+
+	calls := r.calls()
+	if !strings.Contains(calls, "xcrun simctl location "+udid+" set ") {
+		t.Errorf("missing simctl location call:\n%s", calls)
+	}
+	if !strings.Contains(calls, "adb -s "+serial+" emu geo fix ") {
+		t.Errorf("missing adb emu geo fix call:\n%s", calls)
+	}
+
+	r.must(iosDev.Launch(ctx, iosPhone))
+	r.must(andDev.Launch(ctx, andPhone))
+	if err := iosDev.Healthy(ctx, iosPhone); err != nil {
+		t.Errorf("ios Healthy returned %v, want nil", err)
+	}
+	if err := andDev.Healthy(ctx, andPhone); err != nil {
+		t.Errorf("android Healthy returned %v, want nil", err)
+	}
+
+	r.must(os.WriteFile(filepath.Join(r.state, "app-closed-"+udid), nil, 0o644))
+	r.must(os.WriteFile(filepath.Join(r.state, "app-closed-"+serial), nil, 0o644))
+	if err := iosDev.Healthy(ctx, iosPhone); !errors.Is(err, errClosed) {
+		t.Errorf("ios Healthy after app closed = %v, want errClosed", err)
+	}
+	if err := andDev.Healthy(ctx, andPhone); !errors.Is(err, errClosed) {
+		t.Errorf("android Healthy after app closed = %v, want errClosed", err)
+	}
+
+	for _, tc := range []struct {
+		name string
+		args []string
+	}{
+		{"adb", []string{"-s", serial, "bogus-subcommand"}},
+		{"xcrun", []string{"simctl", "bogus-subcommand"}},
+	} {
+		err := exec.Command(tc.name, tc.args...).Run()
+		var ee *exec.ExitError
+		if !errors.As(err, &ee) || ee.ExitCode() != 64 {
+			t.Errorf("%s %v exit = %v, want exit status 64", tc.name, tc.args, err)
 		}
 	}
 }

@@ -73,8 +73,10 @@ func (w *workshop) live(rw http.ResponseWriter, r *http.Request) {
 	}
 	defer ws.CloseNow()
 	ws.SetReadLimit(1 << 20)
-	ctx, cancel := context.WithCancel(w.s.base)
+	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
+	defer context.AfterFunc(w.s.base, cancel)()
+	defer context.AfterFunc(w.serveCtx(), cancel)()
 
 	w.mu.Lock()
 	w.lastID++
@@ -346,6 +348,15 @@ type farSession struct {
 	waiting map[int]chan liveSaid
 	screen  device.Screen
 	problem error // of something nobody waited for
+
+	writeTimeout time.Duration
+}
+
+func (s *farSession) writeLimit() time.Duration {
+	if s.writeTimeout > 0 {
+		return s.writeTimeout
+	}
+	return defaultWSWriteLimit
 }
 
 func (h *helper) openScreen(ctx context.Context, p *Phone) (device.Session, error) {
@@ -407,8 +418,13 @@ func (s *farSession) tell(ctx context.Context, in liveAsk) error {
 	if err != nil {
 		return err
 	}
-	// A write that is given up would close the connection.
-	if s.ws.Write(context.WithoutCancel(ctx), websocket.MessageText, data) != nil {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	// A write that is given up would close the connection, so it gets its own bounded time.
+	wctx, wcancel := context.WithTimeout(context.WithoutCancel(ctx), s.writeLimit())
+	defer wcancel()
+	if s.ws.Write(wctx, websocket.MessageText, data) != nil {
 		return s.h.away()
 	}
 	return nil

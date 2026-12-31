@@ -154,6 +154,7 @@ func relayHandler(c *Config, p *Phone, count *atomic.Int64, n *network) http.Han
 			http.Error(w, unreachable+err.Error(), http.StatusBadGateway)
 		},
 	}
+	allowedOrigins := allowedRelayOrigins(c, p)
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		// Web pages open on this computer must not be able to borrow a phone's identity.
 		host, _, err := net.SplitHostPort(req.Host)
@@ -164,9 +165,50 @@ func relayHandler(c *Config, p *Phone, count *atomic.Int64, n *network) http.Han
 			http.Error(w, "phonecrew relay only answers to localhost", http.StatusForbidden)
 			return
 		}
+		if o := req.Header.Get("Origin"); o != "" {
+			if !allowedOrigins[strings.ToLower(o)] {
+				http.Error(w, "phonecrew relay rejected cross-origin request", http.StatusForbidden)
+				return
+			}
+		} else if req.Header.Get("Sec-Fetch-Site") == "cross-site" {
+			http.Error(w, "phonecrew relay rejected cross-site request", http.StatusForbidden)
+			return
+		}
 		count.Add(1)
 		n.through(p.Name, proxy, w, req)
 	})
+}
+
+func originOf(raw string) string {
+	if raw == "" {
+		return ""
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return ""
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return ""
+	}
+	return scheme + "://" + strings.ToLower(u.Host)
+}
+
+func allowedRelayOrigins(c *Config, p *Phone) map[string]bool {
+	out := map[string]bool{
+		fmt.Sprintf("http://localhost:%d", p.Port): true,
+		fmt.Sprintf("http://127.0.0.1:%d", p.Port): true,
+		fmt.Sprintf("http://10.0.2.2:%d", p.Port):  true,
+	}
+	if o := originOf(p.App.Web); o != "" {
+		out[o] = true
+	}
+	if p.Engine == "web" {
+		if o := originOf(p.App.ID); o != "" {
+			out[o] = true
+		}
+	}
+	return out
 }
 
 // localizeResponse fixes redirects and cookies that name the real backend, so

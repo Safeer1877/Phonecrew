@@ -65,7 +65,7 @@ func main() {
 
 func cli(ctx context.Context, args []string) error {
 	if exe, err := program(); err == nil && isApp(exe) && len(args) == 0 {
-		return openApp(ctx, exe, defaultFleetFile(), defaultPagePort)
+		return openApp(ctx, exe, defaultFleetFile(true), defaultPagePort)
 	}
 	if err := findTools(); err != nil {
 		return err
@@ -80,7 +80,8 @@ func cli(ctx context.Context, args []string) error {
 	command := args[0]
 	fs := flag.NewFlagSet(command, flag.ContinueOnError)
 	fs.Usage = func() { fmt.Fprint(os.Stderr, usage) }
-	file := fs.String("f", defaultFleetFile(), "")
+	def := defaultFleetFile(false)
+	file := fs.String("f", def, "")
 	only := fs.String("only", "", "")
 	flow := fs.String("flow", "", "")
 	erase := fs.Bool("erase", false, "")
@@ -129,7 +130,7 @@ func cli(ctx context.Context, args []string) error {
 		}
 		return getInTerminal(ctx, words[0], *yes)
 	}
-	if _, err := os.Stat(*file); command == "check" && os.IsNotExist(err) && *file == defaultFleetFile() {
+	if _, err := os.Stat(*file); command == "check" && os.IsNotExist(err) && *file == def {
 		return checkComputer(ctx, os.Stdout) // a server that is to run phones for others has no setup
 	}
 	c, err := LoadConfig(*file)
@@ -224,6 +225,12 @@ func do(ctx context.Context, f *Fleet, phones []*Phone, words []string) error {
 			case "install":
 				return f.install(ctx, p)
 			case "open":
+				if err := forbidsServerPort(arg, f.serverPort); err != nil {
+					return err
+				}
+				if err := forbidsServerPort(f.c.own(p, arg), f.serverPort); err != nil {
+					return err
+				}
 				return d.OpenURL(ctx, p, arg)
 			case "shot":
 				return d.Screenshot(ctx, p, filepath.Join(arg, p.Name+".png"))

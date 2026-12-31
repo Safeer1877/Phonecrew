@@ -60,26 +60,29 @@ type Server struct {
 	refreshing sync.Mutex // so an older answer never replaces a newer one
 	resizing   sync.Mutex
 
-	mu        sync.Mutex
-	c         *Config // nil until the setup is complete
-	fleet     *Fleet
-	relay     *Relay
-	changing  bool      // another setup is being put in place
-	problem   string    // why there is no usable setup, or no relay
-	brokenAt  time.Time // the setup that was last tried in vain
-	noRelay   bool      // another program has its ports, maybe an older version that is still closing
-	trouble   string    // why the phones' states can't be read
-	jobs      []*job    // going on now
-	last      *job      // the one that ended last
-	past      []pastJob // ended, newest first
-	lastID    int
-	speed     []SpeedRow // of the latest speed test
-	speedNote string
-	states    map[string]State
-	free      int       // percent of memory
-	removed   int       // phones that exist but are no longer in the setup
-	fresh     time.Time // when states was read
-	watched   time.Time // when a page last asked for the state
+	mu             sync.Mutex
+	c              *Config // nil until the setup is complete
+	fleet          *Fleet
+	relay          *Relay
+	changing       bool      // another setup is being put in place
+	problem        string    // why there is no usable setup, or no relay
+	brokenAt       time.Time // the setup that was last tried in vain
+	noRelay        bool      // another program has its ports, maybe an older version that is still closing
+	trouble        string    // why the phones' states can't be read
+	jobs           []*job    // going on now
+	last           *job      // the one that ended last
+	past           []pastJob // ended, newest first
+	lastID         int
+	speed          []SpeedRow // of the latest speed test
+	speedNote      string
+	states         map[string]State
+	free           int       // percent of memory
+	removed        int       // phones that exist but are no longer in the setup
+	fresh          time.Time // when states was read
+	watched        time.Time // when a page last asked for the state
+	sessions       map[string]time.Time
+	shutdownLimit  time.Duration
+	stopWokenLimit time.Duration
 }
 
 func NewServer(ctx context.Context, file string, port int) (*Server, error) {
@@ -94,7 +97,7 @@ func NewServer(ctx context.Context, file string, port int) (*Server, error) {
 	}
 	base, quit := context.WithCancel(ctx)
 	s := &Server{file: abs, key: key, port: port, base: base, quit: quit,
-		scripts: Scripts{filepath.Join(dir, scriptsDir)}, news: newNews(), look: make(chan struct{}, 1), states: map[string]State{}}
+		scripts: Scripts{filepath.Join(dir, scriptsDir)}, news: newNews(), look: make(chan struct{}, 1), states: map[string]State{}, sessions: map[string]time.Time{}}
 	s.log = &activity{changed: s.news.happened, notes: map[string]string{}}
 	s.screens = newScreens(s)
 	s.live = newLive(s)
@@ -270,7 +273,7 @@ func (s *Server) use(c *Config, problem error) {
 	if c != nil {
 		relay, problem = openRelay(c, c.phones, s.network, old)
 		fleet = NewFleet(c, s.log.report(0))
-		fleet.relay, fleet.homes, fleet.others = relay, s.homes, s.others
+		fleet.relay, fleet.homes, fleet.others, fleet.serverPort = relay, s.homes, s.others, s.port
 	}
 	s.mu.Lock()
 	s.states, s.fresh = stillTrue(s.states, s.c, c), time.Time{}
@@ -351,8 +354,15 @@ func (s *Server) Serve(ln net.Listener) error {
 	s.mu.Lock()
 	jobs := slices.Clone(s.jobs)
 	s.mu.Unlock()
+	timer := time.NewTimer(cmp.Or(s.shutdownLimit, 10*time.Second))
+	defer timer.Stop()
+waitJobs:
 	for _, j := range jobs {
-		<-j.done // let it finish cleaning up
+		select {
+		case <-j.done: // let it finish cleaning up
+		case <-timer.C:
+			break waitJobs
+		}
 	}
 	s.close()
 	if errors.Is(err, http.ErrServerClosed) {
@@ -589,6 +599,63 @@ func (s *Server) phones(files fs.FS) http.Handler {
 	return mux
 }
 
+const (
+	sessionTTL  = 12 * time.Hour
+	maxSessions = 128
+)
+
+func (s *Server) newSession() (string, error) {
+	var raw [32]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		return "", err
+	}
+	tok := hex.EncodeToString(raw[:])
+	now := time.Now()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.sessions == nil {
+		s.sessions = map[string]time.Time{}
+	}
+	for k, exp := range s.sessions {
+		if !now.Before(exp) {
+			delete(s.sessions, k)
+		}
+	}
+	for len(s.sessions) >= maxSessions {
+		var oldestKey string
+		var oldestExp time.Time
+		for k, exp := range s.sessions {
+			if oldestKey == "" || exp.Before(oldestExp) {
+				oldestKey, oldestExp = k, exp
+			}
+		}
+		if oldestKey == "" {
+			break
+		}
+		delete(s.sessions, oldestKey)
+	}
+	s.sessions[tok] = now.Add(sessionTTL)
+	return tok, nil
+}
+
+func (s *Server) validSession(tok string) bool {
+	if tok == "" {
+		return false
+	}
+	now := time.Now()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	exp, ok := s.sessions[tok]
+	if !ok {
+		return false
+	}
+	if !now.Before(exp) {
+		delete(s.sessions, tok)
+		return false
+	}
+	return true
+}
+
 // guard lets in only the person who opened the page, and apps they gave the
 // key to. Other websites and other programs' pages are turned away.
 func (s *Server) guard(next http.Handler) http.Handler {
@@ -605,20 +672,31 @@ func (s *Server) guard(next http.Handler) http.Handler {
 			http.Error(w, "phonecrew doesn't take requests from other websites", http.StatusForbidden)
 			return
 		}
+		if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" {
+			if !(site == "none" && (r.Method == http.MethodGet || r.Method == http.MethodHead)) {
+				http.Error(w, "phonecrew doesn't take requests from other websites", http.StatusForbidden)
+				return
+			}
+		}
 		h := w.Header()
 		h.Set("Cache-Control", "no-store")
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("Content-Security-Policy", "default-src 'none'; img-src 'self' data: blob:; media-src blob:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self'; frame-src 'self'; frame-ancestors 'self'")
-		if r.URL.Path == "/" && s.isKey(r.URL.Query().Get("key")) {
-			http.SetCookie(w, &http.Cookie{Name: "phonecrew", Value: s.key, Path: "/", HttpOnly: true,
-				SameSite: http.SameSiteStrictMode, MaxAge: 365 * 24 * 3600})
+		if r.URL.Path == "/" && (r.Method == http.MethodGet || r.Method == http.MethodHead) && s.isKey(r.URL.Query().Get("key")) {
+			tok, err := s.newSession()
+			if err != nil {
+				http.Error(w, "could not start a session", http.StatusInternalServerError)
+				return
+			}
+			http.SetCookie(w, &http.Cookie{Name: "phonecrew", Value: tok, Path: "/", HttpOnly: true,
+				SameSite: http.SameSiteStrictMode, MaxAge: int(sessionTTL / time.Second)})
 			http.Redirect(w, r, "/", http.StatusSeeOther) // drop the key from the address bar
 			return
 		}
 		cookie, _ := r.Cookie("phonecrew")
 		bearer, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-		if (cookie == nil || !s.isKey(cookie.Value)) && !s.isKey(bearer) {
+		if (cookie == nil || !s.validSession(cookie.Value)) && !s.isKey(bearer) {
 			http.Error(w, "Open Phonecrew again. It opens this page with the right key.", http.StatusUnauthorized)
 			return
 		}
@@ -910,6 +988,9 @@ func (s *Server) offRemoved() {
 	s.mu.Lock()
 	f := s.fleet
 	s.mu.Unlock()
+	if f == nil {
+		return
+	}
 	phones, _ := f.leftovers(s.base)
 	if !slices.ContainsFunc(phones, func(p *Phone) bool {
 		state, err := f.device(p).State(s.base, p)
@@ -917,12 +998,19 @@ func (s *Server) offRemoved() {
 	}) {
 		return
 	}
+	j := &job{Name: "Switching off phones that are no longer in the setup", phones: phones,
+		work: func(ctx context.Context, f *Fleet) error { return s.stopRemoved(ctx, f, false) }}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.fleet == f && !s.changing {
-		s.begin(&job{Name: "Switching off phones that are no longer in the setup",
-			work: func(ctx context.Context, f *Fleet) error { return s.stopRemoved(ctx, f, false) }})
+	if s.fleet != f || s.changing {
+		return
 	}
+	for _, other := range s.jobs {
+		if other.clash(j) != nil {
+			return
+		}
+	}
+	s.begin(j)
 }
 
 // keepRenamed lets phones live on when their group gets another name. The old

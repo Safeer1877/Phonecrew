@@ -389,6 +389,9 @@ func (c *crew) stood(ctx context.Context, s *step) bool {
 		now, inputs := c.now, c.inputs
 		c.mu.Unlock()
 		if now != nil && now.after >= s.number {
+			if now.pic == nil || s.seen == nil || s.seen.view == nil || s.seen.view.pic == nil {
+				return false
+			}
 			moved, share := s.seen.view.pic.compare(now.pic)
 			return moved == 0 && share > .97
 		}
@@ -554,6 +557,9 @@ func compare(ctx context.Context, f *follower, s *step) error {
 // not a guard's, so that is no reason to call it behind.
 func (f *follower) settledOwn(s *step, want, v, before *view) bool {
 	c := f.crew.live.s.config()
+	if c == nil {
+		return false
+	}
 	mine, theirs := c.phone(f.name), c.phone(f.crew.name)
 	if before == nil || mine == nil || theirs == nil || mine.Group == theirs.Group || f.busier(s) || !v.rests(before) {
 		return false
@@ -581,6 +587,9 @@ func (v *view) rests(before *view) bool {
 	}
 	if v.pic == nil || before.pic == nil {
 		return false
+	}
+	if ok, exact := before.pic.still(v.pic, .95); exact {
+		return ok
 	}
 	moved, share := before.pic.compare(v.pic)
 	return moved == 0 && share > .95
@@ -625,7 +634,11 @@ func (f *follower) lost(ctx context.Context, note string) {
 	if known {
 		return
 	}
-	file := filepath.Join(f.crew.live.s.config().dir, ".phonecrew", "logs", "behind-"+f.name+".jpg")
+	c := f.crew.live.s.config()
+	if c == nil {
+		return
+	}
+	file := filepath.Join(c.dir, ".phonecrew", "logs", "behind-"+f.name+".jpg")
 	if err := f.keepBoth(ctx, file); err != nil {
 		return // it is only a help
 	}
@@ -777,8 +790,10 @@ func (f *follower) scroll(ctx context.Context, by float64) error {
 // write types text. When it turns into the leader's own username or password,
 // this phone types its own instead. Until that is clear the text is held back.
 func write(ctx context.Context, f *follower, s *step) error {
-	c := f.crew.live.s.config()
-	mine, theirs := c.phone(f.name), c.phone(f.crew.name)
+	var mine, theirs *Phone
+	if c := f.crew.live.s.config(); c != nil {
+		mine, theirs = c.phone(f.name), c.phone(f.crew.name)
+	}
 	text := f.held + s.text
 	if mine != nil && theirs != nil {
 		for _, pair := range [][2]string{{theirs.Account.Username, mine.Account.Username}, {theirs.Account.Password, mine.Account.Password}} {

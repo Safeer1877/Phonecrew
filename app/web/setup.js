@@ -1,7 +1,7 @@
 // Team, App, routines and part of the settings: views on one setup. Changes wait in a draft until
 // they are saved, also while the person looks at another page.
 
-import { $, h, act, button, counter, icon, keys, pick, pickone, refill, toast } from './dom.js';
+import { $, h, act, ask, button, counter, icon, keys, pick, pickone, refill, toast } from './dom.js';
 import { sendApp, sentName } from './send.js';
 import { state, api, here, theMac, isOn, playable, settle, to, several } from './store.js';
 
@@ -21,6 +21,26 @@ export async function load() {
 }
 const newApp = () => ({ name: '', iosId: '', iosPath: '', androidId: '', androidPath: '', web: '' });
 const changed = () => JSON.stringify(draft) !== saved;
+
+function destructiveChanges(prev, next) {
+  if (!prev || !state.phones.length) return [];
+  const changes = [];
+  const kept = new Set(next.groups.map(g => g.was).filter(Boolean));
+  for (const old of prev.groups ?? []) {
+    if (!kept.has(old.name)) changes.push(`Group "${old.name}" will be removed.`);
+  }
+  for (const g of next.groups ?? []) {
+    const old = (prev.groups ?? []).find(x => x.name === g.was);
+    if (!old) continue;
+    if (g.count < old.count) changes.push(`Group "${g.name}" shrinks from ${old.count} to ${g.count}.`);
+    if (g.platform !== old.platform) changes.push(`Group "${g.name}" changes platform from ${old.platform} to ${g.platform}.`);
+    if (g.platform === 'android' && g.google !== old.google) changes.push(`Group "${g.name}" changes Google services.`);
+    if ((g.computer || '') !== (old.computer || '')) changes.push(`Group "${g.name}" changes which computer runs it.`);
+    if (g.platform === 'ios' && (g.complete !== old.complete || g.push !== old.push)) changes.push(`Group "${g.name}" changes iPhone services.`);
+  }
+  if (!prev.fresh && next.fresh) changes.push('Android phones will start clean every time.');
+  return changes;
+}
 
 // watch shows the bar with Save as soon as something is different.
 export function watch() {
@@ -43,6 +63,14 @@ export async function save() {
     const gap = g.accounts.findIndex(a => !a.username);
     if (gap >= 0) throw new Error(`Give ${g.name}-${gap + 1} a username, or clear the logins below it.`);
   }
+  const prev = saved ? JSON.parse(saved) : null;
+  const changes = destructiveChanges(prev, s);
+  if (changes.length && !await ask({
+    title: 'Save these changes?',
+    text: `${changes.join(' ')} Affected phones may be switched off or start anew.`,
+    ok: 'Save changes',
+    risk: true,
+  })) return;
   await api('settings', s);
   forget();
   await load();

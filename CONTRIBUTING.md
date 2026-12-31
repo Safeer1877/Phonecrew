@@ -70,12 +70,14 @@ That is enough for browser phones. For the others:
 ```sh
 gofmt -l .                         # lists files that need gofmt -w, so it should print nothing
 go vet ./...
-go test -race -timeout 20m ./...   # takes up to ten minutes
+go test -short -race ./...         # quick run that skips real-browser tests
+go test -race -timeout 20m ./...   # full run, takes up to ten minutes
 ```
 
 `-race` needs a C compiler, such as gcc. Without one, leave it out: GitHub runs it for you.
 
-While you work, `go test -run NameOfTheTest ./app` runs only the tests that you need. The tests use small
+While you work, `go test -short -race ./...` skips tests that launch a real browser, and
+`go test -run NameOfTheTest ./app` runs only the tests that you need. The tests use small
 stand-ins for Apple's and Google's tools, so they need no phones. Those with real browser phones run
 only where a browser is installed. GitHub runs the same checks on every pull request.
 
@@ -93,7 +95,7 @@ say that too: that is fine, as long as it is known. `e2e/check.sh iphone`, `emul
 | `app/checks.go`, `play.go`, `player.go`, `runs.go` | Checks, scripts and their results |
 | `app/computers.go`, `helpers.go`, `lend.go`, `door.go` | Several computers |
 | `app/web` | The page |
-| `app/testdata/bin` | The stand-ins for Apple's and Google's tools |
+| `app/testdata/fakebin` | The Go stand-ins for Apple's, Google's and Docker's tools |
 | `e2e`, `demo` | The tests on real phones, and the example team and the films |
 | `docs`, `website` | The guides with an example of the setup file, and [phonecrew.vercel.app](https://phonecrew.vercel.app) with a [guide of its own](website/README.md) |
 | `release` | Makes the downloads |
@@ -106,8 +108,8 @@ say that too: that is fine, as long as it is known. `e2e/check.sh iphone`, `emul
   dependencies need a good reason and a license that lets others sell the result.
 - **Plain words.** Texts on the page and in the guides are short and clear for people who are not
   developers and whose first language is not English.
-- **Safe.** Logins never go into logs, errors or to an AI, and nothing deletes a person's phones or data
-  without asking.
+- **Safe.** Logins never go into logs, errors, or tool text responses (screenshots show whatever an app renders on
+  screen), and nothing deletes a person's phones or data without asking.
 - **Fair.** Phonecrew doesn't get around bot checks, sign-in protection or the terms of Apple and Google.
 
 ## How we treat each other

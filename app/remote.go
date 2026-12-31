@@ -202,8 +202,14 @@ var errMayNot = errors.New("not allowed")
 // measures the delay too, and tells when it can be reached no longer, which the
 // network itself may not notice for minutes.
 func (m *remote) keepUp(ctx context.Context, id string, tried chan struct{}) {
+	var atMu sync.Mutex
 	var at string
-	t := m.transport(id, func() string { return at })
+	getAt := func() string {
+		atMu.Lock()
+		defer atMu.Unlock()
+		return at
+	}
+	t := m.transport(id, getAt)
 	defer t.CloseIdleConnections()
 	known := sync.OnceFunc(func() { close(tried) })
 	defer known()
@@ -212,7 +218,9 @@ func (m *remote) keepUp(ctx context.Context, id string, tried chan struct{}) {
 		var waiting bool
 		var took time.Duration
 		err := search(m.places(), func(place string) (err error) {
+			atMu.Lock()
 			at = place
+			atMu.Unlock()
 			if w, waiting, took, err = sayHello(ctx, t); err != nil {
 				t.CloseIdleConnections()
 			}
@@ -234,7 +242,7 @@ func (m *remote) keepUp(ctx context.Context, id string, tried chan struct{}) {
 			m.drop(note)
 			return
 		}
-		m.heard(ctx, id, at, w, waiting, took, err)
+		m.heard(ctx, id, getAt(), w, waiting, took, err)
 		known()
 		every := askEvery
 		if first && err == nil && !waiting {
