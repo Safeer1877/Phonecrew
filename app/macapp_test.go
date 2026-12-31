@@ -14,6 +14,7 @@ import (
 )
 
 func TestAppBundle(t *testing.T) {
+	notOnWindows(t, "Mac app bundles have slash paths; Windows has none")
 	for exe, want := range map[string]string{
 		"/Applications/Phonecrew.app/Contents/MacOS/phonecrew": "/Applications/Phonecrew.app/Contents",
 		"/Users/a/phone-simulators/.phonecrew/tools/phonecrew": "",
