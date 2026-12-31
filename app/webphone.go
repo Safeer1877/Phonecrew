@@ -154,7 +154,10 @@ func (d *webDevice) Up(ctx context.Context, p *Phone) error {
 	os.Remove(filepath.Join(dir, "DevToolsActivePort"))
 	args := []string{"--headless=new", "--remote-debugging-port=0", "--user-data-dir=" + dir, "--no-first-run", "--no-default-browser-check",
 		"--disable-extensions", "--disable-sync", "--disable-background-networking", "--disable-component-update", "--disable-default-apps", "--disable-site-isolation-trials", "--disable-features=IsolateOrigins,site-per-process,Translate,MediaRouter,OptimizationHints,OptimizationGuideModelDownloading,CertificateTransparencyComponentUpdater,InterestFeedContentSuggestions", "--disable-domain-reliability", "--disable-client-side-phishing-detection", "--metrics-recording-only", "--no-pings",
-		"--password-store=basic", "--use-mock-keychain", "--mute-audio", "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding", "--disable-background-timer-throttling", "--hide-scrollbars", "--hide-crash-restore-bubble", fmt.Sprintf("--window-size=%d,%d", webWidth, webHeight)}
+		"--password-store=basic", "--use-mock-keychain", "--mute-audio", "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding", "--disable-background-timer-throttling", "--hide-scrollbars", "--hide-crash-restore-bubble",
+		// The same as keepSessions, for browsers that reset a changed startup
+		// setting: Chrome on Windows and macOS guards it.
+		"--restore-last-session", fmt.Sprintf("--window-size=%d,%d", webWidth, webHeight)}
 	// The browser's own sharpness has to be that of the phone. Otherwise a picture
 	// that is taken while a page loads can leave it with the wrong one, and from
 	// then on every tap lands at half its place.
